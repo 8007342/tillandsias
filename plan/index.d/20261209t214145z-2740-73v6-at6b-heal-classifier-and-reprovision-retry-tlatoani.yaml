@@ -1,0 +1,41 @@
+packets:
+  - packet_id: overlay-corruption-classifier-judges-one-line
+    order: 2740-73v6
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [init, image-build, first-run, podman]
+    estimated_hours: 2
+    observed_by: macuahuitl
+    verifiable_closure: "cargo test -p tillandsias-headless --bin tillandsias overlay_corruption_classifier"
+    owned_files: [crates/tillandsias-headless/src/main.rs]
+    title: |
+      is_overlay_corruption_error matched "overlay" and "no such file" anywhere in a 20-line stderr tail, so an ordinary build failure on a just-reset store could read as corruption and trigger the heal
+    context: |
+      From the 2026-12-09 macuahuitl install failure (2738-8yf8): why did a store that --reset-state had just cleared look overlay-corrupt? The classifier receives build_failure_message's text: "Build exited with status N; podman's last stderr lines:" plus the last 20 stderr lines joined. It tested the WHOLE text for "overlay" and "no such file", so a RUN step's missing file on one line beside any line that mentions overlay (a storage-driver warning, a context path) classified as corruption. The real signature is one podman line: "creating read-write layer: Stat …/storage/overlay/<id>/diff: no such file or directory".
+      Fix: one line must contain both "storage/overlay" and "no such file". Fixture arms: a RUN step's missing file beside an overlay warning is NOT corruption; a COPY missing from a context path containing "overlay" is NOT; the real signature inside a multi-line tail still IS. Mutant (the old whole-text test) reds the negative arms (measured).
+      Also plausible for that run, not proven: at 19:34:19 a concurrent cargo test on the same store (keepid-warm-test) built and removed an image just as the framework's --squash build was committing; a store-path "no such file" from a concurrent removal is transient, not corruption. The first build's original error was overwritten by the retry's log (the log file is truncated per build); 2738-8yf8's image.build.healed event now records it.
+    exit_criteria:
+      - the classifier judges single lines; the three arms above pass and the old classifier fails them
+  - packet_id: reset-reprovision-retries-once-before-failing
+    order: 2740-at6b
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [install, reset-state, first-run, retry]
+    estimated_hours: 2
+    observed_by: macuahuitl
+    verifiable_closure: "cargo test -p tillandsias-headless --bin tillandsias reprovision_retry_tests"
+    owned_files: [crates/tillandsias-headless/src/main.rs]
+    title: |
+      The reset's reprovision gave up on one failed build and the installer said "re-run this installer", although a plain --init right after went green
+    context: |
+      Per the 2026-10-25 retry ruling (automatic backoff retries, then fail). On macuahuitl 2026-12-09 the v56.12.9.1 installer's `--reset-state` reprovision failed once (chromium-framework) and the install ended; `tillandsias --init` immediately afterwards succeeded.
+      Fix: run_reset_state's two reprovision exits go through reprovision_with_retry: on failure it says one line, waits REPROVISION_RETRY_BACKOFF (10 s) and runs the init once more; a second failure returns both errors; a missing podman ("cannot spawn …") is not retried. Tests over the function's seams: first failure then success is ready (one retry, one 10 s backoff); two failures name both and never try a third; a missing podman is not retried; both reset exits use the retry. Mutant (no retry) reds the first two (measured).
+    exit_criteria:
+      - a first transient failure then success is reported ready, with one backoff
+      - a persistent failure fails after exactly one retry, naming both attempts

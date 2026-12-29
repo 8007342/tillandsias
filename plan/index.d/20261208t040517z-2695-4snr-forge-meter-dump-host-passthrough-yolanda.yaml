@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda on the coordinator's ask, 2026-12-08: the host side of 2694-na4q, left to memo.
+packets:
+- packet_id: forge-meter-dump-host-passthrough
+  order: 2695-4snr
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: linux
+  capability_tags: [forge, router, headless, tray, privacy]
+  related: [2694-na4q, 2691-pmru, 2685-8mn5]
+  title: "host flag puts OPENCODE_ROUTER_METER_DUMP into the forge, pointing at a host-visible mount (opt-in)"
+  context: |
+    2694-na4q made the router write its first metered turn when OPENCODE_ROUTER_METER_DUMP is set in
+    the forge, and opencode_router_start passes it through. Nothing sets it in the forge today: neither
+    the headless --env list nor the ContainerSpec builder injects it. memo owns the tray/headless Rust
+    (coordinator, 2026-12-08). The dump holds prompt text, so the flag is opt-in, never on by default.
+  next_action: >-
+    A host-side opt-in flag (headless and tray launch paths) that sets OPENCODE_ROUTER_METER_DUMP in
+    the forge to a directory on a host-visible mount, so the capture can be collected from the host.
+  exit_criteria:
+    - "An arm: without the host flag, the forge env lacks OPENCODE_ROUTER_METER_DUMP (both launch paths)."
+    - "An arm: with the flag, the forge env carries it, pointing at a dir on a host-visible mount."
+  verifiable_closure: "the two arms on trunk"
+  unscoreable: "unpinnable-until-the-guard-exists (future litmus: litmus-forge-meter-dump-passthrough.yaml)"
+  notes: |
+    size: S. Left to memo per the coordinator.
+  events:
+  - {type: filed, ts: "2026-12-08T04:05:17Z", host: yolanda, summary: 'host side of 2694-na4q, left to memo'}

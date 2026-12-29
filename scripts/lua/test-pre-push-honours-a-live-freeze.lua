@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1176-9vqn, order:1422-fvce, order:1124-7f3u, order:2160-mhsm, order:2245-scgt, order:2404-grd6
 --
@@ -93,6 +94,7 @@ git config core.hooksPath .git/hooks
 git config core.autocrlf false
 mkdir -p scripts/hooks plan/index.d crates/demo
 cp "$ROOT/scripts/hooks/pre-push-local-gate.sh" scripts/hooks/pre-push-local-gate.sh
+cp "$ROOT/scripts/plan-lane-paths.txt" scripts/plan-lane-paths.txt  # 2716-dqxz
 cp "$ROOT/scripts/release-freeze.sh" scripts/release-freeze.sh
 # lib-freeze-paths.sh: the shared freeze predicate both scripts source (1255-s4im).
 for f in gate-stamp.sh plan-binary-probe.sh common.sh lib-freeze-paths.sh; do cp "$ROOT/scripts/$f" "scripts/$f" 2>/dev/null || true; done

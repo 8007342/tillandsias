@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: symlink-litmus-name-the-missing-precondition
+    field: status
+    value: completed
+    ts: "2026-12-19T07:35:23Z"
+    host: windows
+
+events:
+  - packet_id: symlink-litmus-name-the-missing-precondition
+    event:
+      type: completed
+      ts: "2026-12-19T07:35:23Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 21a570d6c litmus:codex-safe-state-shape and litmus:no-credentials-at-rest PASS on Git Bash (named skips) and in WSL
+  - packet_id: symlink-litmus-name-the-missing-precondition
+    event:
+      type: note
+      ts: "2026-12-19T07:35:23Z"
+      host: windows
+      summary: |-
+        In WSL every arm still runs: ok:codex-safe-state:78 arms and ok:credentials-at-rest-fixture:11. Two steps that build the Unix-only tray feature also answer a named skip on Windows.

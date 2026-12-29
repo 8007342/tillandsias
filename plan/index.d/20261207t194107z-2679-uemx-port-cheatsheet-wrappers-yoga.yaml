@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: fleet pass debt slot, bundled under the 2026-12-07 greedy-PR ruling (one domain, one PR).
+packets:
+  - packet_id: port-cheatsheet-policy-wrappers-to-lua
+    order: "2679-uemx"
+    status: in_progress
+    kind: chore
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [shell-to-lua, cheatsheets]
+    estimated_hours: 2
+    title: "Port fetch-cheatsheet-source.sh and regenerate-cheatsheet-index.sh to Lua, one bundle"
+    context: |
+      Both are 28-line drivers: build tillandsias-policy, resolve the first policy binary that RUNS (770-ifeg),
+      exec one subcommand with --repo-root. The Lua ports follow check-cheatsheet-tiers.lua (2241-chtr). The
+      regenerator must forward LC_ALL through the door's env scrub, or test-cheatsheet-index-byte-order (1459-b5fh)
+      runs both locale arms under one locale and proves nothing; that fixture also skips as `absent` the moment
+      its REGEN path stops existing, so it moves with the port. The fetcher forwards proxy variables so a forge's
+      egress proxy still applies. The generated INDEX.md header names the generator, so both INDEX.md copies, the
+      policy crate's header constant and litmus:cheatsheet-tooling-structure move together.
+    exit_criteria:
+      - "regenerate-cheatsheet-index.lua --check exits 0 on the committed INDEX under LC_ALL=C and en_US.UTF-8, and 1 on a mutated INDEX, as the .sh did."
+      - "test-cheatsheet-index-byte-order runs its arms against the Lua (not skip:absent), and goes red when LC_ALL is dropped from the port's @env."
+      - "fetch-cheatsheet-source.lua --tier=bundled --dry-run prints the same plan as the .sh."
+      - "No live caller, gate step, litmus or spec still names either .sh."
+    unscoreable: "pinned-elsewhere: litmus:cheatsheet-tooling-structure and gate step 575 (test-cheatsheet-index-byte-order)."
+    next_action: "Implement on work/2679-uemx."
+    provenance: "macuahuitl-fedora fleet pass 2026-12-07, debt slot (migrate one .sh to Lua), bundled per the greedy-PR ruling."
+    events:
+      - type: filed
+        ts: "2026-12-07T19:41:07Z"
+        host: yoga
+        summary: "filed in_progress for the hourly pass's debt slot"

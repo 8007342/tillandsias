@@ -72,10 +72,15 @@ mod lemonade_models;
 // ORDER 2585-lmpl: the tray preloads the Local Models role set host-side,
 // dark behind the host-only TILLANDSIAS_LEMONADE_ROLE_PRELOAD flag.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod residency;
 mod role_preload;
 // 2492-tdev: DXGI + PnP device detection behind tray_host_devices().
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod host_devices;
+// 2869-gbh4: this host's name and OS, passed to every forge the tray launches.
+// Portable and tested everywhere; the callers are Windows-only.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod host_identity;
 
 // Linux stub modules so unit tests + portable code paths compile cleanly.
 #[cfg(not(target_os = "windows"))]
@@ -124,6 +129,8 @@ const KNOWN_FLAGS: &[&str] = &[
     "--claude",
     "--codex",
     "--opencode",
+    // 2685-h6j5: the Local Models lane (headless already takes --local-models)
+    "--local-models",
     // the one option that modifies GUI mode and must reach `notify_icon::run`
     "--no-provision",
 ];
@@ -411,11 +418,14 @@ fn forge_launch_once() -> i32 {
         ("--claude", Some(SelectedAgent::Claude)),
         ("--codex", Some(SelectedAgent::Codex)),
         ("--opencode", Some(SelectedAgent::OpenCode)),
+        ("--local-models", Some(SelectedAgent::LocalModels)),
         ("--shell", None),
     ] {
         if args.iter().any(|a| a == flag) {
             if intent.is_some() {
-                eprintln!("refused: pass at most one of --shell/--claude/--codex/--opencode");
+                eprintln!(
+                    "refused: pass at most one of --shell/--claude/--codex/--opencode/--local-models"
+                );
                 return 2;
             }
             intent = Some(match agent {
@@ -517,6 +527,8 @@ mod tests {
             vec!["--logs"],
             vec!["--logs", "--tail", "50"],
             vec!["--logs", "--bak"],
+            // 2685-h6j5: the Local Models lane, launchable without a click
+            vec!["--forge", "8007342/tlatoani.net", "--local-models"],
         ] {
             assert_eq!(
                 unknown_flag(&argv(&good)),
@@ -1088,7 +1100,7 @@ fn ",
         );
         assert!(
             src.contains("WslRuntime::is_wsl_service_sane().await")
-                && src.contains("classify_nonzero_distro_exec(&stderr, service_sane)")
+                && src.contains("classify_nonzero_distro_exec(&stdout, &stderr, service_sane)")
                 && policy.contains("E_UNEXPECTED")
                 && policy.contains("DistroExecProbeClass::DistroFailure")
                 && src.contains("DistroExecProbeDecision::ReprovisionDamaged"),

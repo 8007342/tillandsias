@@ -1,0 +1,28 @@
+packets:
+  - packet_id: bound-litmus-does-not-fan-out-on-the-plan-binary-launcher-idiom
+    order: 2786-xc26
+    status: ready
+    kind: fix
+    priority: p1
+    pickup_role: linux
+    owner_host: linux
+    desired_release: v0.5
+    ts: '2026-12-11T08:47:10Z'
+    title: |
+      The land queue's bound-litmus step stops ending could-not-run on a
+      launcher change: a file that appears in a test's command only as the
+      plan-binary launcher idiom is not a per-test input for selection
+    owned_files:
+      - scripts/lua/check-bound-prebuild-litmus.lua
+      - scripts/lua/test-bound-prebuild-litmus.lua
+    exit_criteria:
+      - 'MEASURED BEFORE (2026-12-11, lenovinha): #2286 changed 17 files and selected 404 tests; scripts/plan-binary-probe.sh alone mapped to 417, 414 of them match:command — the "$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" launcher in each command, not the subject. The run ended could-not-run with 335 unrun after 590 s.'
+      - 'A launcher-only command match no longer selects a test by itself; the launcher''s declared tests and its own fixture still run, and a test is still selected by any other changed input (no test whose real inputs changed is skipped).'
+      - 'Before relying on it, the decider proves the launcher is behaviour-equivalent at base and head (resolve_plan_binary resolves the same way in a scratch probe); when it cannot prove that, it selects every command match as today.'
+      - 'MEASURED AFTER on the same #2286 range: selected count and wall time quoted beside the before numbers.'
+      - 'Fixture arms: launcher-only change selects only declared tests; launcher plus subject change selects the subject''s test; equivalence unprovable selects all; a mutant without the equivalence check is caught.'
+    unscoreable: "unpinnable-until-the-guard-exists: the fixture arms above are written with the change; pin litmus:bound-prebuild-litmus-shape on close"
+    notes: |
+      Coordinator queue item 1 (macuahuitl-fedora, 2026-12-11). Successor to
+      2725-mghs (digest cache), which cannot help here: the launcher is in
+      every cache key, so one launcher edit invalidates every entry.

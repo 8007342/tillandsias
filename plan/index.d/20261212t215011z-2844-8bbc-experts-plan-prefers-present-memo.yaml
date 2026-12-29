@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-plan-prefers-present-models
+    order: 2844-8bbc
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, experts-plan, router, downloads]
+    related: [2825-pfzq, 2773-wubi, 2843-w5bq]
+    title: "experts plan proposes downloading Qwen3-14B with main=none while Lemonade already holds fitting chat models"
+    context: |
+      macbookair darwin 2026-12-12, via the coordinator: the planner answered main=none and proposed downloading
+      Qwen3-14B, while Lemonade already held 9 chat models (Qwen3.5-4B, GLM-4.7-Flash, Bonsai 4B/8B,
+      Qwen3.6-35B-A3B-MTP and others). Binding order 2773-wubi: the best result for the hardware, zero config. With
+      auto-download (2825-pfzq) this would spend bandwidth and disk on a model the host does not need.
+    next_action: "the planner ranks every model Lemonade already reports (downloaded=true) that fits the measured budget, by role suitability, before any catalog candidate; it assigns main and the role models from present models first, and proposes a download only for a role nothing present fits; never evicts a loaded main model"
+    exit_criteria:
+      - "with a fitting model present for a role, the plan names that model and proposes no download for that role"
+      - "a download is proposed only for a role with no present fitting model"
+    verifiable_closure: "fixture with a fake Lemonade model list: a present fitting chat model becomes main with no download; a present-but-too-large one is skipped for a smaller present one; a role with nothing present fitting still yields a would-start (negative control); --experts-download --dry-run shows no would-start for satisfied roles"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M. Coordinator: take right after #2384 lands. Ranking among present models needs a suitability signal
+      (catalog rung, measured claim if any, size within budget); document the rule.
+    events:
+    - {type: filed, ts: "2026-12-12T21:50:11Z", host: memo, summary: "planner ignores present models (macbookair darwin)"}

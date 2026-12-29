@@ -1,0 +1,20 @@
+packets:
+  - packet_id: port-refusal-calibration-analyze-bands-to-lua
+    order: 2699-7r59
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [shell-to-lua, debt, refusal-calibration]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:analyze-refusal-bands"
+    owned_files: [scripts/refusal-calibration/analyze-bands.sh, scripts/lua/analyze-refusal-bands.lua, scripts/lua/test-analyze-refusal-bands.lua, scripts/refusal-calibration/README.md]
+    title: |
+      Port scripts/refusal-calibration/analyze-bands.sh to scripts/lua/analyze-refusal-bands.lua (shell-to-lua census, pure row), with a hermetic fixture and a mutant arm
+    context: |
+      The .sh is locale-broken on hosts whose LC_NUMERIC uses a comma: macOS awk printed every per-corpus floor as 0,0000 (measured 2026-12-08 on tlatoanis-macbook-air across all 14 recorded results TSVs). Under LC_ALL=C the Lua port is byte-identical on all 14 (per-corpus rows sorted; awk's order was arbitrary). The Lua runner has no stdin, so the TSV is a path argument.
+    exit_criteria:
+      - the .sh is deleted and the README names the Lua tool
+      - test-analyze-refusal-bands.lua passes with a mutant arm that fails the overlap arm

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_FORGE_IMAGE TILLANDSIAS_GITCONFIG_FIXTURE_BOUND_SECS
 -- @trace spec:git-mirror-service, order:800-ivkg, order:2368-efqj
 --
@@ -21,7 +22,7 @@ local T = fixture.new("forge-standard-gitconfig-path")
 local bound = tonumber(env.get("TILLANDSIAS_GITCONFIG_FIXTURE_BOUND_SECS") or "") or 25
 local t0 = time.now_ms()
 local IMAGE = forge.pick(T)
-if not IMAGE then T:refuse("no-forge-image", "no tillandsias-forge image available (need one build first)") end
+if not IMAGE then T:skip("could-not-run:no-forge-image") end  -- a precondition, not a failed property (2731-sgiu)
 local t1 = time.now_ms()
 local W = T:scratch()
 fs.write(W.rel .. "/gitconfig", '[safe]\n\tdirectory = /home/forge/src/*\n[credential]\n\thelper = \n[url "git://tillandsias-git/"]\n\tinsteadOf = https://github.com/example/\n')

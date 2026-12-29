@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_CLOSURE_TIMEOUT_S
 -- @trace order:1443-qwpj, spec:meta-orchestration
 --
@@ -94,7 +95,7 @@ if index == "" then index = root .. "/plan/index.yaml" end
 
 local function refuse(why) verdict.emit("unscoreable:closure:" .. order .. ":" .. why, 2) end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then refuse("no-plan-binary") end

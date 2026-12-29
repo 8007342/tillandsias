@@ -224,6 +224,17 @@ host-daemon paragraphs below. What now holds:
 - Free plan only: `init` prints the plan it read, calls no billing or
   subscription route, and refuses `refused:fleet-vpn:paid-feature:<step>`.
 
+AMENDED 2026-12-20 (3009-tau8): the node gets its OWN network namespace,
+not the router's. Three reasons: the node holds NET_ADMIN and Mesh
+participants can reach each other by default, so a shared namespace would
+put every router listener on the Mesh address; yoga measured on 2026-10-03
+that the router namespace has no route to Cloudflare (fleet-wan fact 9);
+and doris's link (#2697) reaches the router over a unix socket, so it needs
+no shared namespace. The image is Cloudflare's `cloudflare/mesh`, pinned by
+digest, joined with one `MESH_NODE_TOKEN` per node; `mdm.xml` and the
+service token apply to the superseded join only. The operator-facing
+command is `--mesh-login` (spec: the --mesh-login requirement).
+
 The paragraphs that follow are the SUPERSEDED host-daemon design, kept so
 the diff is readable; nothing in them is to be implemented.
 

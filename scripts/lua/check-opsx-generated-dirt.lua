@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace plan/issues/forge-opsx-skill-sync-dirties-checkout-2026-07-31.md (order 540, reversed by 1440-w8g8), order:2201-opsx
 -- @env PATH HOME
 --
@@ -24,7 +25,7 @@
 --       outcome, and nothing else returns 0 since 1440-w8g8 retired
 --       ok:opsx-only. Its two readers, test-check-opsx-generated-dirt.lua and
 --       meta-orchestration SKILL.md step 4a, change in the same PR.
---       check-resumable-claim-dirt.sh still prints ok:clean-tree with exit 4.)
+--       check-resumable-claim-dirt.lua prints ok:resumable-claim-dirt:clean-tree, exit 0.)
 --   5 — launch-dirt:opsx-only (refuse; report the launch regression)
 --   3 — non-opsx (real dirt present; refuse)
 --   2 — non-opsx:not-a-git-repo (the worktree could not be inspected)

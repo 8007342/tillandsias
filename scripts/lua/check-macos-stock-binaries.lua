@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_MACOS_STOCK_ROOT
 -- @read-env TILLANDSIAS_MACOS_STOCK_ROOT
 -- @trace spec:macos-native-tray, order:1420-umka, order:980-xcaf
@@ -63,7 +64,7 @@ if ok_w and type(walked) == "table" then
         files[#files + 1] = rel
     end
 end
-for _, f in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs", "crates/tillandsias-vm-layer/src/materialize/macos.rs" }) do
+for _, f in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs" }) do
     if readable(at(f)) then files[#files + 1] = f end
 end
 table.sort(files)

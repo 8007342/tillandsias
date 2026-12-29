@@ -1,0 +1,58 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Follow-ups the coordinator attached when accepting #2090 (2689-b2tf, row A3).
+packets:
+  - packet_id: warmth-psi-threshold-measurement
+    order: 2690-7wh8
+    status: ready
+    kind: investigation
+    priority: p2
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-models, inference, benchmark]
+    size: S
+    title: |
+      Measure warmth's memory PSI threshold (some avg10, placeholder 10.0, marked unmeasured:) on memo and macuahuitl under a real swap-in
+    context: |
+      warmth.rs PSI_THRESHOLD = 10.0 is a placeholder carrying an `unmeasured:` marker (test
+      the_psi_threshold_is_marked_unmeasured, litmus:lemonade-warmth-linux-shape). Record
+      /proc/pressure/memory some avg10 on memo (780M iGPU) and macuahuitl (RTX A5000) while a
+      role model swaps in under load, and pick the threshold from those numbers.
+    exit_criteria:
+      - 'A cheatsheet row per host cites the command and the measured some avg10 during a real swap-in.'
+      - 'PSI_THRESHOLD is set from the measurement and the unmeasured: marker is replaced by a measured: citation, with the test and litmus step updated.'
+    verifiable_closure: |
+      litmus:lemonade-warmth-linux-shape passes with its PSI step asserting a measured: citation in place of unmeasured:, and the warmth test asserts the same.
+    related: [2689-b2tf]
+    next_action: Measure on memo, then macuahuitl.
+    events:
+      - type: filed
+        ts: "2026-12-08T04:00:00Z"
+        host: memo
+        summary: "filed ready"
+  - packet_id: tray-project-switch-signal-for-warmth
+    order: 2690-azkk
+    status: ready
+    kind: feature
+    priority: p3
+    desired_release: v0.6
+    pickup_role: linux
+    capability_tags: [local-models, router]
+    size: S
+    title: |
+      A real project_switch signal from the tray to warmth (today forge_open for a different project stands in)
+    context: |
+      warmth.rs turns a forge_open for a project other than the last one into Trigger::ProjectSwitch;
+      that is a stand-in. The tray should emit project_switch where the active project changes and
+      send warmth::Trigger::ProjectSwitch directly. Coordinate with doris's A2 (serving the warmth.*
+      and CAP streams).
+    exit_criteria:
+      - 'The tray sends Trigger::ProjectSwitch when the active project changes, with a test, and the stand-in comment in warmth.rs is removed.'
+    verifiable_closure: |
+      cargo test -p tillandsias-headless --features host-services warmth passes, including a test of the tray sending Trigger::ProjectSwitch on an active-project change.
+    related: [2689-b2tf, 2686-wvip]
+    next_action: Find the tray's active-project change point; agree the signal with A2 (doris).
+    events:
+      - type: filed
+        ts: "2026-12-08T04:00:00Z"
+        host: memo
+        summary: "filed ready"

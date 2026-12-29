@@ -313,7 +313,10 @@ fi
 # its detail would let a service die between the two calls and print a detail
 # block that disagrees with the summary beside it.
 services_report="skipped"
-if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
+# 2822-9jcv: the reporter is Lua now; the skip-build path never set plan_bin, so resolve here.
+_svc_runner="${plan_bin:-}"
+[ -n "$_svc_runner" ] || _svc_runner="$(. "$ROOT/scripts/plan-binary-probe.sh" && resolve_plan_binary 2>/dev/null)" || _svc_runner=""
+if [ -n "$_svc_runner" ] && [ -f "$ROOT/scripts/lua/check-enclave-service-health.lua" ]; then
     # ORDER 994-8r3w. TELL THE CHECK WHAT TO EXPECT, or its absent= counter is a
     # structural constant. The absent-detection loop has always been correct and
     # has never been given an expectation: EXPECTED defaults to empty and no
@@ -336,7 +339,7 @@ if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
     # fails if a future edit stops preflight exporting the variable."
     #
     # A guard whose answer depends on its caller is not a guard, so the default
-    # and the anchor moved into check-enclave-service-health.sh, where every
+    # and the anchor moved into check-enclave-service-health.lua, where every
     # invocation gets them. Preflight now just CONSUMES the verdict.
     #
     # Nothing is passed deliberately: an explicit --expect here would restore
@@ -346,7 +349,7 @@ if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
     # FIX what it can prove needs fixing — four yoga cycles re-noted one
     # stopped proxy for nine hours. The acting ladder never fights an
     # operator (hold marker, grace window, whole-stack-down all refuse).
-    services_line="$(bash "$ROOT/scripts/check-enclave-service-health.sh" --act 2>"$_svc_err" | tail -1)"
+    services_line="$(cd "$ROOT" && "$_svc_runner" script run scripts/lua/check-enclave-service-health.lua -- --act 2>"$_svc_err" | tail -1)"
     case "$services_line" in
         ok:enclave-service-health:*) services_report="ok" ;;
         degraded:enclave-service-health:*)
@@ -364,33 +367,6 @@ if [ -x "$ROOT/scripts/check-enclave-service-health.sh" ]; then
     rm -f "$_svc_err"
 fi
 plan_verdict="${plan_verdict}+services-${services_report}"
-
-# ORDER 975-rsgm. The service check answers "are the containers running?" and
-# cannot see a proxy that will START and then DIE because its certificate and
-# its private key no longer match. That is a real state this host sat in: five
-# cycles of `fail:enclave-service-start-failed:...:action=operator`, where the
-# cause was a CA regenerated without rotating the `tillandsias-ca-key` secret,
-# and squid's own last words named neither file.
-#
-# ADVISORY, never a gate — a desynced CA degrades egress, it does not make the
-# cycle unsafe, and a preflight that refuses on it would strand a host that can
-# still do most of its work.
-ca_report="skip"
-if [ -x "$ROOT/scripts/check-enclave-ca-consistency.sh" ]; then
-    _ca_err="$(mktemp)"
-    ca_line="$(bash "$ROOT/scripts/check-enclave-ca-consistency.sh" 2>"$_ca_err" | tail -1)"
-    case "$ca_line" in
-        ok:enclave-ca-consistent) ca_report="ok" ;;
-        desync:*|absent:*)
-            ca_report="${ca_line%%:*}"
-            cat "$_ca_err" >&2
-            ;;
-        skip:*) ca_report="skip" ;;
-        *) ca_report="no-verdict" ;;
-    esac
-    rm -f "$_ca_err"
-fi
-[ "$ca_report" = "ok" ] || [ "$ca_report" = "skip" ] && : || plan_verdict="${plan_verdict}+ca-${ca_report}"
 
 # Host-state security migration (order 791-swxt). Runs SILENTLY and never
 # touches this script's verdict line, so the pinned arity is unaffected.

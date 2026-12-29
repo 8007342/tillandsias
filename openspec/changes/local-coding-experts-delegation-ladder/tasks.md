@@ -24,7 +24,7 @@ Packet orders are in brackets. The parent story is 1831-74sf. Each task closes o
 
 ## 4. Ledger and ladder
 
-- [ ] 4.1 `delegate-outcome.sh local-record` token, and `local-delegate-ladder.sh` rung arithmetic [1834-ujsf]
+- [ ] 4.1 `delegate-outcome.lua local-record` token, and `local-delegate-ladder.sh` rung arithmetic [1834-ujsf]
 - [ ] 4.2 Re-tag the qualifying haiku rows as `local` with set-field fragments [1836-pfh4]
 
 ## 5. Close

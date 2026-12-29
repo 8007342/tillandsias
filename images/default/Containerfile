@@ -62,10 +62,18 @@ COPY codex-safe-state.sh /usr/local/lib/tillandsias/codex-safe-state.sh
 # 1750-a4re: the Bash command policy for Claude in EVERY forge, not only in
 # Tillandsias checkouts. policy-bin/tillandsias-plan is a static musl build
 # staged by scripts/build-forge-plan-bin.sh (a build artifact, never committed;
-# the release's nix build always stages it). The directory is tracked, so a
-# dev tree without the binary still builds an image. bash-policy-hook is what
+# the release's nix build always stages it). bash-policy-hook is what
 # config-overlay/claude/settings.json names, and it refuses every command when
 # no binary can decide (fails closed).
+# 2690-3msj, THE STAGING CONTRACT shared by every platform's image build
+# (Linux, macOS, and the Windows guest): the binary MUST be at
+# images/default/policy-bin/tillandsias-plan in the build context, or this
+# build stops with refused:forge-image:no-plan-binary. It used to build
+# silently without it, and that forge refused every Bash command and every
+# `tillandsias-plan script run --helper` caller did nothing. The only opt-out
+# is TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 (a build arg; the headless image build
+# forwards the env var of that name), which gives skip:forge-image:no-plan-binary.
+ARG TILLANDSIAS_FORGE_PLAN_OPTIONAL=0
 # 1788-qlwq: the same binary is also on PATH (/usr/local/bin is on both the
 # login and the non-login PATH), so a new project's discipline hook stubs and
 # install-hooks find it; before this every stub refused with no-plan-binary.
@@ -73,9 +81,18 @@ COPY codex-safe-state.sh /usr/local/lib/tillandsias/codex-safe-state.sh
 COPY policy-bin/ /usr/local/lib/tillandsias/policy-bin/
 COPY bash-policy-hook /usr/local/lib/tillandsias/bash-policy-hook
 RUN chmod 0755 /usr/local/lib/tillandsias/bash-policy-hook \
-    && { [ ! -e /usr/local/lib/tillandsias/policy-bin/tillandsias-plan ] \
-         || { chmod 0755 /usr/local/lib/tillandsias/policy-bin/tillandsias-plan \
-              && ln -sf /usr/local/lib/tillandsias/policy-bin/tillandsias-plan /usr/local/bin/tillandsias-plan; }; }
+    && if [ -e /usr/local/lib/tillandsias/policy-bin/tillandsias-plan ]; then \
+           chmod 0755 /usr/local/lib/tillandsias/policy-bin/tillandsias-plan \
+           && ln -sf /usr/local/lib/tillandsias/policy-bin/tillandsias-plan /usr/local/bin/tillandsias-plan \
+           && /usr/local/bin/tillandsias-plan --version; \
+       elif [ "$TILLANDSIAS_FORGE_PLAN_OPTIONAL" = 1 ]; then \
+           echo "WARNING: TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 honoured — skip:forge-image:no-plan-binary: this forge has no bash-policy decider (it refuses every Claude Bash command) and every tillandsias-plan helper is disabled (2690-3msj)" >&2; \
+       else \
+           echo "refused:forge-image:no-plan-binary — images/default/policy-bin/tillandsias-plan was not staged into the build context (2690-3msj)" >&2; \
+           echo "  why: without it the forge refuses every Claude Bash command and every tillandsias-plan helper does nothing" >&2; \
+           echo "  remedy: bash scripts/build-forge-plan-bin.sh before the image build; to build without it on purpose set TILLANDSIAS_FORGE_PLAN_OPTIONAL=1" >&2; \
+           exit 1; \
+       fi
 COPY brew-tools-allowlist.txt /usr/local/lib/tillandsias/brew-tools-allowlist.txt
 COPY brew-shim-exec.sh /usr/local/bin/tillandsias-brew-shim-exec
 # 767-nkkq: minimal PID-1 crash supervision for non-interactive harness runs —
@@ -85,9 +102,15 @@ COPY harness-supervisor.sh /usr/local/bin/harness-supervisor
 # 1385-h6uz: announce each opencode tool call as it STARTS (opencode run prints
 # a call only on completion, so a long build was silent for hours).
 COPY opencode-tool-start-follower.sh /usr/local/bin/opencode-tool-start-follower
+# 2957-d7vr: the final assistant text and tool count of the last opencode run,
+# read from opencode.db, for the supervisor's continue-until-DONE check.
+COPY opencode-session-tail.sh /usr/local/bin/opencode-session-tail
+# Model:/Lane: commit trailers for the prepare-commit-msg hook (order 2886-qv5i).
+COPY model-provenance.sh /usr/local/bin/tillandsias-model-provenance
 # 1941-rlim: a provider usage limit is reported as itself and holds later
 # launches; sourced by the follower, harness-supervisor and the entrypoint.
 COPY lib-provider-limit.sh /usr/local/lib/tillandsias/lib-provider-limit.sh
+COPY lib-crash-salvage.sh /usr/local/lib/tillandsias/lib-crash-salvage.sh
 COPY vault-cli.sh /usr/local/bin/vault-cli.sh
 COPY codex-device-auth.sh /usr/local/bin/codex-device-auth
 COPY codex-oauth-vault.sh /usr/local/bin/codex-oauth-vault
@@ -105,6 +128,9 @@ COPY lib-localized-errors.sh /usr/local/lib/tillandsias/lib-localized-errors.sh
 # Sourced by lib-common.sh from its own directory; kept separate so litmus can
 # exercise the state grammar with a stubbed curl outside the image.
 COPY lib-inference-state.sh /usr/local/lib/tillandsias/lib-inference-state.sh
+# @trace order:1747-we43 — lifecycle FAILED lines projected into the startup
+# context; sourced by lib-common.sh from its own directory.
+COPY lib-launch-failures.sh /usr/local/lib/tillandsias/lib-launch-failures.sh
 # @trace order:2049-y7k8 — the Lua bodies of the ported helpers (openspec
 # forge-lua-helpers), run by `tillandsias-plan script run --helper`. Each
 # lib-*.sh finds its module at /usr/local/lib/tillandsias/lua/; without this
@@ -144,6 +170,10 @@ COPY lib-project-engine-capability.sh /usr/local/lib/tillandsias/lib-project-eng
 # tree and were never copied, so a built forge silently took every fallback.
 # scripts/lua/check-forge-lib-copies.lua refuses a sourced lib with no COPY.
 COPY lib-embed-endpoint.sh /usr/local/lib/tillandsias/lib-embed-endpoint.sh
+# Generic Local Experts corpus (checkout + cheatsheet bundle) for projects with
+# no scripts/spec-index-ensure.sh; run by lib-common.sh (ensure_forge_spec_index,
+# start_expert_serve_fail_soft).
+COPY forge-expert-corpus.sh /usr/local/lib/tillandsias/forge-expert-corpus.sh
 COPY lib-experts-probe.sh /usr/local/lib/tillandsias/lib-experts-probe.sh
 COPY lib-ledger-freshness.sh /usr/local/lib/tillandsias/lib-ledger-freshness.sh
 COPY lib-mcp-build-id.sh /usr/local/lib/tillandsias/lib-mcp-build-id.sh
@@ -154,6 +184,10 @@ COPY lib-local-models.sh /usr/local/lib/tillandsias/lib-local-models.sh
 COPY opencode-router.mjs /usr/local/lib/tillandsias/opencode-router.mjs
 # 2574-lmrc: the per-host role map the router reads beside itself.
 COPY local-models-roles.json /usr/local/lib/tillandsias/local-models-roles.json
+# 2882-23cm: the slim first-turn step (applies a small tier's first_turn_prompt,
+# measures the first turn with the project's AGENTS.md, drops pieces to fit).
+COPY opencode-first-turn.mjs /usr/local/lib/tillandsias/opencode-first-turn.mjs
+COPY opencode-first-turn.json /usr/local/lib/tillandsias/opencode-first-turn.json
 
 # ── Entrypoints ────────────────────────────────────────────────
 COPY entrypoint.sh /usr/local/bin/tillandsias-entrypoint.sh
@@ -178,6 +212,8 @@ RUN chmod +x /usr/local/bin/tillandsias-entrypoint.sh \
              /usr/local/bin/tillandsias-brew-shim-exec \
              /usr/local/bin/harness-supervisor \
              /usr/local/bin/opencode-tool-start-follower \
+             /usr/local/bin/opencode-session-tail \
+             /usr/local/bin/tillandsias-model-provenance \
              /usr/local/bin/vault-cli.sh \
              /usr/local/bin/codex-device-auth \
              /usr/local/bin/codex-oauth-vault \
@@ -218,6 +254,10 @@ COPY config-overlay/opencode/instructions/ /home/forge/.config/opencode/instruct
 # so a runtime host overlay (once wired) can override these defaults.
 COPY config-overlay/opencode/config.json /home/forge/.config-overlay/opencode/config.json
 COPY config-overlay/opencode/tui.json /home/forge/.config-overlay/opencode/tui.json
+# config.json names every instruction file by its .config-overlay path, and the
+# slim first turn reads them there (2921-xsns). Without this copy OpenCode ran
+# with no forge guidance at all and the slim prompt was silently not applied.
+COPY config-overlay/opencode/instructions/ /home/forge/.config-overlay/opencode/instructions/
 COPY config-overlay/mcp/ /home/forge/.config-overlay/mcp/
 # @trace spec:forge-environment-discoverability, order:568
 # Claude keeps OAuth and project state in ~/.claude.json, so its entrypoint
@@ -279,6 +319,9 @@ COPY cli/tillandsias-models /opt/agents/tillandsias-cli/bin/tillandsias-models
 # adapter (images/inference/tiers/); tillandsias-models' tier_for reads them.
 COPY cli/tiers/ /opt/agents/tillandsias-cli/share/tiers/
 COPY cli/tellme /opt/agents/tillandsias-cli/bin/tellme
+# 3036-4fey: call one host tool on the lane socket from a shell (stock Lua).
+COPY cli/tillandsias-mcp-call /opt/agents/tillandsias-cli/bin/tillandsias-mcp-call
+COPY cli/test/ /opt/agents/tillandsias-cli/test/
 # order 1864-qymj: Lua helpers for asserted multi-edits and conflict hunks.
 COPY cli/lua-edit /opt/agents/tillandsias-cli/bin/lua-edit
 COPY cli/lua-conflict /opt/agents/tillandsias-cli/bin/lua-conflict
@@ -287,6 +330,14 @@ COPY cli/tillandsias-doctor /opt/agents/tillandsias-cli/bin/tillandsias-doctor
 # 1637-5765: `flutter` runs in the shared tillandsias-flutter sibling image,
 # prepared on first use; this is only the client (python3, the lane socket).
 COPY cli/flutter /opt/agents/tillandsias-cli/bin/flutter
+# 2959-c7x8: `lean`, `lake`, `elan` and `lean-mcp` run in the opt-in tillandsias-lean
+# sibling image, prepared on first use; one Lua front, the name picks the program.
+COPY cli/lean /opt/agents/tillandsias-cli/bin/lean
+# 3037-sp91: `blender-python` runs Blender (bpy 5.3) in the opt-in tillandsias-blender
+# sibling image, prepared on first use; else a bpy venv in the project cache.
+COPY cli/blender-python /opt/agents/tillandsias-cli/bin/blender-python
+# 2998-pend: answers MCP while that image is prepared, from the pinned server's own replies.
+COPY cli/lean-mcp-front.lua cli/lean-mcp-snapshot.jsonl /usr/local/lib/tillandsias/
 # 2005-ccli: content-addressed per-project stage cache (python3, no privilege).
 COPY cli/tillandsias-cache /opt/agents/tillandsias-cli/bin/tillandsias-cache
 # 2005-ccli slice 2: dry-run blast radius and cost of a change (python3).
@@ -300,6 +351,9 @@ COPY cli/tillandsias-room /opt/agents/tillandsias-cli/bin/tillandsias-room
 # 2067-dwqd: run a heavy job inside the forge's real budget (queue, headroom,
 # thread caps, process-tree kill on sustained memory pressure); stock Lua 5.4.
 COPY cli/forge-guard /opt/agents/tillandsias-cli/bin/forge-guard
+# 2865-vqbj: forges hold no GitHub token, so `gh` is a shim that names the push
+# lane and exits 1 (no hang, no auth prompt); /usr/local/bin precedes /usr/bin.
+COPY cli/gh /opt/agents/tillandsias-cli/bin/gh
 # 1874-pn3s: `flutter` is now a shell front that runs this lane client when the
 # lane is ready, else a cached SDK from the project cache, else a typed refusal.
 COPY cli/flutter-lane /opt/agents/tillandsias-cli/libexec/flutter-lane
@@ -309,16 +363,23 @@ RUN chmod +x /opt/agents/tillandsias-cli/bin/* \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-services /usr/local/bin/tillandsias-services \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-models /usr/local/bin/tillandsias-models \
     && ln -sf /opt/agents/tillandsias-cli/bin/tellme /usr/local/bin/tellme \
+    && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-mcp-call /usr/local/bin/tillandsias-mcp-call \
     && ln -sf /opt/agents/tillandsias-cli/bin/lua-edit /usr/local/bin/lua-edit \
     && ln -sf /opt/agents/tillandsias-cli/bin/lua-conflict /usr/local/bin/lua-conflict \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-doctor /usr/local/bin/tillandsias-doctor \
     && ln -sf /opt/agents/tillandsias-cli/bin/flutter /usr/local/bin/flutter \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lean \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lake \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/elan \
+    && ln -sf /opt/agents/tillandsias-cli/bin/lean /usr/local/bin/lean-mcp \
+    && ln -sf /opt/agents/tillandsias-cli/bin/blender-python /usr/local/bin/blender-python \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-cache /usr/local/bin/tillandsias-cache \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-impact /usr/local/bin/tillandsias-impact \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-trust /usr/local/bin/tillandsias-trust \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-listen /usr/local/bin/tillandsias-listen \
     && ln -sf /opt/agents/tillandsias-cli/bin/tillandsias-room /usr/local/bin/tillandsias-room \
-    && ln -sf /opt/agents/tillandsias-cli/bin/forge-guard /usr/local/bin/forge-guard
+    && ln -sf /opt/agents/tillandsias-cli/bin/forge-guard /usr/local/bin/forge-guard \
+    && ln -sf /opt/agents/tillandsias-cli/bin/gh /usr/local/bin/gh
 
 # ── Skills mapping ─────────────────────────────────────────────
 # @trace

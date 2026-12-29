@@ -44,14 +44,19 @@ provider_limit_dir() {
 # Is this log line a provider usage limit? Only the ERROR line: when fetch
 # tracing is on, the `< 429` status line comes BEFORE its Retry-After header,
 # so recording on it would miss the provider's own value.
+# 3095-dnsi: Antigravity's CLI log says
+#   HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached … Resets in 3h8m1s
+# (measured on macuahuitl 2026-12-27), and carries its own reset on that line.
 provider_limit_is_limit_line() {
     case "$1" in
         *"Free usage limit reached"*) return 0 ;;
+        *"RESOURCE_EXHAUSTED"*"quota"*) return 0 ;;
     esac
     return 1
 }
 
-# The seconds in a `Retry-After: <n>` line, or nothing.
+# The seconds in a `Retry-After: <n>` line, or in a `Resets in <h>h<m>m<s>s`
+# one (any part may be absent), or nothing.
 provider_limit_retry_after_of() {
     case "$1" in
         *"Retry-After:"*)
@@ -60,22 +65,71 @@ provider_limit_retry_after_of() {
             v="${v%%[!0-9]*}"
             [ -n "$v" ] && printf '%s\n' "$v"
             ;;
+        *"Resets in "[0-9]*)
+            local r="${1#*Resets in }" n="" t=0 c
+            r="${r%%[!0-9hms]*}"
+            while [ -n "$r" ]; do
+                c="${r%"${r#?}"}"
+                r="${r#?}"
+                case "$c" in
+                    [0-9]) n="$n$c" ;;
+                    h) t=$((t + 10#${n:-0} * 3600)); n="" ;;
+                    m) t=$((t + 10#${n:-0} * 60)); n="" ;;
+                    s) t=$((t + 10#${n:-0})); n="" ;;
+                esac
+            done
+            [ "$t" -gt 0 ] && printf '%s\n' "$t"
+            ;;
     esac
+}
+
+# _provider_limit_clock <mode> <args...> — run lua/provider-limit.lua (beside
+# this file in a checkout, /usr/local/lib/tillandsias/lua/ in the image) on the
+# plan binary's helper runner: the clock, with no `date` fork (2706-2aqu, paying
+# forge-helper-shell). Non-zero when there is no runner, no module, or no answer.
+# WITHOUT A CLOCK nothing is guessed: a limit is not recorded (the verdict still
+# prints, retry_after=unknown) and an existing one is not judged active.
+_provider_limit_clock() {
+    local run="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" lua="" c out
+    if ! command -v "$run" >/dev/null 2>&1; then
+        printf 'refused:no-plan-binary:_provider_limit_clock — %s is not on PATH, so no limit deadline is recorded or judged (2690-3msj)\n' "$run" >&2
+        printf '  why: the clock runs lua/provider-limit.lua on the plan binary; without it the deadline is unknown\n  remedy: the forge image must ship /usr/local/bin/tillandsias-plan (or set TILLANDSIAS_PLAN_BIN)\n' >&2
+        return 1
+    fi
+    for c in "${BASH_SOURCE[0]%/*}/lua/provider-limit.lua" /usr/local/lib/tillandsias/lua/provider-limit.lua; do
+        if [ -r "$c" ]; then lua="$c"; break; fi
+    done
+    [ -n "$lua" ] || return 1
+    out="$("$run" script run --helper "$lua" -- "$@" 2>/dev/null)" || return 1
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
 }
 
 # provider_limit_record <provider> <hold-seconds>
 # Writes the record and prints the operator line and the verdict.
 provider_limit_record() {
-    local provider="$1" hold="$2" dir now until until_utc
+    local provider="$1" hold="$2" dir stamp until until_utc now_utc
     dir="$(provider_limit_dir)"
     mkdir -p "$dir" 2>/dev/null || true
-    now="$(date -u +%s)"
-    until=$((now + hold))
-    # GNU date (the forge) or BSD date (a macOS fixture host).
-    until_utc="$(date -u -d "@$until" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
-        || date -u -r "$until" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
-        || printf '%s' "$until")"
-    printf '%s %s %s\n' "$until" "$until_utc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$dir/$provider" 2>/dev/null || true
+    if stamp="$(_provider_limit_clock stamp "$hold")"; then
+        read -r until until_utc now_utc <<<"$stamp"
+    fi
+    case "${until:-}" in
+        '' | *[!0-9]*)
+            printf '[forge] provider usage limit reached (%s); no clock to record its deadline\n' "$provider"
+            printf 'blocked:provider-usage-limit:provider=%s:retry_after=unknown\n' "$provider"
+            return 0
+            ;;
+    esac
+    printf '%s %s %s\n' "$until" "$until_utc" "$now_utc" >"$dir/$provider" 2>/dev/null || true
+    # 3095-dnsi: the same record at the top of this forge's message lane, where
+    # the host's mover reads it on its sweep and tells senders the lane is rate
+    # limited (presence::LIMIT_RECORD). Written whole, then renamed.
+    local lane="${TILLANDSIAS_MSG_FORGE_MOUNT:-/run/host/tillandsias-msg}"
+    if [ -d "$lane" ] && [ -w "$lane" ]; then
+        printf '%s %s %s %s\n' "$until" "$until_utc" "$now_utc" "$provider" >"$lane/.provider-limit.tmp" 2>/dev/null \
+            && mv -f "$lane/.provider-limit.tmp" "$lane/provider-limit" 2>/dev/null || true
+    fi
     printf '[forge] provider usage limit reached, retry after %s (%s)\n' "$until_utc" "$provider"
     printf 'blocked:provider-usage-limit:provider=%s:retry_after=%s\n' "$provider" "$until_utc"
 }
@@ -83,12 +137,13 @@ provider_limit_record() {
 # provider_limit_active <provider> — 0 while a recorded limit has not lifted;
 # prints its until-utc.
 provider_limit_active() {
-    local f until until_utc
+    local f until until_utc now
     f="$(provider_limit_dir)/$1"
     [ -r "$f" ] || return 1
     read -r until until_utc _ <"$f" 2>/dev/null || return 1
     case "$until" in '' | *[!0-9]*) return 1 ;; esac
-    [ "$(date -u +%s)" -lt "$until" ] || return 1
+    now="$(_provider_limit_clock now)" || return 1
+    [ "$now" -lt "$until" ] || return 1
     printf '%s\n' "$until_utc"
 }
 
@@ -97,7 +152,7 @@ provider_limit_active() {
 # `<until-utc> <recorded-by>` of the latest one.
 provider_limit_shared_active() {
     local now best=0 best_line="" entry p until until_utc by rest
-    now="$(date -u +%s)"
+    now="$(_provider_limit_clock now)" || return 1
     local IFS=';'
     for entry in ${TILLANDSIAS_PROVIDER_LIMIT_SHARED:-}; do
         IFS=' ' read -r p until until_utc by rest <<<"$entry"

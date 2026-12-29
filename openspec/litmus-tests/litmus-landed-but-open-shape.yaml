@@ -17,6 +17,7 @@ preconditions:
 
 critical_path:
   - step: "fixture parses and is executable"
+    # missing-path-ok: scripts/test-landed-but-open.sh absence assertion: ! test -e proves the Lua port retired the shell fixture
     command: "test -f scripts/lua/test-landed-but-open.lua && ! test -e scripts/test-landed-but-open.sh && echo 'ok: parse'"
     timeout_ms: 2000
     expected_behavior: "ok: parse"

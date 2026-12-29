@@ -1,5 +1,6 @@
--- @trace order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
--- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
+#!/usr/bin/env -S tillandsias-plan script run
+-- @trace order:2524-mbnd, order:1577-g96z, order:1570-k5yt, order:1577-57u3, order:1589-hm2r, order:2470-jqnv, spec:ci-release
+-- @env TILLANDSIAS_CARRIED_BASE TILLANDSIAS_CARRIED_HEAD TILLANDSIAS_CARRIED_REF TILLANDSIAS_CARRIED_NO_FETCH TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_CARRIED_GH PATH HOME GH_CONFIG_DIR XDG_CONFIG_HOME
 --
 -- check-carried-obligations.lua — what does THIS change owe each carried
 -- obligation backlog? The rule is methodology/convergence.yaml
@@ -33,6 +34,14 @@
 -- DUE is the change's own diff, `git diff --name-only BASE...HEAD` (BASE
 -- defaults to origin/linux-next, as the -added deciders do), against the
 -- backlog's `area` globs (`*` stays inside one path segment, `**` crosses).
+-- A backlog that names a `module_table` is also MODULE-BOUND (2524-mbnd): it is
+-- due only when a changed path in the area belongs to a module of that table,
+-- as a listed script, its scripts/lua port, or the test of either, and only
+-- that module's MODULE-BOUND scripts are offered. With none of them small
+-- enough to carry, nothing is owed. EDITING a listed script owes that script's
+-- own port or a waiver, outside the area and over the ceiling too, unless it is
+-- KEEP-SHELL: the edit is the cheapest moment to port it. Porting a listed
+-- script below scripts/ pays (paid:retired-listed:<path>).
 -- PAID means the counter of EXISTING items fell — for shell-to-lua, the
 -- population check-shell-ratchet.lua counts as `sh=` (top-level scripts/
 -- check-/test-/verify-/guard- .sh outside bootstrap-shell-allowlist.txt), read
@@ -71,6 +80,13 @@
 --
 -- Arguments: --landing  refuse a due, silent change (the land queue's mode).
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local BASE = env.get("TILLANDSIAS_CARRIED_BASE")
 if not BASE or BASE == "" then BASE = env.get("TILLANDSIAS_GATE_DIFF_BASE") end
 if not BASE or BASE == "" then BASE = "origin/linux-next" end
@@ -269,6 +285,11 @@ local HELPER_SHELL_SET = {}
 for _, c in ipairs(HELPER_SHELL_CMDS) do HELPER_SHELL_SET[c] = true end
 local HELPER_DEFAULT_POPULATION = { "images/default/lib-*.sh", "images/default/config-overlay/mcp/mcp-usage-log.sh" }
 
+local RESERVED_BEFORE_COMMAND = {
+    ["if"] = true, ["elif"] = true, ["while"] = true, ["until"] = true,
+    ["then"] = true, ["do"] = true, ["else"] = true, ["time"] = true,
+}
+
 -- The external commands at command positions on one code line, in order.
 local function helper_shell_outs(line)
     if line:match("^%s*#") then return {} end
@@ -278,13 +299,19 @@ local function helper_shell_outs(line)
     local l = line:gsub("%$%(", "\n"):gsub("`", "\n"):gsub("&&", "\n"):gsub("||", "\n")
         :gsub("|", "\n"):gsub(";", "\n")
     for seg in (l .. "\n"):gmatch("([^\n]*)\n") do
-        -- skip leading assignments, `command`, `exec`, `!`, `(`, `{`
+        -- skip leading assignments, `command`, `exec`, `!`, `(`, `{`, and the
+        -- reserved words a command can follow (2748-zf5g: `if ! grep` hid
+        -- its grep, so a port moving a fork behind one booked a false drain)
         local rest = seg
         while true do
             local nxt = rest:match("^%s*[%(%{!]%s*(.*)$")
                 or rest:match("^%s*[%a_][%w_]*=%S*%s+(.*)$")
                 or rest:match("^%s*command%s+(.*)$")
                 or rest:match("^%s*exec%s+(.*)$")
+            if not nxt then
+                local kw, after = rest:match("^%s*(%a+)%s+(.*)$")
+                if kw and RESERVED_BEFORE_COMMAND[kw] then nxt = after end
+            end
             if not nxt or nxt == rest then break end
             rest = nxt
         end
@@ -445,6 +472,68 @@ local function snapshot()
     end
     return SNAPSHOT
 end
+-- ORDER 2754-h4s3. A REF WHOSE PR IS CLOSED TAKES NOTHING. taken-by keyed on
+-- the ref alone, so a branch kept after its PR was closed (draft #1334,
+-- work/2221-rfaa, closed with a tombstone naming its successor; deleting a
+-- remote ref needs the operator) blocked the port it once carried for ever,
+-- and the successor could only pass with a conflict waiver. ONE call per run,
+-- made only when some ref would take an item, naming only those refs: a
+-- GraphQL query with one `pullRequests(headRefName:)` alias per ref.
+-- Measured on yoga 2026-12-10: per-ref `gh pr view` cost ~13 s a run; `gh pr
+-- list --state all` read all 2233 PRs in 10.6 s; `--search head:work/` stops
+-- at the search API's 1000-result cap (silently partial); the aliased query
+-- answered in 0.54 s. A ref with any OPEN PR (a draft included) takes, as
+-- before; one whose PRs are all CLOSED/MERGED takes nothing (stderr:
+-- `taken-by-skipped:<ref>:pr-<state>`). No PR, no gh, offline, any error:
+-- today's behaviour, it takes — an unknown never frees an item. gh hangs on a
+-- locked login keyring, so the call has a hard 10 s timeout; on timeout or
+-- error every ref takes and stderr says `taken-by-pr-state-unknown:<cause>`.
+-- TILLANDSIAS_CARRIED_GH names the gh to run (the fixture's stub).
+-- Returns ref -> "OPEN" | "CLOSED" | "MERGED" | "" (no PR), or nil (unknown).
+local function pr_states_for(names)
+    if #names == 0 then return {} end
+    local gh = env.get("TILLANDSIAS_CARRIED_GH")
+    if gh == nil or gh == "" then gh = "gh" end
+    local genv = {}
+    for _, k in ipairs({ "PATH", "HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME" }) do
+        local v = env.get(k)
+        if v and v ~= "" then genv[k] = v end
+    end
+    local parts = {}
+    for i, n in ipairs(names) do
+        -- refs are git ref names: no quote or backslash can occur in them.
+        parts[#parts + 1] = string.format('r%d:pullRequests(headRefName:"%s",first:20){nodes{state}}', i, n)
+    end
+    local q = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
+        .. table.concat(parts, " ") .. "}}"
+    local ok, r = pcall(proc.run, { argv = { gh, "api", "graphql",
+        "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" .. q,
+        "--jq", '.data.repository | to_entries[] | "\\(.key) \\([.value.nodes[].state] | join(","))"' },
+        env = genv, timeout_ms = 10000 })
+    local cause
+    if not ok or not r then cause = "gh-not-runnable"
+    elseif r.status ~= "exited" then cause = "gh-" .. tostring(r.status)
+    elseif r.code ~= 0 then cause = "gh-exit-" .. tostring(r.code)
+    end
+    if cause then
+        log.raw("  taken-by-pr-state-unknown:" .. cause .. " (2754-h4s3: every ref takes, as before)\n")
+        return nil
+    end
+    local states = {}
+    for _, l in ipairs(lines(r.stdout or "")) do
+        local i, sts = l:match("^r(%d+) ?(.*)$")
+        local n = i and names[tonumber(i)]
+        if n then
+            local st = ""
+            for s in (sts or ""):gmatch("%u+") do
+                if s == "OPEN" then st = "OPEN" elseif st == "" or st == "MERGED" then st = s end
+            end
+            states[n] = st
+        end
+    end
+    return states
+end
+
 
 -- Items another open work ref already deletes (ported or retired there): one
 -- `git diff --name-only --diff-filter=D merge-base..tip` per origin/work/*
@@ -477,7 +566,18 @@ local function taken_items()
         diverged[(d:gsub("^refs/remotes/origin%-diverged/", ""))] = true
     end
     -- END-1607-DIVERGED
+    local pending = {} -- 2754-h4s3: { ref, items } in ref order, judged after the loop
     local _, refs = git({ "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/work/" })
+    -- ORDER 2911-fmid. Which refs BASE does not contain, asked once for all of
+    -- them: a merge-base process or two per ref, over 807 refs, took most of 72 s.
+    -- When git cannot answer, `unmerged` stays nil and each ref is asked on its
+    -- own: an empty set would say that no ref takes anything.
+    local unmerged
+    local ok_um, um = git({ "for-each-ref", "--format=%(refname:short)", "--no-merged=" .. BASE, "refs/remotes/origin/work/" })
+    if ok_um then
+        unmerged = {}
+        for _, ref in ipairs(lines(um)) do unmerged[ref] = true end
+    end
     for _, ref in ipairs(lines(refs)) do
         -- BEGIN-1607-SKIP
         local name = ref:gsub("^origin/", "")
@@ -485,9 +585,19 @@ local function taken_items()
             log.raw("  taken-by-unknown:" .. name .. ":diverged (the mirror could not prove upstream holds this tip; 1607-8bq5) snapshot=" .. snapshot())
         else
         -- END-1607-SKIP
-        local merged = git({ "merge-base", "--is-ancestor", ref, BASE })
-        local mine = (ref == "origin/" .. own) or git({ "merge-base", "--is-ancestor", ref, HEAD })
+        local mine = ref == "origin/" .. own
+        local merged
+        if unmerged then merged = not unmerged[ref]
+        else merged = git({ "merge-base", "--is-ancestor", ref, BASE }) end
+        -- 2911-fmid: the 2122-hv95 question first. A ref none of whose own commits
+        -- deletes a file takes nothing, and that is most of them. A ref HEAD
+        -- contains has no commit of its own, so it needs no test here.
+        local own_del = ""
         if not merged and not mine then
+            local _, d = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
+            own_del = d
+        end
+        if text.trim(own_del) ~= "" then
             -- ORDER 2044-kx7e. Diff from merge-base(HEAD, ref), not (BASE,
             -- ref): a ref STACKED ON this change contains this change's own
             -- deletions, and from BASE it reported them as taking the item
@@ -505,17 +615,33 @@ local function taken_items()
                 -- inherited deletion shows again (#1149/#1150/#1152 evicted by
                 -- #1156, 2026-11-19). A deletion is the other ref's only if a
                 -- commit HEAD does not already contain performs it.
-                local _, own_del = git({ "log", "--format=", "--name-only", "--diff-filter=D", HEAD .. ".." .. ref })
                 local by_ref = {}
                 for _, f in ipairs(lines(own_del)) do by_ref[f] = true end
+                local takes = {}
                 for _, f in ipairs(lines(del)) do
-                    if by_ref[f] and not taken_cache[f] then taken_cache[f] = ref:gsub("^origin/", "") end
+                    if by_ref[f] then takes[#takes + 1] = f end
                 end
+                -- 2754-h4s3: held until every ref is read, then one PR query.
+                local rname = (ref:gsub("^origin/", ""))  -- not `name`: the 1607 cut removes it
+                if #takes > 0 then pending[#pending + 1] = { ref = rname, items = takes } end
             end
         end
         -- BEGIN-1607-SKIP-END
         end
         -- END-1607-SKIP-END
+    end
+    local names = {}
+    for _, p in ipairs(pending) do names[#names + 1] = p.ref end
+    local states = pr_states_for(names) or {}
+    for _, p in ipairs(pending) do
+        local st = states[p.ref] or ""
+        if st == "CLOSED" or st == "MERGED" then
+            log.raw("  taken-by-skipped:" .. p.ref .. ":pr-" .. st:lower() .. " (2754-h4s3) snapshot=" .. snapshot() .. "\n")
+        else
+            for _, f in ipairs(p.items) do
+                if not taken_cache[f] then taken_cache[f] = p.ref end
+            end
+        end
     end
     return taken_cache
 end
@@ -554,7 +680,7 @@ local function blocked_items()
     blocked_cache = {}
     local ok, listing = git({ "show", HEAD .. ":scripts/portability/shell-to-lua-blocked.txt" })
     if not ok then return blocked_cache end
-    local plan = env.get("TILLANDSIAS_PLAN_BIN")
+    local plan = named_plan_bin()
     if not plan or plan == "" then plan = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
     for _, l in ipairs(lines(listing)) do
         local path, order = l:match("^%s*([^#%s]%S*)%s+(%d+%-%w+)%s*$")
@@ -608,6 +734,59 @@ local function candidates(pop, ceiling)
     return top
 end
 
+-- ORDER 2524-mbnd. The MODULE-BOUND scripts of the modules this change touches, as
+-- offers, then the listed scripts it edits and the first it retires; nil when the backlog names no table, or the merge base has none (then
+-- the whole backlog is offered, as before). The table is read at the merge base,
+-- so a change cannot edit itself out of a module. Only a top-level script is
+-- offered: retiring a nested one would not pay.
+local function module_offers(b, area)
+    if type(b.module_table) ~= "string" then return nil end
+    local ok, tbl = git({ "show", MERGE_BASE .. ":" .. b.module_table })
+    if not ok then
+        log.raw("  module-table-unreadable:" .. b.module_table .. " (the whole backlog is offered)")
+        return nil
+    end
+    local touched, edits = {}, {}
+    for _, path in ipairs(changed) do
+        edits[path] = true
+        for _, g in ipairs(area) do
+            if path:match(glob_to_pattern(g)) then touched[path] = true end
+        end
+    end
+    local mods, cur, edited, retired = {}, nil, {}, nil
+    for _, l in ipairs(lines(tbl)) do
+        if l:match("^### ") then
+            cur = { bound = {}, hit = false }
+            mods[#mods + 1] = cur
+        end
+        local f, class = l:match("^|%s*(%S+%.sh)%s*|.*|%s*([%u%-]+)%s*|%s*$")
+        if cur and f then
+            if class == "MODULE-BOUND" then cur.bound[#cur.bound + 1] = f end
+            if edits[f] and class ~= "KEEP-SHELL" then
+                cur.hit = true
+                if fs.exists(f) then edited[#edited + 1] = f else retired = retired or f end
+            end
+            local stem = f:match("([^/]+)%.sh$")
+            for _, p in ipairs({ "scripts/lua/" .. stem .. ".lua", "scripts/lua/test-" .. stem .. ".lua", "scripts/test-" .. stem .. ".sh" }) do
+                if touched[p] then cur.hit = true end
+            end
+        end
+    end
+    local boot = {}
+    local _, allow = git({ "show", HEAD .. ":" .. tostring(b.population_excludes) })
+    for _, l in ipairs(lines(allow)) do boot[l:match("^%s*(%S+)") or ""] = true end
+    local offers = {}
+    for _, m in ipairs(mods) do
+        for _, f in ipairs(m.hit and m.bound or {}) do
+            if f:match("^scripts/[^/]+$") and not boot[f] and fs.exists(f) then offers[#offers + 1] = f end
+        end
+    end
+    -- A script renamed to another .sh is not retired.
+    local _, new = git({ "diff", "--name-only", "--no-renames", "--diff-filter=A", BASE .. "..." .. HEAD, "--", "*.sh" })
+    if #lines(new) > 0 then retired = nil end
+    return offers, edited, retired
+end
+
 -- ── judge each backlog ─────────────────────────────────────────────────────
 local n_due, silent = 0, {}
 local paid_taken -- "<ref>:<item>" of the first paid item another open ref already deletes
@@ -616,13 +795,16 @@ for _, b in ipairs(backlogs) do
     local area = type(b.area) == "table" and b.area or {}
     local counter = COUNTERS[name]
     local touched = in_area(area)
+    local offers, edited, retired = module_offers(b, area)
+    if edited then touched = edited[1] or touched or retired end
+    local ceiling = tonumber(b.item_ceiling_lines) or 150
     if not touched then
         out.line("carried:" .. name .. ":not-due")
     elseif not counter then
         out.line("carried:" .. name .. ":unsupported-counter")
         log.raw("  " .. name .. ": this guard has no counter for it; it judges only " .. table.concat({ "shell-to-lua", "forge-helper-shell" }, ","))
     else
-        n_due = n_due + 1
+        local owed = true
         -- At the MERGE BASE, never the base ref's tip: the diff (BASE...HEAD)
         -- is already the change's own, and a trunk that landed other ports
         -- since this change branched would otherwise read as this change
@@ -662,16 +844,28 @@ for _, b in ipairs(backlogs) do
             out.line("carried:" .. name .. ":paid:" .. removed)
         elseif name == "shell-to-lua" and #head_pop <= #base_pop and retired_uncounted(MERGE_BASE, HEAD, b) then
             out.line("carried:" .. name .. ":paid:retired-uncounted:" .. retired_uncounted(MERGE_BASE, HEAD, b))
+        elseif retired and not paid_by then
+            out.line("carried:" .. name .. ":paid:retired-listed:" .. retired)
         elseif waivers[name] then
             out.line("carried:" .. name .. ":waived:" .. waivers[name])
         else
-            local ceiling = tonumber(b.item_ceiling_lines) or 150
-            local top = candidates(head_pop, ceiling)
-            if #top == 0 then
+            local top = candidates(offers or head_pop, ceiling)
+            local own_item
+            for _, f in ipairs(edited or {}) do
+                if not own_item and not taken_items()[f] and not blocked_items()[f] then own_item = { f, line_count(f) or 0 } end
+            end
+            if own_item then
+                for i = #top, 1, -1 do if top[i][1] == own_item[1] then table.remove(top, i) end end
+                table.insert(top, 1, own_item)
+            end
+            if #top == 0 and offers then
+                owed = false
+                out.line("carried:" .. name .. ":not-due")
+            elseif #top == 0 then
                 out.line("carried:" .. name .. ":due:(no item at or under " .. ceiling .. " lines)")
                 log.raw("  nothing in reach (every small item is taken or none exists): write `Carried-Waiver: " .. name .. " no-item-in-reach` in the message's last paragraph")
             else
-                local pick = top[(ref_order() % #top) + 1]
+                local pick = own_item or top[(ref_order() % #top) + 1]
                 out.line("carried:" .. name .. ":due:" .. pick[1] .. " (" .. pick[2] .. " lines)")
                 log.raw("  " .. name .. " is DUE: this change touches its area (" .. touched .. ") and neither pays an item nor waives.")
                 log.raw("  candidates (smallest existing items at or under " .. ceiling .. " lines; the offered one is picked by the work ref's order) snapshot=" .. snapshot() .. ":")
@@ -679,15 +873,16 @@ for _, b in ipairs(backlogs) do
                 log.raw("  pay it: port one to scripts/lua/ on `tillandsias-plan script run`, delete the .sh, lower both floors with check-shell-ratchet.lua --dump-floors;")
                 -- 2263-6xsp: every new port declares what it reads.
                 log.raw("  a ported test fixture declares its inputs: `-- inputs: <paths>` in its header (gate-changed.sh --check-declared holds it honest), unless it scans the live tree;")
-                log.raw("  or put this trailer on any commit in the change, in the message's LAST paragraph next to Co-Authored-By (git reads trailers only there); one line; reasons too-big:<item>:<lines>, blocked-by:<order>, no-item-in-reach, conflict:<work-ref>, uncounted-item:<path>:")
+                log.raw("  or put this trailer on any commit in the change, in the message's LAST paragraph next to Co-Authored-By (git reads trailers only there); one line; reasons too-big:<item>:<lines>, blocked-by:<order> (ONLY if that row really blocks this work, 2720-4w7t), no-item-in-reach, conflict:<work-ref>, uncounted-item:<path>, or otherwise a free-text reason that states the situation, which counts the same:")
                 log.raw("Carried-Waiver: " .. name .. " <reason>")
             end
-            if unparsed[name] then
+            if owed and unparsed[name] then
                 log.raw("  waiver present but not a trailer: move it to the last paragraph — " .. unparsed[name])
             end
             local stage = tostring(b.stage or "gentle")
-            if stage == "gentle" or stage == "enforced" then silent[#silent + 1] = name end
+            if owed and (stage == "gentle" or stage == "enforced") then silent[#silent + 1] = name end
         end
+        if owed then n_due = n_due + 1 end
     end
 end
 

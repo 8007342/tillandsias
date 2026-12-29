@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga: hybrid lane Y1 (MCP half) + Y3 (NPU half), bundled at the coordinator's direction 2026-12-07.
+packets:
+  - packet_id: hybrid-lane-mcp-embed-endpoint-lazy-and-npu-on-the-tier-line
+    order: "2681-apqb"
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, inference, npu, mcp]
+    estimated_hours: 4
+    title: "The forge-plan MCP resolves its embedding endpoint per call, and the tier line names the NPU vendor and whether an engine can drive it"
+    context: |
+      Hybrid lane design approved by the operator 2026-12-07 (coordinator macuahuitl-fedora), items Y1 and Y3.
+      Y1, MCP half: forge-plan.sh read TILLANDSIAS_EMBED_ENDPOINT once per call from its own launch environment, so an MCP
+      started before the variable existed (a bare-host Claude session) ran every spec question without semantic retrieval
+      for the life of the session. resolve_embed_endpoint takes the configured value, else probes the known /v1 bases,
+      caches a success, re-probes a failure at most every 30 s, and takes the embed model from the index's .model so the
+      query embedder matches the one that built the index. The tellme half of Y1 waits for work/2657-393q.
+      Y3, NPU half: inference-tier-probe.sh ported to Lua; the line keeps its tier:<class> token first and gains
+      npu=<none|xdna|intel-npu>:<engine-ready|engine-absent>. Yoga (AMD XDNA, amdxdna, no FLM) is the positive vendor arm;
+      an Intel-shaped sysfs fixture is the second.
+    exit_criteria:
+      - "litmus forge-mcp-embed-endpoint-lazy: with TILLANDSIAS_EMBED_ENDPOINT unset at MCP launch, a spec call resolves a stub /v1 base; a second call does not re-probe; a dead base is re-probed only after the 30 s window; the model sent is the index's .model."
+      - "litmus npu-vendor-tier-line: yoga prints tier:cpu npu=xdna:engine-absent; an intel_vpu-shaped sysfs fixture prints npu=intel-npu:<...>; no accel device prints npu=none:engine-absent."
+      - "inference-tier-probe.sh is deleted and every caller and litmus names the Lua."
+    unscoreable: "pinned-elsewhere: litmus forge-mcp-embed-endpoint-lazy and litmus npu-vendor-tier-line, written in the same commit."
+    next_action: "Implement on work/2681-apqb."
+    provenance: "macuahuitl-fedora 2026-12-07: bundle the MCP half of Y1 and the NPU half of Y3 as one PR, before debt."
+    events:
+      - type: filed
+        ts: "2026-12-07T20:42:24Z"
+        host: yoga
+        summary: "filed in_progress"

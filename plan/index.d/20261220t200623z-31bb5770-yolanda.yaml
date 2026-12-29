@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: windows-small-profile-limits-the-llamacpp-prompt-cache
+    event:
+      type: note
+      ts: "2026-12-20T20:06:23Z"
+      agent_id: windows-yolanda-claude-20261220t200623z
+      host: yolanda
+      summary: |-
+        Fix on salvage/yolanda/20261220-3013-ym4n @6f5adc270: windows-small sets --cache-ram 1024 for Qwen3-4B-Instruct-2507-GGUF and Qwen3-1.7B-GGUF, with a unit test over every llama.cpp chat model in its roles. Measured on yolanda 2026-12-20, one run each, llama-server private memory. 4B alone: flat at 5362 MB from the third prompt. 1.7B beside the embedder: 3696 MB after the fourth and fifth prompts, 2.1 GB RAM free, return to an earlier prompt 0.3 s. 4B beside the embedder: not run, 5.6 GB was free and it needs about 5.1. Left: the relay, the gate, and a run through the tray.

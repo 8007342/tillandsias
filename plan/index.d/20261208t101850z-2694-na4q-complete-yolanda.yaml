@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: router-meter-dump-opt-in-first-turn
+    field: status
+    value: completed
+    ts: "2026-12-08T10:18:50Z"
+    host: yolanda
+events:
+  - packet_id: router-meter-dump-opt-in-first-turn
+    event: {type: completed, ts: "2026-12-08T10:18:50Z", host: yolanda, sha: 09a0c0c57, summary: "Landed via #2110 (land 09a0c0c57). On trunk the native Windows run gives ok:router-meter-dump:4 arms; arm 4 MODE is skipped on MINGW, which has no POSIX modes. yoga's Linux run gave ok:5 with MODE passing. OPENCODE_ROUTER_METER_DUMP passes through opencode_router_start by value; unset writes nothing."}

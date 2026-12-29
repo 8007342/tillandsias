@@ -18,8 +18,10 @@ caveats:
   - cache_mutation: "Test modifies ~/.cache/tillandsias/cache_version and init-build-state.json; recommend running in isolated environment"
 
 critical_path:
+  # 2731-sgiu: with no installed headless binary (a darwin host) every step that
+  # needs it names the absent precondition as a skip instead of failing.
   - step: "verify binary exists and is executable"
-    command: "test -x \"${TILLANDSIAS_STATUS_CHECK_BIN:-$HOME/.local/bin/tillandsias}\" && echo 'BINARY_OK' || exit 1"
+    command: "test -x \"${TILLANDSIAS_STATUS_CHECK_BIN:-$HOME/.local/bin/tillandsias}\" || { echo 'skip:cache-recovery-fresh-start:could-not-run:no-installed-binary'; exit 0; }; echo 'BINARY_OK'"
     timeout_ms: 3000
     success_pattern: "BINARY_OK"
     failure_pattern: "cannot access|No such file"
@@ -31,19 +33,19 @@ critical_path:
     failure_pattern: "Permission denied|Read-only"
 
   - step: "run --status-check with absent cache_version (should NOT error)"
-    command: "mkdir -p -m 700 \"${TMPDIR:-/tmp}/litmus-cache-recovery-home/run\" && HOME=\"${TMPDIR:-/tmp}/litmus-cache-recovery-home\" XDG_RUNTIME_DIR=\"${TMPDIR:-/tmp}/litmus-cache-recovery-home/run\" LITMUS_PODMAN_MODE=fake \"${TILLANDSIAS_STATUS_CHECK_BIN:-$HOME/.local/bin/tillandsias}\" --headless --init --status-check /tmp/litmus-cache-recovery-project 2>&1"
+    command: "test -x \"${TILLANDSIAS_STATUS_CHECK_BIN:-$HOME/.local/bin/tillandsias}\" || { echo 'skip:cache-recovery-fresh-start:could-not-run:no-installed-binary'; exit 0; }; mkdir -p -m 700 \"${TMPDIR:-/tmp}/litmus-cache-recovery-home/run\" && HOME=\"${TMPDIR:-/tmp}/litmus-cache-recovery-home\" XDG_RUNTIME_DIR=\"${TMPDIR:-/tmp}/litmus-cache-recovery-home/run\" LITMUS_PODMAN_MODE=fake \"${TILLANDSIAS_STATUS_CHECK_BIN:-$HOME/.local/bin/tillandsias}\" --headless --init --status-check /tmp/litmus-cache-recovery-project 2>&1"
     timeout_ms: 120000
     success_pattern: "app.stopped|shutdown|completed|Cache is valid"
     failure_pattern: "version mismatch|Version mismatch|panic|unwrap|thread.*panicked"
 
   - step: "verify cache_version was written after successful init"
-    command: "test -f \"${TMPDIR:-/tmp}/litmus-cache-recovery-home\"/.cache/tillandsias/cache_version && echo 'VERSION_WRITTEN' || (echo 'VERSION_NOT_FOUND'; exit 1)"
+    command: "test -x \"${TILLANDSIAS_STATUS_CHECK_BIN:-$HOME/.local/bin/tillandsias}\" || { echo 'skip:cache-recovery-fresh-start:could-not-run:no-installed-binary'; exit 0; }; test -f \"${TMPDIR:-/tmp}/litmus-cache-recovery-home\"/.cache/tillandsias/cache_version && echo 'VERSION_WRITTEN' || (echo 'VERSION_NOT_FOUND'; exit 1)"
     timeout_ms: 3000
     success_pattern: "VERSION_WRITTEN"
     failure_pattern: "VERSION_NOT_FOUND|No such file"
 
   - step: "verify cache_version is non-empty and contains valid semantic version"
-    command: "CACHED_VER=$(cat \"${TMPDIR:-/tmp}/litmus-cache-recovery-home\"/.cache/tillandsias/cache_version 2>/dev/null || echo ''); if printf '%s' \"$CACHED_VER\" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$'; then echo \"VERSION_VALID:$CACHED_VER\"; else echo \"VERSION_INVALID:$CACHED_VER\"; exit 1; fi"
+    command: "test -x \"${TILLANDSIAS_STATUS_CHECK_BIN:-$HOME/.local/bin/tillandsias}\" || { echo 'skip:cache-recovery-fresh-start:could-not-run:no-installed-binary'; exit 0; }; CACHED_VER=$(cat \"${TMPDIR:-/tmp}/litmus-cache-recovery-home\"/.cache/tillandsias/cache_version 2>/dev/null || echo ''); if printf '%s' \"$CACHED_VER\" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$'; then echo \"VERSION_VALID:$CACHED_VER\"; else echo \"VERSION_INVALID:$CACHED_VER\"; exit 1; fi"
     timeout_ms: 2000
     success_pattern: "VERSION_VALID"
     failure_pattern: "VERSION_INVALID"

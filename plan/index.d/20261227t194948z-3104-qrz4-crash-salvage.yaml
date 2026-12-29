@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: crashed-harness-salvages-unpushed-work
+    order: 3104-qrz4
+    title: "a harness that dies of a signal leaves its unpushed commits and dirty trees in crash-salvage"
+    status: ready
+    kind: bugfix
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "A fixture harness killed by SIGSEGV under codex-oauth-session leaves <project cache>/crash-salvage/<forge>/<ts>/ with a bundle git fetch accepts holding the unpushed commit and a patch recreating the dirty file; a clean exit creates no crash-salvage directory."
+    context: >-
+      Tasks 1-2 of openspec/changes/forge-harness-crash-survival (spec PR #2816), assigned by
+      macuahuitl-fedora 2026-12-27 after a Copilot CLI SIGSEGV in the lean forge cost about 16
+      minutes of unpushed work when the --rm container was removed. Task 3 (tray message) needs the
+      operator's wording OK and is out of scope here.
+    exit_criteria:
+      - "The wrapper classifies its agent's exit as normal, ordered shutdown (HUP/INT/TERM) or crash, and salvages only on a crash."
+      - "On a crash, every repo under /home/forge/src with unpushed commits or a dirty tree gets a bundle and a patch under the project cache; nothing is pushed."
+      - "The fixture fails on today's code, and its clean-exit control creates nothing."
+    events:
+      - {type: filed, ts: "2026-12-27T19:49:48Z", host: yoga, summary: "Filed for forge-harness-crash-survival tasks 1-2."}

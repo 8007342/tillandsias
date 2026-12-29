@@ -94,7 +94,7 @@ Every cheatsheet's YAML frontmatter MUST carry the v2 schema fields below. Field
 1. Read every cheatsheet's frontmatter under `cheatsheets/**/*.md` and filter to `tier: bundled`.
 2. For each, derive the URL → `/opt/cheatsheet-sources/<host>/<path>` mapping (mirroring URL host structure).
 3. Compute a cache key as `SHA-256( sorted(union(URLs)) || --max-age-days flag )`.
-4. Look up the cache key in `$CACHE_DIR/cheatsheet-source-bake/<key>/`. On miss, invoke `scripts/fetch-cheatsheet-source.sh --tier=bundled` to populate that path.
+4. Look up the cache key in `$CACHE_DIR/cheatsheet-source-bake/<key>/`. On miss, invoke `tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled` to populate that path.
 5. Stage `<key>/` as the build context's `cheatsheet-sources/` subtree.
 6. The forge image SHALL `COPY cheatsheet-sources/ /opt/cheatsheet-sources/` (image lower layer, RO at runtime, NOT a tmpfs view).
 7. Inject `image_baked_sha256` and `structural_drift_fingerprint` into a side-channel `.cheatsheets-meta/<category>/<name>.frontmatter.json` so `populate_hot_paths()` can reflect the SHA in `INDEX.md` without rewriting the cheatsheet inside the image.
@@ -104,7 +104,7 @@ A `--refresh-sources` flag on `build-image.sh` SHALL force re-fetch regardless o
 #### Scenario: First-build cache miss triggers fetch
 
 - **WHEN** `scripts/build-image.sh forge` runs and the computed cache key is absent from `$CACHE_DIR/cheatsheet-source-bake/`
-- **THEN** `scripts/fetch-cheatsheet-source.sh --tier=bundled` SHALL run for every bundled cheatsheet's URLs
+- **THEN** `tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled` SHALL run for every bundled cheatsheet's URLs
 - **AND** the resulting `<key>/` directory SHALL be staged as the build context's `cheatsheet-sources/`
 - **AND** the resulting forge image SHALL contain `/opt/cheatsheet-sources/<host>/<path>` for every fetched URL
 
@@ -117,7 +117,7 @@ A `--refresh-sources` flag on `build-image.sh` SHALL force re-fetch regardless o
 
 #### Scenario: Network failure preserves last-known-good and does not fail build
 
-- **WHEN** `scripts/fetch-cheatsheet-source.sh --tier=bundled` is invoked and the network is unreachable
+- **WHEN** `tillandsias-plan script run scripts/lua/fetch-cheatsheet-source.lua -- --tier=bundled` is invoked and the network is unreachable
 - **AND** a previous cache key directory exists under `$CACHE_DIR/cheatsheet-source-bake/`
 - **THEN** the fetch step SHALL emit `WARN: network unreachable, reusing cache key <prev>`
 - **AND** the build SHALL succeed using the previous cache
@@ -409,7 +409,7 @@ The forge container SHALL bind-mount `~/.local/state/tillandsias/external-logs/c
 
 ### Tier-aware INDEX regeneration with badges
 
-`scripts/regenerate-cheatsheet-index.sh` MUST emit one suffix per cheatsheet line in `cheatsheets/INDEX.md` based on tier and validation state:
+`scripts/lua/regenerate-cheatsheet-index.lua` MUST emit one suffix per cheatsheet line in `cheatsheets/INDEX.md` based on tier and validation state:
 
 | Tier and state | Suffix |
 |---|---|
@@ -424,7 +424,7 @@ Inside the forge, `populate_hot_paths()` SHALL re-run a stripped-down version of
 
 #### Scenario: Bundled cheatsheet with pinned fingerprint shows verified badge
 
-- **WHEN** `scripts/regenerate-cheatsheet-index.sh` runs and a cheatsheet has `tier: bundled` and `image_baked_sha256: d4760344...`
+- **WHEN** `scripts/lua/regenerate-cheatsheet-index.lua` runs and a cheatsheet has `tier: bundled` and `image_baked_sha256: d4760344...`
 - **THEN** the INDEX line SHALL end with `[bundled, verified: d4760344]`
 
 #### Scenario: Pull-on-demand stub badged at host build
@@ -504,7 +504,7 @@ Smallest actionable boundary:
 
 Sibling tests:
 - `tillandsias-plan script run scripts/lua/check-cheatsheet-sources.lua -- --no-sha`
-- `bash scripts/regenerate-cheatsheet-index.sh --check`
+- `tillandsias-plan script run scripts/lua/regenerate-cheatsheet-index.lua -- --check`
 
 Scoped follow-up:
 ```bash

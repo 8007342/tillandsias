@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2257-ba7e, order:626-w3fn, order:1642-cc54, spec:tray-ux
 --
 -- check-approved-ux-strings.lua — every end-user UX string in the table below is
@@ -48,6 +49,8 @@ if not base then verdict.emit("skip:approved-ux-strings:no-ledger", 0) end
 
 local notes = {}
 local function collect(body)
+    -- 2914-dfpp: a body without the word holds no note, and most fragments do not.
+    if not body:find("operator_note", 1, true) then return end
     local inside = false
     for l in (body .. "\n"):gmatch("([^\n]*)\n") do
         local kind = l:match("^%s*type:(.*)$") or l:match("^%s*%-%s*type:(.*)$")

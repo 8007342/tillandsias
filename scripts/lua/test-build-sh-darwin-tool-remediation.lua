@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:851-gpb5, order:2105-mlua, spec:dev-build
 --

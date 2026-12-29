@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora, relaying macbookair's darwin triage).
+packets:
+  - packet_id: the-litmus-runner-reports-a-could-not-run-step-as-could-not-run-not-fail
+    order: "2730-zzzk"
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, runner, gate]
+    estimated_hours: 3
+    title: "run-litmus-test.sh reports a step that exits 3 with a could-not-run: verdict as could-not-run, counted apart from FAIL"
+    context: |
+      macbookair's darwin triage (2026-12-09): a step whose command exits rc 3 with the house
+      could-not-run: verdict line (nothing was decided: a missing tool, an unreachable resource)
+      is printed [FAIL] and counted in failed=. Seen on forge-trust-refresh-cli, forge-src-room,
+      git-image-ca-bind-styles and studio-custom-nodes. A could-not-run is not a verdict on the
+      tree. Counted as FAIL it reddens gates on hosts that lack a tool, and it defeats
+      2723-zfsa's rule that could-not-run never evicts a candidate.
+    exit_criteria:
+      - "A step that exits 3 and prints a could-not-run: line, with no assert_exit 3, is reported [COULD-NOT-RUN] with that line, not [FAIL], and is excluded from failed=."
+      - "The run prints the could-not-run tests by name on their own line, so a reader and check-bound-prebuild-litmus can tell them from a pass."
+      - "Negative controls: rc 3 without a could-not-run: line still FAILs; a violation:/refused: line beside it still FAILs; a step declaring assert_exit 3 is judged by its assertion."
+    unscoreable: "unpinnable-until-the-arm-exists: a runner fixture arm with a planted rc-3 could-not-run step; pre-fix result: [FAIL] failed=1."
+    next_action: "Claimed by lenovinha; runner change plus fixture arm on work/2730-zzzk."
+    provenance: "macuahuitl-fedora relaying macbookair-macos darwin triage, 2026-12-09."
+    events:
+      - type: filed
+        ts: "2026-12-09T14:58:37Z"
+        host: lenovinha
+        summary: "filed ready"

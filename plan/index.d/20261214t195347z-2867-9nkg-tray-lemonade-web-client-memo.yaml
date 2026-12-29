@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: tray-lemonade-web-client
+    order: 2867-9nkg
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [tray, lemonade, browser, local-inference]
+    title: "Linux tray item '🍋 Lemonade' beside Cloud > opens the Lemonade App Server web client on the local enclave in a chromium app window"
+    context: |
+      Operator-direct 2026-12-14. One plain tray item (no submenu) labelled "🍋 Lemonade", next to "Cloud >". It is shown
+      when either lemond is serving: the one in the tillandsias-inference container (:13305, inside the enclave) or the
+      host's in Lemonade host mode (crates/tillandsias-headless/src/lemonade_host.rs, relay, host_relay_live()). Clicking it
+      opens whichever is serving, always through the enclave/relay name, never a published port and never 127.0.0.1, in a
+      chromium app window (no devtools, no URL bar, no tabs), reusing the existing isolated browser container machinery
+      (Wayland-only, idle reaper). CSS and fonts must load. Closing the window keeps the browser container so a re-launch
+      reuses it. The item hides when neither lemond is serving, refreshed on the tray's existing state-change path.
+    next_action: "add the tray item and its visibility predicate to the Linux tray menu model; route the click through the existing open-it browser-container launcher with the enclave or relay name; check web-client asset loading through the browser container's egress"
+    exit_criteria:
+      - "the item is shown iff a lemond (inference container or host relay) is serving, refreshed on the existing state-change path"
+      - "the launch is a chromium app window with no devtools, URL bar or tabs, addressed by enclave/relay name, never 127.0.0.1 or a published port"
+      - "a second click reuses the browser container; CSS and fonts load"
+    verifiable_closure: "hermetic tests: menu model shows the item for container-live and relay-live and hides it for neither; launch argv is --app to the enclave/relay name with no loopback or published port; a second launch reuses the container; a negative control for each"
+    unscoreable: "fixture-scored"
+    notes: |
+      operator-direct 2026-12-14; dark-landing OK given
+    events:
+    - {type: filed, ts: "2026-12-14T19:53:47Z", host: memo, summary: "operator-direct: tray Lemonade web client item"}

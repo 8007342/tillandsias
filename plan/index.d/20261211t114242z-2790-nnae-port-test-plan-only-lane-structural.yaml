@@ -1,0 +1,18 @@
+packets:
+  - packet_id: port-test-plan-only-lane-structural-to-lua
+    order: 2790-nnae
+    title: "test-plan-only-lane-structural.sh ported to scripts/lua/test-plan-only-lane-structural.lua and retired"
+    status: implemented
+    owner_host: linux
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/test-plan-only-lane-structural.lua
+      - openspec/litmus-tests/litmus-plan-only-lane-structural.yaml
+    verifiable_closure: "litmus:plan-only-lane-structural"
+    notes: |
+      15 arms: four mutant setups, A/B path classification with their mutants, the
+      validator-surface stamp and reader/writer cross-check, C/D staleness, CONTROL D and
+      mutant D. Measured on yoga 2026-12-11: with the real hook's byte-identical carve-out
+      disabled, the .sh and the Lua both fail ARM A only. Linux only; a second regime is owed
+      (MUT_D's history is a BSD-sed empty mutant, 1553-x8js; the Lua builds mutants without sed).

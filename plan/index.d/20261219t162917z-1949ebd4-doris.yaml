@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: ensure-toolbox-p3-silent-noop-property-is-red-on-a-windows-host
+    field: status
+    value: completed
+    ts: "2026-12-19T16:29:17Z"
+    host: doris
+
+events:
+  - packet_id: ensure-toolbox-p3-silent-noop-property-is-red-on-a-windows-host
+    event:
+      type: completed
+      ts: "2026-12-19T16:29:17Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 32a1aa0df test-ensure-toolbox-properties.lua ok
+  - packet_id: ensure-toolbox-p3-silent-noop-property-is-red-on-a-windows-host
+    event:
+      type: note
+      ts: "2026-12-19T16:29:17Z"
+      host: doris
+      summary: |-
+        P3 (silent noop with no toolbox) holds natively on a Windows host, doris, 2026-12-19; its mutant is refused.

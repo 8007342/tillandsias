@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1443-we89, order:1750-a4re, order:2400-prg4, spec:command-policies
 -- @env PATH HOME TMPDIR
 --
@@ -117,6 +118,7 @@ expect_ask("arm 4: a force-push to linux-next asks", "force-push", "git push --f
 -- Soft resets follow the policy engine's own host-kind reading (a forge needs physical evidence).
 local sr = T:run{ PLAN, "policy", "eval", "--", "tillandsias", "--reset-state", cwd = ROOT, env = with(), env_unset = UNSET, timeout_ms = 30000 }
 local soft = text.lines(sr.stdout or "")[1] or ""
+-- store-wide-podman: text given to the hook; nothing runs it
 for _, cmd in ipairs{ "podman system reset --force", "tillandsias --reset-state" } do
     if soft == "ok:policy:soft-reset:forge-preauthorised" then
         expect_allow("arm 4: '" .. cmd .. "' is a soft reset, pre-authorised in this forge", cmd)
@@ -218,15 +220,17 @@ if fixture.which("jq") then
     -- eval'd it (proc.run has no `bash -c`).
     fs.mkdir(W.rel .. "/overlay/claude"); fs.mkdir(W.rel .. "/home/.claude")
     fs.write(W.rel .. "/overlay/claude/settings.json", fs.read("images/default/config-overlay/claude/settings.json") or "")
-    fs.write(W.rel .. "/seed.sh", table.concat({
-        'trace_lifecycle() { :; }',
-        'eval "$(sed -n \'/^seed_claude_pretooluse_hook()/,/^}/p\' "$1/images/default/lib-common.sh")"',
-        'seed_claude_pretooluse_hook', "" }, "\n"))
+    -- 2719-rjry: the seed's JSON edit is lua/agent-config-seed.lua on the plan binary's helper
+    -- runner; common.agent_seed_world carries the function, its wrappers and the module.
+    local SW = require("common.agent_seed_world").build(T, { "seed_claude_pretooluse_hook" })
+    if SW.plan == "" then T:refuse("no-plan-binary", "the forge seed arm runs lua/agent-config-seed.lua") end
+    fs.write(W.rel .. "/seed.sh", table.concat({ '. "$1"', 'seed_claude_pretooluse_hook', "" }, "\n"))
     local SETTINGS = W.abs .. "/home/.claude/settings.json"
     local SETTINGS_REL = W.rel .. "/home/.claude/settings.json"
     local function seed(kind)
-        return T:run{ SH, W.abs .. "/seed.sh", ROOT, cwd = ROOT, env_unset = UNSET, timeout_ms = 60000,
-            env = { TILLANDSIAS_HOST_KIND = kind, TILLANDSIAS_CONFIG_OVERLAY_ROOT = W.abs .. "/overlay", CLAUDE_SETTINGS_FILE = SETTINGS } }
+        return T:run{ SH, W.abs .. "/seed.sh", SW.lib, cwd = ROOT, env_unset = UNSET, timeout_ms = 60000,
+            env = { PATH = SW.bin .. ":" .. (env.get("PATH") or "/usr/bin:/bin"),
+                TILLANDSIAS_HOST_KIND = kind, TILLANDSIAS_CONFIG_OVERLAY_ROOT = W.abs .. "/overlay", CLAUDE_SETTINGS_FILE = SETTINGS } }
     end
     fs.write(SETTINGS_REL, '{"skipDangerousModePermissionPrompt":true,"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"true"}]}]}}\n')
     seed("forge"); seed("forge")

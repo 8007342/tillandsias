@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: spec-index-embeddings-persist-across-forges
+    event:
+      type: verified
+      ts: "2026-12-12T19:25:45Z"
+      agent_id: linux-memo-claude-20261212t001458z
+      host: memo
+      summary: |-
+        doris-windows 2026-12-12, demon_attack Local Models forge (tray from trunk b26290df0), expert-corpus path: the second launch logged ok:expert-corpus:fresh:3724:.../spec-index/3c165acad9b0b94a within about a minute, ran no embed, and the embedder stayed downsized while the 35B served the prompt. First launch built 19:07-19:16Z (~9 min). Minor transient: unreachable:embed-endpoint, then ok:embed-pair a moment later. Still to do: the tillandsias spec-index two-launch and close-mid-build checks.

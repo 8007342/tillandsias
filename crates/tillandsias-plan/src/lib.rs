@@ -28,6 +28,8 @@ use serde_yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+pub mod agent_roles;
+pub mod agent_roles_render;
 pub mod answer;
 pub mod bash_policy;
 /// ORDER 801-g9nn — the commit-DAG plumbing behind a citation's `commit` and
@@ -72,14 +74,17 @@ pub mod json_query;
 /// justification and the fail-closed guards.
 /// ORDER 964-tzmp — derived, disposable redb cache of the folded ledger.
 pub mod ledger_cache;
+pub mod ledger_core;
 pub mod loop_status;
 /// Lua runtime for the adversarial decomposition pipeline. Sandboxed,
 /// hot-reloadable, type-checked middle layer between Rust and Shell.
 pub mod lua_predicate;
 pub mod lua_runtime;
 pub mod lua_std;
+pub mod mathlib_tier;
 pub mod methodology;
 pub mod safe_roots;
+pub mod session_start;
 pub mod sibling_claims;
 #[doc(hidden)]
 pub mod test_scratch;
@@ -97,6 +102,9 @@ pub mod run_verb;
 pub mod scratch_root;
 pub mod script_run;
 
+/// ORDER 2778-rds6 — code-attached citations, the explanation verifier, and
+/// the retry / escalate / excerpts ladder (local-experts-router-pipeline R10-R12).
+pub mod explain_verify;
 pub mod lock_run;
 /// Order 977-56fd — the seven-state obligation lattice, the product order over
 /// spec and project states, and the refinement operator that
@@ -108,6 +116,14 @@ pub mod obligation_props;
 /// Adversarial decomposition pipeline: decompose → tier trim → concurrent
 /// dispatch → CRDT collection.
 pub mod pipeline;
+/// ORDER 2934-qdpy — the whole-project corpus for a forge's Local Experts
+/// (source by symbol, plan rows, manifests, forge tier, coverage, reuse).
+pub mod project_corpus;
+/// ORDER 2937-xdxy — the project corpus embeds in the background: value
+/// order, atomically published segments, coverage while partial, yields to
+/// chat turns.
+pub mod project_embed;
+pub mod push_row;
 /// ORDER 706-f7mq — modular semantic explanation and fallback for documentation & plan corpora.
 pub mod semantic_expert;
 pub mod session_tokens;

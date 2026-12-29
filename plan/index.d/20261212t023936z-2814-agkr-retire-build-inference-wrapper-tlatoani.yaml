@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: retire-build-inference-wrapper
+    order: 2814-agkr
+    title: "Retire the caller-less build-inference.sh wrapper; remedies name scripts/build-image.sh inference"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "shell debt retirement; closure is the file gone with no caller left"
+    context: |
+      build-inference.sh (8 lines) only exec'd scripts/build-image.sh inference. No script, step, crate or
+      workflow invokes it; its only mentions were remedy text in scripts/dev-inference-ensure.sh, which now
+      names the engine directly. The verdict token blocked:image-missing:build-inference is unchanged
+      (pinned by test-dev-inference-start-refusal-names-cause.lua arm 4). Retire, not port: a Lua twin of a
+      one-line exec has no subject.
+    exit_criteria:
+      - "build-inference.sh is deleted and git grep finds no executing caller"
+      - "dev-inference-ensure.sh remedies name scripts/build-image.sh inference; its fixture stays green"

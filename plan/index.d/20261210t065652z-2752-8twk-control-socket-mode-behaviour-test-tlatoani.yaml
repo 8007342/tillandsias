@@ -1,0 +1,20 @@
+packets:
+  - packet_id: tray-control-socket-is-owner-only-by-behaviour
+    order: 2752-8twk
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [tests, headless, tray, security]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    related: [2737-n8n7]
+    verifiable_closure: "cargo test -p tillandsias-headless --bin tillandsias --features tray,listen-vsock control_socket"
+    title: |
+      A unit test pins the tray control socket's 0o600 owner-only mode by behaviour
+    context: |
+      #2222 (2737-n8n7) dropped litmus:tray-host-control-socket-unix-shape's step "start_control_socket_server entry point + stale cleanup + chmod 0o600" because it pinned source text that had moved, and a re-pin is refused as expression pinning (634-39ik). Two of its three properties are still pinned by unit tests: the stale-socket unlink by tray_presence::tests::a_stale_socket_file_is_replaced, and the socket path by empty_runtime_dir_tests plus issue_web_session_dials_the_trays_current_socket_not_a_stale_legacy_one. The third, that start_control_socket_server leaves the socket at mode 0o600, has no test: the only 0o600 socket asserts in tray/mod.rs are for the MCP lane socket.
+    exit_criteria:
+      - a test starts the control socket server under a scratch XDG_RUNTIME_DIR and asserts the socket file's mode & 0o777 == 0o600
+      - a mutant arm (the set_permissions call removed or widened) makes that test fail

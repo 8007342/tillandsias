@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: gate-bind-codex-slot-fixtures
+    order: 3087-9nry
+    title: "test-forge-push-affordances and test-openspec-pin run as land-gate steps, with their second-regime records"
+    status: ready
+    kind: fix
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3086-wg63, 3071-q44e]
+    unscoreable: false
+    verifiable_closure: "With #2803's fixes reverted a land gate is red on both steps; with them it is green."
+    context: >-
+      Both fixtures were ungated (refused:fixture-default-target:ungated-red), so #2778 (codex
+      slots) landed two reds only a relay-preflight saw; #2803 (3086-wg63) fixes them. The
+      coordinator asked, 2026-12-24, for both to be bound to the gate. A new step needs a
+      STEP_SECOND_REGIME line from a darwin or msys run, which yoga cannot produce.
+    exit_criteria:
+      - "Two gate steps run the fixtures; check-gate-step-regimes is green with their second-regime lines."
+      - "Reverting #2803's fixes makes a land gate red; today it stays green."
+    events:
+      - type: filed
+        ts: "2026-12-24T23:33:42Z"
+        host: yoga
+        summary: "Filed at macuahuitl-fedora's request."

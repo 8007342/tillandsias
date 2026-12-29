@@ -1,0 +1,39 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+- packet_id: router-runtime-hints-from-measured-resources
+  order: 2708-6y8m
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  pickup_role: windows
+  capability_tags: [router, inference, node, lemonade]
+  related: [2700-jake, 2694-na4q]
+  title: "the router sends delegating backends advisory runtime hints (parallelism, ctx size, priority, cold/warm penalty), each carrying its source measurement"
+  context: |
+    Operator direction via doris, relayed by macuahuitl-fedora 2026-12-08 (row B). The router samples
+    system resources and load over time and attaches hints for the backend it delegates to. An optional
+    tiny classifier may pick model and parameters per prompt. The operator wants "a bit of room for
+    experimenting". Doris's parallelism research is the input: everything runs --parallel 1, the
+    embedder is GPU-bound at ~16 inputs/s, Qwen3-4B would gain ~1.5-2.5x with -np 2-4 --kv-unified.
+    Doris's staged Lemonade reload plan waits on the operator and is not part of this row.
+  constraints:
+    - "sampling is event-driven or minutes-scale; never sub-minute polling"
+    - "the router never loads a model; the tray/relay owns loads"
+    - "hints are advisory headers or fields; a backend that ignores them still works"
+    - "every hint carries its source measurement, never a guessed constant"
+    - "experiments sit behind a named flag; results go through A4's metrics socket"
+  next_action: >-
+    Get doris's measured numbers. Define the hint envelope (name, value, source measurement, sampled-at).
+    Add a minutes-scale sampler, then attach the hints to delegated calls, with a litmus test showing
+    that a backend which ignores them is served unchanged and that a hint with no source is never emitted.
+  exit_criteria:
+    - "a delegated call carries hints whose every value names its source measurement and sample time"
+    - "a backend that ignores the hints is served byte-identically to today"
+    - "no sampler wakes more than once a minute; the router issues zero load calls"
+    - "the experiment arm is off unless its named flag is set, and reports through the metrics socket"
+  unscoreable: "unpinnable-until-the-guard-exists: litmus-router-runtime-hints.yaml, written in the same commit as the hints"
+  notes: |
+    size: M
+  events:
+  - {type: filed, ts: "2026-12-08T19:23:44Z", host: yolanda, summary: 'row B, operator direction via doris, relayed by macuahuitl-fedora; router owner yolanda; unclaimed at WIP 3'}

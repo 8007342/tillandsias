@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-auto-download-permissive-models
+    field: status
+    value: in_progress
+    ts: "2026-12-12T10:55:35Z"
+    host: memo
+
+events:
+  - packet_id: experts-auto-download-permissive-models
+    event:
+      type: note
+      ts: "2026-12-12T10:55:35Z"
+      host: memo
+      summary: |-
+        wip-override by memo: operator-approved p1; coordinator sequenced it next; 5 open PRs are all queued, not in active work — admitted past: refused:set-field:wip-limit:15/5 — memo already holds 15 in_progress packet(s) outside a story: 2568-yu6q, 2568-ut8k, 2568-k3yk, 2656-qc8s, 2696-sz78, 2711-iykj, 2731-rt75, 2734-azki, 2772-mp9f, 2774-d5e3, 2778-224q, 2778-rds6, 2778-2fby, 2812-tyme, 2813-xihx (1367-2sbc; the limit is 5, from methodology/distributed-work.yaml packet_discipline.wip_limit).

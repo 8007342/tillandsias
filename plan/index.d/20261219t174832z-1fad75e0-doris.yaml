@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-p-s-fixtures-batch-5
+    field: status
+    value: completed
+    ts: "2026-12-19T17:48:32Z"
+    host: doris
+
+events:
+  - packet_id: port-p-s-fixtures-batch-5
+    event:
+      type: completed
+      ts: "2026-12-19T17:48:32Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 6ffdece9e test-pre-push-refuses-carried-silent.lua ok
+  - packet_id: port-p-s-fixtures-batch-5
+    event:
+      type: note
+      ts: "2026-12-19T17:48:32Z"
+      host: doris
+      summary: |-
+        Landed. Rerun on trunk on Linux by doris, 2026-12-19: all 3 of its fixtures still in the tree pass, and their shell versions are gone. The darwin runs are the ones the row records.

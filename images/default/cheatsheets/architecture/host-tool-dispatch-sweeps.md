@@ -131,7 +131,7 @@ from a sweep. That is why the 17 remaining callers became their own row
   cases where a conversion broke behaviour.
 - **Stash-compare before attributing any failure.** Across three cycles this gave
   three different answers: one script *looked* broken and was not
-  (`generate-dashboard.sh` — a pre-existing usage contract), two looked fine and
+  (`generate-dashboard.sh`, Lua since 2708-itkj — a pre-existing usage contract), two looked fine and
   were broken (the heredoc pair), and one *looked* hung and was not
   (`check-cheatsheet-refs.sh` — a cold-cache artifact). "The script I just
   touched now fails" is the shape that gets a good change reverted.

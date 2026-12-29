@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:research-records
 -- @trace order:1809-dwqf
 -- @env TILLANDSIAS_RESEARCH_DIR
@@ -28,7 +29,7 @@
 -- of the chain, so the record reads the same way a cheatsheet does.
 --
 -- --write-index regenerates <dir>/INDEX.md (one line per record, grouped by
--- domain), the way scripts/regenerate-cheatsheet-index.sh does for cheatsheets.
+-- domain), the way scripts/lua/regenerate-cheatsheet-index.lua does for cheatsheets.
 --
 -- Verdicts (last line of stdout):
 --   ok:research-records:records=<n>:domains=<k>                     exit 0

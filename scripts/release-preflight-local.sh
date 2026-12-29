@@ -93,7 +93,8 @@ step "Render the CentiColon dashboard (target/convergence, not committed)"
 # checkout clean. It runs after the gate so it includes the signature record
 # the gate just appended. Order 495's rule still holds: nothing generated
 # here dirties the tree the forge gate checks.
-bash scripts/update-convergence-dashboard.sh
+. scripts/plan-binary-probe.sh
+plan_lua_run scripts/lua/update-convergence-dashboard.lua
 
 if [[ "$run_nix_probe" == "1" ]]; then
     step "Probe Linux release Nix targets locally"
@@ -105,8 +106,8 @@ if [[ "$run_nix_probe" == "1" ]]; then
     # nix-daemon.socket` — the host-daemon ask the operator withdrew on
     # 2026-08-16 (606-um5s). scripts/nix-toolbox.sh resolves a usable nix
     # WITHOUT one: the live daemon if there is one, else a rootless chroot
-    # store under $HOME, else nix inside the tillandsias-nix toolbox. The three
-    # other nix consumers (check-nix-deps-stability.sh, nix-deps-drv-paths.sh,
+    # store under $HOME, else nix inside the tillandsias-nix toolbox. The two
+    # other nix consumers (check-nix-deps-stability.sh,
     # build-guest-binaries.sh) already take their flags this way; this was the
     # last one that did not.
     nix_rung="$(bash "$ROOT/scripts/nix-toolbox.sh" ensure)" || {

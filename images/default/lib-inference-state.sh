@@ -79,7 +79,7 @@ tillandsias_inference_state() {
     _tis_plan="${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}"
     if [ -z "$_tis_lua" ] || ! command -v "$_tis_plan" >/dev/null 2>&1; then
         TILLANDSIAS_INFERENCE_REASON="probe-tool-missing"
-        if [ -z "$_tis_lua" ]; then _tis_missing="lua/inference-state.lua"; else _tis_missing="$_tis_plan"; fi
+        if [ -z "$_tis_lua" ]; then _tis_missing="lua/inference-state.lua"; else _tis_missing="$_tis_plan"; { printf 'refused:no-plan-binary:tillandsias_inference_state — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "$_tis_plan" >&2; printf '[lifecycle] tillandsias_inference_state | refused:no-plan-binary:tillandsias_inference_state — %s is not on PATH (2690-3msj)\n' "$_tis_plan" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }; fi
         TILLANDSIAS_INFERENCE_STATUS="NOT-READY (probe-tool-missing: ${_tis_missing} is absent from this image)"
         _tillandsias_inference_emit
         return 0

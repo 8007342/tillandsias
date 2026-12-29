@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 699-usxc).
+#
+# embed-regime-test-gate-only-flake.status was ALREADY 'in_progress', so no field changed — but the caller
+# supplied a note, and discarding it silently is what this packet is about.
+events:
+  - packet_id: embed-regime-test-gate-only-flake
+    event:
+      type: note
+      ts: "2026-12-20T04:56:02Z"
+      host: memo
+      summary: |-
+        reassigned to memo by the coordinator 2026-12-20 (reproduces only on memo); yoga had pushed nothing

@@ -490,3 +490,67 @@ async fn approle_role_exists_returns_false_when_not_found() {
         .expect("exists check should succeed");
     assert!(!exists);
 }
+
+// ORDER 2568-ut8k: the lockout clear posts to the approle mount accessor and
+// the role's role_id, and an outage stays a Network error (retryable), not an
+// auth refusal.
+#[tokio::test]
+async fn unlock_approle_role_posts_to_the_mount_accessor_and_role_id() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/sys/auth"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "approle/": { "accessor": "auth_approle_fake1" } }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/auth/approle/role/git-mirror-agent/role-id"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "role_id": "fake-role-id" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/v1/sys/locked-users/auth_approle_fake1/unlock/fake-role-id",
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = test_client(server.uri(), "tray-root");
+    client
+        .unlock_approle_role("git-mirror-agent")
+        .await
+        .expect("unlock should succeed");
+}
+
+#[tokio::test]
+async fn unlock_approle_role_maps_forbidden_to_unauthorized() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/sys/auth"))
+        .respond_with(
+            ResponseTemplate::new(403).set_body_string("{\"errors\":[\"permission denied\"]}"),
+        )
+        .mount(&server)
+        .await;
+    let client = test_client(server.uri(), "tray-root");
+    let err = client
+        .unlock_approle_role("git-mirror-agent")
+        .await
+        .expect_err("403 must refuse");
+    assert!(matches!(err, VaultError::Unauthorized(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn unlock_approle_role_maps_a_dead_vault_to_network() {
+    // Port 9 (discard) on the loopback name: nothing listens.
+    let client = test_client("http://localhost:9", "tray-root");
+    let err = client
+        .unlock_approle_role("git-mirror-agent")
+        .await
+        .expect_err("no listener must fail");
+    assert!(matches!(err, VaultError::Network(_)), "{err:?}");
+}

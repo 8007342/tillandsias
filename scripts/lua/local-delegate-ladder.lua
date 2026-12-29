@@ -1,8 +1,9 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_REPO_ROOT
 -- @trace order:1834-ujsf, spec:local-coding-delegation, order:2427-ldrr
 --
 -- local-delegate-ladder.lua — the outcome-token grammar and the rung
--- aggregator, behind `scripts/delegate-outcome.sh local-record` and called
+-- aggregator, behind `scripts/lua/delegate-outcome.lua local-record` and called
 -- directly for `aggregate` (the shell shim was removed in 2216-27ki; openspec change
 -- local-coding-experts-delegation-ladder, design §3).
 --

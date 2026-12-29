@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1232-av4p, spec:ci-release
 --
@@ -5,7 +6,7 @@
 -- or work ref knows about. (Ported from scripts/check-stranded-plan-writes.sh,
 -- a shell-to-lua item; history in `git log -- scripts/check-stranded-plan-writes.sh`.)
 --
--- salvage-audit.sh (1226-jb8y) answers which FILES on salvage/* and work/* refs
+-- salvage-audit.lua (1226-jb8y) answers which FILES on salvage/* and work/* refs
 -- are not on trunk, and which side is ahead. On 2026-09-26 that was 351 lines
 -- across 50 refs. The dangerous subset is invisible in a file list: a
 -- `status:` write on a ref for a packet trunk reads differently. That is how an
@@ -41,9 +42,10 @@
 --     else <root>/target/release/tillandsias-plan, else tillandsias-plan on PATH
 --     (the .sh sourced plan-binary-probe.sh, which also tries CARGO_TARGET_DIR,
 --     .exe and debug builds); none that exists is no-plan-binary, as before.
---   * the audit's stderr (its per-ref detail) and stdout (its verdict) arrive
---     separately and are joined stderr-then-stdout; the .sh merged them with
---     2>&1. Equal while salvage-audit writes all detail before its verdict.
+--   * the audit runs as scripts/lua/salvage-audit.lua through the plan binary
+--     and prints its detail and its verdict on stdout (its .sh wrote detail on
+--     stderr); stderr is still joined first, for a runner's own messages.
+--     Its no-refs verdict is skip:salvage-audit: (was skipped:, 2026-12-07).
 --   * grouping and output order are byte order (children run LC_ALL=C); the
 --     .sh's sort used the caller's locale.
 --   * the scratch ledger lives under target/plan-scratch/, not $TMPDIR.
@@ -51,15 +53,14 @@
 --     there): TILLANDSIAS_REPO_ROOT, else PROJECT_ROOT, else the current
 --     directory's checkout. The .sh judged the checkout it lived in. A caller
 --     judging another checkout sets TILLANDSIAS_REPO_ROOT to it.
--- The POSIX shell by a name a native Windows spawn resolves (Git's own bash, not WSL's); common.fixture's
--- posix_shell(), inlined because a fixture runs this decider from a scratch copy with no lib/ beside it.
-local function posix_shell()
-    local ep = text.trim(proc.run({ argv = { "git", "--exec-path" }, timeout_ms = 10000 }).stdout or "")
-    if ep:find("^%a:/.*/libexec/git%-core$") then return (ep:gsub("/[^/]+/libexec/git%-core$", "/bin/bash.exe")) end
-    return "bash"
-end
-local SH = posix_shell()
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local REMOTE = "origin"
 
 local function cnr(reason)
@@ -87,15 +88,16 @@ local function run(argv, timeout)
 end
 local function ok(r) return r.status == "exited" and r.code == 0 end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = named_plan_bin() or ""
 if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 if PLAN == "" then
     if fs.exists(ROOT .. "/target/release/tillandsias-plan") then
         PLAN = ROOT .. "/target/release/tillandsias-plan"
     else
-        PLAN = "tillandsias-plan"
+        PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.plan_binary() or "" end)()
     end
 end
+if PLAN == "" then cnr("no-plan-binary") end
 if not ok(run({ PLAN, "capabilities" }, 30000)) then cnr("no-plan-binary") end
 
 local audit
@@ -104,10 +106,9 @@ if FROM ~= "" then
     if not ok(r) then cnr("unreadable:" .. FROM) end
     audit = r.stdout or ""
 else
-    -- salvage-audit prints its per-ref detail on STDERR and only the verdict
-    -- on stdout; the .sh read them merged (2>&1). The detail is all written
-    -- before the verdict, so stderr-then-stdout is the merged transcript.
-    local r = run({ SH, ROOT .. "/scripts/salvage-audit.sh" }, 600000)
+    -- The audit writes its per-ref detail and then its verdict on stdout;
+    -- stderr (a runner's own messages) is joined first.
+    local r = run({ PLAN, "script", "run", "scripts/lua/salvage-audit.lua" }, 600000)
     local e = r.stderr or ""
     if e ~= "" and e:sub(-1) ~= "\n" then e = e .. "\n" end
     audit = e .. (r.stdout or "")
@@ -119,7 +120,7 @@ for i = #lines, 1, -1 do
 end
 if last:sub(1, 17) == "ok:salvage-audit:" then
     -- proceed
-elseif last:sub(1, 22) == "skipped:salvage-audit:" then
+elseif last:sub(1, 19) == "skip:salvage-audit:" then
     verdict.emit("ok:stranded-plan-writes:0 packet(s) on 0 ref(s)", 0)
 else
     cnr("salvage-audit-failed")

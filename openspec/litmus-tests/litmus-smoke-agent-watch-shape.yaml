@@ -6,7 +6,7 @@ description: >
   Order 1275-ngrc. The curl-install smoke's forge lane detects its own central
   failure mode: the in-forge agent hits a terminal error (retries exhausted, a
   bad key, no such model), opencode idles instead of exiting, and every §4a
-  instrument reports health. scripts/smoke-agent-watch.sh decides from the
+  instrument reports health. scripts/lua/smoke-agent-watch.lua decides from the
   AGENT's log, never the clock: a terminal ERROR that stays the last
   non-housekeeping line for the grace window yields
   refused:smoke-forge-lane:agent-dead-process-idling, the agent log copied
@@ -27,16 +27,16 @@ critical_path:
   - step: "the pirria shape is agent-error-idle; working, recovered and retrying logs are not; the watch issues the named verdict and stops the forge; a working agent is never killed"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-smoke-agent-watch.lua"
     timeout_ms: 120000
-    expected_behavior: "ok:smoke-agent-watch:5 arms"
+    expected_behavior: "ok:smoke-agent-watch:10 arms"
 
 observability:
   traces:
     - "@trace spec:meta-orchestration"
-  expected_log: "ok:smoke-agent-watch:5 arms"
+  expected_log: "ok:smoke-agent-watch:10 arms"
   log_fields:
     spec: "meta-orchestration"
     test: "smoke-agent-watch-shape"
-    artifact: "scripts/smoke-agent-watch.sh + skills/smoke-curl-install-and-test-e2e §4/§4a"
+    artifact: "scripts/lua/smoke-agent-watch.lua + skills/smoke-curl-install-and-test-e2e §4/§4a"
 
 rollback:
   on_failure: >

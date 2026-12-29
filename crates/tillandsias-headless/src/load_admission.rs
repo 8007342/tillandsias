@@ -163,6 +163,57 @@ impl Admission {
     }
 }
 
+/// Why a param_set may not be loaded (2727-w6xp).
+// 2727-w6xp: only warmth (Linux host services) calls this; it does not exist where it cannot be called.
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinRefusal {
+    pub param_set: String,
+}
+
+#[cfg(all(target_os = "linux", feature = "host-services"))]
+impl std::fmt::Display for PinRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "refused:load-admission:unpinned-param-set:{}\n  why: param_set {} is neither the role map's default nor pinned by a live promote verdict or a running experiment arm\n  remedy: run the experiment (listed in TILLANDSIAS_ROUTER_EXPERIMENTS) or promote its verdict with `tillandsias metrics-verdict <exp> --promote`; the router's hints never apply args directly",
+            self.param_set, self.param_set
+        )
+    }
+}
+
+impl Admission {
+    /// 2727-w6xp (lane C, task C.4): a load that runs a NON-default
+    /// `param_set` is admitted only when that set is in `pins` (live durable
+    /// tunings and the arms of experiments the host flag enables, from
+    /// `tillandsias_metrics::tuning_store::pinned_param_sets`), and then only
+    /// per [`Admission::advise`]: a pinned set still waits on churn, the floor
+    /// and a busy pool. `None` is the role map's default and goes straight to
+    /// `advise`, so with no tunings and the flag off nothing changes.
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn advise_param_set(
+        &mut self,
+        lane: &str,
+        model: &str,
+        param_set: Option<&str>,
+        pins: &std::collections::BTreeSet<String>,
+        pool: &str,
+        pool_max: usize,
+        resident: &[Slot],
+        now: Instant,
+    ) -> Result<Advice, PinRefusal> {
+        if let Some(ps) = param_set
+            && !pins.contains(ps)
+        {
+            return Err(PinRefusal {
+                param_set: ps.to_string(),
+            });
+        }
+        Ok(self.advise(lane, model, pool, pool_max, resident, now))
+    }
+}
+
 /// The host's admission state (one GPU per host today).
 pub fn host() -> &'static Mutex<Admission> {
     static A: OnceLock<Mutex<Admission>> = OnceLock::new();
@@ -195,6 +246,78 @@ impl Advice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2727-w6xp: a verdict-pinned param_set is admitted or held per
+    /// load_admission; an unpinned one is refused with why/remedy; the
+    /// default (None) is unchanged.
+    #[test]
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    fn a_verdict_pinned_param_set_is_admitted_or_refused_per_load_admission() {
+        let pins: std::collections::BTreeSet<String> = ["bbbbbbbbbbbb".to_string()].into();
+        let t0 = Instant::now();
+        let mut a = Admission::new(Policy::default());
+        let r = a
+            .advise_param_set(
+                "warmth",
+                "Qwen3-4B",
+                Some("ffffffffffff"),
+                &pins,
+                "standard/llm",
+                1,
+                &[],
+                t0,
+            )
+            .unwrap_err();
+        let text = r.to_string();
+        assert!(text.starts_with("refused:load-admission:unpinned-param-set:ffffffffffff"));
+        assert!(text.contains("\n  why: ") && text.contains("\n  remedy: "));
+        assert_eq!(
+            a.advise_param_set(
+                "warmth",
+                "Qwen3-4B",
+                Some("bbbbbbbbbbbb"),
+                &pins,
+                "standard/llm",
+                1,
+                &[],
+                t0
+            ),
+            Ok(Advice::Admit { evicts: None })
+        );
+        assert_eq!(
+            a.advise_param_set(
+                "warmth",
+                "Qwen3-4B",
+                None,
+                &Default::default(),
+                "standard/llm",
+                1,
+                &[],
+                t0
+            ),
+            Ok(Advice::Admit { evicts: None }),
+            "the role-map default needs no pin"
+        );
+        // pinned, but the one slot is serving a request: load_admission holds it
+        let busy = [Slot {
+            name: "Other".into(),
+            pool: "standard/llm".into(),
+            busy: true,
+        }];
+        assert!(matches!(
+            a.advise_param_set(
+                "warmth",
+                "Qwen3-4B",
+                Some("bbbbbbbbbbbb"),
+                &pins,
+                "standard/llm",
+                1,
+                &busy,
+                t0
+            ),
+            Ok(Advice::Busy { .. })
+        ));
+    }
 
     fn slot(name: &str, pool: &str) -> Slot {
         Slot {

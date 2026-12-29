@@ -1,0 +1,62 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris at macuahuitl-fedora's direction (2026-12-19), from the live runs of 2953-e8fk.
+packets:
+  - packet_id: relay-lane-refresh-hangs-on-a-fragmented-guest
+    order: "2956-4v9z"
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [tray, relay, lemonade, vsock]
+    related: [2456-lrly, 2953-e8fk]
+    title: "A hanging Windows-to-guest connection must not hold a lane's Lemonade requests"
+    context: |
+      Measured on doris, 2026-12-19. The tray's lane refresh failed with AF_HYPERV 10060 ten times between 01:16 and
+      02:14 UTC. Each followed a guest kernel "page allocation failure: order:7" in vmbus_alloc_ring, most by about
+      28.5 s. A new connection needs 512 KiB of contiguous guest memory; the 4 GiB guest had about 3 GiB available but
+      few blocks that large. The relay dialled a new connection per refresh and held one lock while it did, so a hang
+      held every request of the lane; released together, some met lane-concurrency-cap. In one run three of four
+      simultaneous turns got a 503 around that time; that link is likely, not reproduced.
+      The router's half (queue on the cap, tolerate a slow probe) is memo's.
+    exit_criteria:
+      - "A refresh that hangs holds a request for at most 2 s, only one runs at a time, and the last known lanes serve meanwhile."
+      - "The Windows tray reuses one guest connection for its lane refreshes, and replaces it when it fails."
+    unscoreable: "pinned-elsewhere: a_hanging_lane_refresh_holds_no_request_for_long and a_kept_connection_is_reused_and_replaced_only_when_it_fails in tillandsias-lemonade-relay, in the same PR."
+    next_action: "Land work/2956-4v9z."
+    provenance: "doris live runs 2026-12-19, rowed by macuahuitl-fedora."
+    events:
+      - type: filed
+        ts: "2026-12-19T02:22:29Z"
+        host: doris
+        summary: "filed and taken by doris at the coordinator's direction"
+  - packet_id: router-queue-empty-for-command-line-lanes
+    order: "2956-3j9j"
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [gpu, metrics, forge, router]
+    related: [2918-gnyp, 2953-e8fk, 2778-zczq]
+    title: "gpu.status shows the router queue and residency lanes for a forge launched from the command line"
+    context: |
+      Measured in a live Windows forge on doris, 2026-12-19, with curated metrics on and 2953-e8fk in: the reports
+      reached the host, and router_queue stayed null. The resident service collects the reports in its own memory,
+      but a command-line lane's gpu.status is answered by the launcher process. Residency lanes come from the same
+      reports. From the code, a Linux command-line lane has the same gap; a lane the tray took over does not.
+    exit_criteria:
+      - "With curated metrics on, gpu.status in a command-line lane shows the router_queue the resident process was told."
+      - "With no resident process, the answer stays null with a reason."
+    unscoreable: "unpinnable-until-the-guard-exists: a two-process test in the headless crate, to be written with the fix."
+    next_action: "Unclaimed. Decide how the launcher asks the resident process."
+    provenance: "doris live run 2026-12-19, rowed by macuahuitl-fedora."
+    events:
+      - type: filed
+        ts: "2026-12-19T02:22:29Z"
+        host: doris
+        summary: "filed at the coordinator's direction"

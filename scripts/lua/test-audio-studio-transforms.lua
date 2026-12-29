@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- @trace order:2055-grzz
 --

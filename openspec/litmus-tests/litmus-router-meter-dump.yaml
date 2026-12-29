@@ -1,0 +1,34 @@
+# @trace spec:inference-policy-router
+# @trace order:2694-na4q
+#
+# Follow-on to B-W1: OPENCODE_ROUTER_METER_DUMP writes the first metered local
+# turn of a router process for the B0 calibration corpus. Opt-in only: the body
+# holds prompt text. Red on linux-next 5c80cf210 (arms 1-3; arm 5, unset writes
+# nothing, holds before and after as a positive control).
+name: litmus:router-meter-dump
+spec: inference-policy-router
+phase: pre-build
+description: With OPENCODE_ROUTER_METER_DUMP=<dir> the router writes exactly one file <ts>-<sha8>.json holding {chars, schema_chars, model, body} for the first metered local turn (never an experts turn), whose chars equals that turn's x-context-chars, mode 0600 where the filesystem has POSIX modes; later turns add nothing; with the variable unset nothing is written.
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary) and a POSIX shell; a stub Lemonade on a loopback port, no network
+
+critical_path:
+  - step: "first local turn dumped once with the right fields and 0600; nothing when unset"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-meter-dump.lua 2>&1"
+    timeout_ms: 180000
+    expected_behavior: "ok:router-meter-dump:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms WRITTEN, FIRSTONLY, NOEXPERTS, MODE (skipped and named on MSYS), UNSET"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-meter-dump"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is dumpFirstTurn() in images/default/opencode-router.mjs and the pass-through in opencode_router_start (images/default/lib-local-models.sh)"
+  command: "grep -nE 'dumpFirstTurn|OPENCODE_ROUTER_METER_DUMP' images/default/opencode-router.mjs images/default/lib-local-models.sh"

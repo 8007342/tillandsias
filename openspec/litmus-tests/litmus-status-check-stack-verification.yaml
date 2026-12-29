@@ -5,6 +5,7 @@
 name: litmus:status-check-stack-verification
 spec: dev-build
 phase: retired
+status: retired
 description: Verify the post-build smoke starts the stack and reports service-online evidence from inside the forge container
 severity: high
 size: e2e

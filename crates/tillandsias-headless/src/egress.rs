@@ -33,6 +33,13 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "flutter",
         include_str!("../../../images/flutter/egress.yaml"),
     ),
+    // 2959-c7x8: the opt-in Lean 4 toolchain sibling.
+    ("lean", include_str!("../../../images/lean/egress.yaml")),
+    // 3037-sp91: the opt-in Blender (bpy) toolchain sibling.
+    (
+        "blender",
+        include_str!("../../../images/blender/egress.yaml"),
+    ),
     (
         "enclave-fetch",
         include_str!("../../../images/enclave-fetch/egress.yaml"),
@@ -53,6 +60,10 @@ const DECLARATIONS: &[(&str, &str)] = &[
     (
         "inference",
         include_str!("../../../images/inference/egress.yaml"),
+    ),
+    (
+        "mesh-fw",
+        include_str!("../../../images/mesh-fw/egress.yaml"),
     ),
     ("proxy", include_str!("../../../images/proxy/egress.yaml")),
     ("router", include_str!("../../../images/router/egress.yaml")),

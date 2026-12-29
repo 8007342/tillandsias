@@ -95,8 +95,9 @@ async fn ensure_profile_image(profile: &Profile, debug: bool) -> Result<(), Stri
         // The build keeps running under its image lock; a retry finds the image.
         Err(_) => {
             return Err(format!(
-                "runtime_not_ready: image still building on the host after {} s (timeout); retry publish_local",
-                IMAGE_ENSURE_BUDGET.as_secs()
+                "runtime_not_ready: image still building on the host after {} s (timeout); retry publish_local: {}",
+                IMAGE_ENSURE_BUDGET.as_secs(),
+                tillandsias_browser_mcp::server::wait_advice(60, "publish_local")
             ));
         }
     }
@@ -275,6 +276,13 @@ fn podman_output(args: &[&str]) -> Result<std::process::Output, Class> {
             _ => Class::Transport,
         });
     }
+    // 2696-sz78: a test thread that does not hold the podman seam never
+    // reaches a binary. TILLANDSIAS_PODMAN_BIN is process-wide; without this,
+    // an unlocked caller ran another test's stub and wrote into its call log.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return Err(Class::Transport);
+    }
     let mut cmd = crate::podman_command();
     cmd.args(args);
     let budget = command_budget(Duration::from_secs(5)).map_err(|_| Class::Timeout)?;
@@ -342,16 +350,11 @@ fn forge_names(project: &str, instance: &str) -> Vec<String> {
     } else {
         Some(instance)
     };
-    [
-        crate::ForgeAgentMode::OpenCode,
-        crate::ForgeAgentMode::Claude,
-        crate::ForgeAgentMode::Codex,
-        crate::ForgeAgentMode::Antigravity,
-        crate::ForgeAgentMode::Maintenance,
-    ]
-    .into_iter()
-    .map(|mode| crate::forge_container_name_for_mode_with_instance(project, mode, suffix))
-    .collect()
+    // Every mode (2708-939w): a hand list missed LocalModels and Copilot.
+    crate::ForgeAgentMode::ALL
+        .into_iter()
+        .map(|mode| crate::forge_container_name_for_mode_with_instance(project, mode, suffix))
+        .collect()
 }
 
 #[derive(Debug)]
@@ -1200,6 +1203,15 @@ pub(crate) fn tls_port() -> Result<u16, String> {
         .ok_or_else(|| "router_not_ready: TLS listener unavailable".into())
 }
 
+/// ORDER 2106-gj2w: the preview TLS port, with the listener brought up when
+/// nothing has published through it yet, or the reason it cannot be.
+pub(crate) fn ensure_tls_port(project: &str) -> Result<u16, String> {
+    tls_port().or_else(|_| {
+        ensure_router(project, false)?;
+        tls_port()
+    })
+}
+
 fn url(project: &str) -> Result<String, String> {
     Ok(format!(
         "https://www.{}.localhost:{}",
@@ -1507,7 +1519,17 @@ pub(crate) fn renew_expiring_preview_leaves(margin_secs: u64) -> Result<Vec<Stri
     Ok(due)
 }
 
+#[cfg(test)]
+pub(crate) fn strict_reload_for_test() -> Result<(), String> {
+    strict_reload()
+}
+
 fn strict_reload() -> Result<(), String> {
+    // 2768-4gjf: never a live router from a test.
+    #[cfg(test)]
+    if let Some(why) = crate::refuse_unseamed_router_reload() {
+        return Err(why);
+    }
     podman_at(
         Step::Router,
         &[
@@ -2615,6 +2637,33 @@ fn watch_source_lifetime(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2708-939w: preview refused a live Local Models forge (doris,
+    /// tlatoani.net, 2026-12-08) because forge_names listed five modes by hand
+    /// and missed LocalModels and Copilot. Every mode's container must be a
+    /// candidate lane, for the default and a named instance.
+    #[test]
+    fn every_forge_mode_container_is_a_preview_lane_candidate() {
+        for instance in ["default", "b"] {
+            let names = forge_names("tlatoani.net", instance);
+            for mode in crate::ForgeAgentMode::ALL {
+                let suffix = (instance != "default").then_some(instance);
+                let want = crate::forge_container_name_for_mode_with_instance(
+                    "tlatoani.net",
+                    mode,
+                    suffix,
+                );
+                assert!(
+                    names.contains(&want),
+                    "{mode:?}/{instance}: {want} not in {names:?}"
+                );
+            }
+        }
+        assert!(
+            forge_names("tlatoani.net", "default")
+                .contains(&"tillandsias-tlatoani.net-forge-local-models".to_string())
+        );
+    }
     use std::os::unix::process::ExitStatusExt;
 
     /// 1794-rf3a, red first: every publish on the v56.10.18.1 macOS guest was
@@ -3589,7 +3638,7 @@ mod tests {
         spec = spec
             .tmpfs("/tmp:rw,size=256m,mode=1777")
             .tmpfs("/run/user/1000:rw,size=64m,mode=0700")
-            .tmpfs("/opt/cheatsheets:rw,size=8m,mode=0755")
+            .tmpfs("/opt/cheatsheets:rw,size=8m,mode=0755,U")
             .tmpfs(crate::FORGE_SSH_QUARANTINE_TMPFS)
             .tmpfs(crate::FORGE_GH_QUARANTINE_TMPFS)
             .entrypoint("/bin/sh");
@@ -3835,6 +3884,45 @@ mod tests {
                 std::fs::read_to_string(log).unwrap_or_default(),
                 calls_before,
                 "a refused label never reaches Podman"
+            );
+        });
+    }
+
+    /// Order 2696-sz78. A thread that does not hold the podman seam (the MCP
+    /// `tools/list` fixtures reached `inspect` through `studio_key::enabled`)
+    /// never runs the stub another test installed: it is refused before any
+    /// binary, so the owning test's call log holds only its own calls. Red
+    /// before 2696-sz78: the stray caller's `ps --all` landed in this log.
+    #[test]
+    fn an_unlocked_concurrent_inspect_never_reaches_the_owning_tests_stub() {
+        with_stub("exit 0", |log| {
+            let stray = std::thread::spawn(|| inspect("tillandsias-proj-web"));
+            assert!(stray.join().unwrap().is_err(), "refused, not absent");
+            // 2745-sgj7: the Vault checks other tests make on the side. Their
+            // `inspect ... tillandsias-vault` landed in this log, rarely, in a
+            // full parallel run.
+            let stray = std::thread::spawn(|| {
+                use crate::vault_bootstrap::{container_running, container_running_answer};
+                (
+                    container_running("tillandsias-vault"),
+                    container_running_answer("tillandsias-vault"),
+                )
+            });
+            assert_eq!(
+                stray.join().unwrap(),
+                (false, None),
+                "not asked, so no answer"
+            );
+            assert_eq!(
+                std::fs::read_to_string(log).unwrap_or_default(),
+                "",
+                "the stray caller wrote into the owning test's stub log"
+            );
+            assert_eq!(inspect("tillandsias-proj-web"), Ok(None));
+            assert_eq!(
+                std::fs::read_to_string(log).unwrap(),
+                "ps --all --no-trunc --format {{.Names}} {{.ID}}\n",
+                "the owning thread still reaches its stub"
             );
         });
     }

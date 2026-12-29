@@ -1,0 +1,14 @@
+{
+  "provenance": {
+    "host": "synthetic",
+    "release": "none",
+    "profile": "forge-opencode",
+    "date": "2026-12-08T01:44:39Z",
+    "meter_version": "context-meter.lua@2685-8mn5",
+    "synthetic": true
+  },
+  "chars": 101200,
+  "schema_chars": 95600,
+  "model": "synthetic",
+  "note": "Placeholder at the measured floor until the profile hosts drop real router dumps here (OPENCODE_ROUTER_METER_DUMP grammar). A real dump has synthetic=false and carries body, whose tools are recounted."
+}

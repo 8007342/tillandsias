@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1504-4tty, order:1247-amcu, order:2197-h5kv
 --
 -- test-finalize-cycle-affordances.lua — PORTED from
@@ -32,7 +33,9 @@ end
 local function oneline(s) return (s or ""):gsub("\n", "|") end
 
 -- ── ARM 1 ────────────────────────────────────────────────────────────────
-local audit = proc.run{ argv = { "bash", "scripts/check-refusal-affordance-added.sh", "--audit" },
+-- 2754-yygq: the audit is scripts/lua/check-refusal-affordance-added.lua since its port.
+local audit = proc.run{ argv = { require("common.fixture").plan_binary(), "script", "run",
+    "scripts/lua/check-refusal-affordance-added.lua", "--", "--audit" },
     timeout_ms = 120000 }.stdout or ""
 local bare = count_prefix(audit, "bare " .. FC .. ":")
 local covered = count_prefix(audit, "covered " .. FC .. ":")
@@ -77,13 +80,23 @@ local function run(argv, cwd)
 end
 run({ "mkdir", "-p", W .. "/home", W .. "/boundary", R .. "/scripts", R .. "/plan/mo-full-attestations.d" })
 run({ "cp", FC, R .. "/scripts/finalize-cycle.sh" })
-fs.write(rel .. "/root/scripts/meta-orchestration-worktree-guard.sh", '[ -z "$(git status --porcelain)" ]\n')
-fs.write(rel .. "/root/scripts/report-held-claims.sh", "#!/bin/sh\nexit 0\n")
 fs.write(rel .. "/root/scripts/land-on-platform-branch.sh", "#!/bin/sh\nexit 0\n")
-fs.write(rel .. "/root/scripts/mo-full-attest.sh",
-    '#!/bin/sh\ncase "$1" in record) echo "MO-FULL: COMPLETE stub" ;; *) echo "MO-FULL: marker" ;; esac\n')
-for _, s in ipairs({ "finalize-cycle", "meta-orchestration-worktree-guard", "report-held-claims",
-    "land-on-platform-branch", "mo-full-attest" }) do
+-- 2779-h9hn: finalize-cycle runs the attestation as Lua through plan_lua_run,
+-- so the fake tree carries the real launcher and a stub mo-full-attest.lua
+-- (the shape the real one prints: MO-FULL line on stderr, verdict on stdout).
+local PLANBIN = require("common.fixture").plan_binary()
+if PLANBIN == "" then out.line("could-not-run: no plan binary for the fake tree"); verdict.emit("could-not-run:finalize-cycle-affordances:no-plan-binary", 3) end
+GENV.TILLANDSIAS_PLAN_BIN = PLANBIN
+run({ "mkdir", "-p", R .. "/scripts/lua" })
+run({ "cp", root .. "/scripts/plan-binary-probe.sh", R .. "/scripts/plan-binary-probe.sh" })
+fs.write(rel .. "/root/scripts/lua/mo-full-attest.lua",
+    'local c = (arg or {})[1]\nif c == "record" then log.raw("MO-FULL: COMPLETE stub"); verdict.emit("ok:mo-full:recorded:stub", 0) end\n' ..
+    'log.raw("note:mo-full:stub-note"); log.raw("MO-FULL: marker"); verdict.emit("ok:mo-full:marker:stub", 0)\n')
+-- 2925-winj: and a stub boundary guard, ok only on a clean tree.
+fs.write(rel .. "/root/scripts/lua/worktree-boundary-guard.lua", '-- @env PWD\n' ..
+    'local r = proc.run{ argv = { "git", "status", "--porcelain" }, cwd = env.get("PWD") }\n' ..
+    'if r.code == 0 and r.stdout == "" then verdict.emit("ok:worktree-boundary:stub", 0) end\nverdict.emit("violation:worktree-boundary:stub", 1)\n')
+for _, s in ipairs({ "finalize-cycle", "land-on-platform-branch" }) do
     run({ "chmod", "+x", R .. "/scripts/" .. s .. ".sh" })
 end
 run({ "git", "init", "-q", "-b", "linux-next", R })
@@ -97,7 +110,7 @@ proc.run{ argv = { "dd", "of=" .. R .. "/cycle-output.txt", "status=none" }, std
 
 local function fin()
     local r = run({ "bash", "scripts/finalize-cycle.sh", "linux-next" }, R)
-    return r.code, r.stderr or ""
+    return r.code, r.stderr or "", r.stdout or ""
 end
 
 local rc1, err1 = fin()
@@ -106,9 +119,19 @@ if rc1 == 3 and err1:find("refused:finalize:boundary-verify-failed", 1, true)
     local rc_nc = fin()                                          -- negative control
     run({ "git", "-C", R, "add", "-A" })                         -- the remedy's action
     run({ "git", "-C", R, "commit", "-qm", "the cycle's own change" })
-    local rc2, err2 = fin()
+    local rc2, err2, out2 = fin()
     if rc_nc == 3 and rc2 == 0 and not err2:find("refused:finalize", 1, true) then
         ok("ARM3 the remedy clears boundary-verify-failed (re-run rc=0); without it the refusal stands (rc=3)")
+        -- ARM 4: the stdout contract. The cycle emits finalize's stdout last
+        -- line verbatim as its marker, so stdout must END with the MO-FULL
+        -- line and carry no self verdict line (the Lua prints its verdict on
+        -- stdout). record's output is echoed to stdout by design, as before.
+        local last
+        for l in out2:gmatch("[^\n]+") do last = l end
+        if last == "MO-FULL: marker" and not out2:find("ok:mo-full:marker", 1, true) and err2:find("ok:mo-full:marker:stub", 1, true)
+            and err2:find("note:mo-full:stub-note", 1, true) then
+            ok("ARM4 stdout ends with the MO-FULL marker; the verdict and notes go to stderr")
+        else bad("ARM4 stdout last=[" .. tostring(last) .. "] stdout='" .. oneline(out2) .. "'") end
     else bad("ARM3 negative-control rc=" .. tostring(rc_nc) .. " after-remedy rc=" .. tostring(rc2) ..
         " err='" .. oneline(err2) .. "'") end
 else
@@ -122,4 +145,4 @@ if failn > 0 then
     verdict.emit("violation:finalize-cycle-affordances:" .. failn .. " failed", 1)
 end
 out.line("PASS: finalize-cycle-affordances (1504-4tty)")
-verdict.emit("ok:finalize-cycle-affordances:3 arms", 0)
+verdict.emit("ok:finalize-cycle-affordances:4 arms", 0)

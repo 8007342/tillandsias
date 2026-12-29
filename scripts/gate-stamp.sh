@@ -260,7 +260,7 @@ GATE_STAMP_EMIT_MANIFEST=""
 # TRACKED paths: the INDEX mode, exactly as before (887-bz88, 889-8tcb, and the
 # pins in test-mode-only-regression-887-bz88.lua): what a commit carries is the
 # index, a staged or `update-index --chmod` mode change moves the stamp, and an
-# unstaged chmod does not (the worktree arm of check-script-exec-bits.sh refuses
+# unstaged chmod does not (the worktree arm of check-script-exec-bits.lua refuses
 # that one at gate time).
 #
 # UNTRACKED paths used to be a constant `-`, and THAT was the defect. Measured
@@ -320,7 +320,7 @@ compute() {
     # error rather than a verdict.
     #
     # TWO BLIND SPOTS COMPOSED, and neither alone would have done it:
-    #   1. check-script-exec-bits.sh reads the INDEX (`git ls-files -s`), and the
+    #   1. check-script-exec-bits.lua reads the INDEX (`git ls-files -s`), and the
     #      skill runs the gate BEFORE `git add`. The regression was still
     #      worktree-only, so the guard that exists for exactly this saw 100755
     #      and passed. (Closed separately, in that script: it now reads the
@@ -481,13 +481,13 @@ compute() {
             # independently on yoga (4537 files) and lenovinha (4553).
             #
             # It also makes the stamp agree with its own sibling: this file's
-            # comment at :195 already notes that check-script-exec-bits.sh reads
+            # comment at :195 already notes that check-script-exec-bits.lua reads
             # the index. The stamp was the outlier, not the accommodation.
             #
             # WHAT THIS GIVES UP, stated because it narrows a pinned assertion:
             # a bare unstaged `chmod -x` no longer moves the stamp. Blind spot 2
             # still closes — the `git add` that writes 100644 moves the index —
-            # and blind spot 1 (the worktree arm of check-script-exec-bits.sh)
+            # and blind spot 1 (the worktree arm of check-script-exec-bits.lua)
             # is untouched and still refuses at GATE time, which is the guard
             # that actually caught the original regression.
             #

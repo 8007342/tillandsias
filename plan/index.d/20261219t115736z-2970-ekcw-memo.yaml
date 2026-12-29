@@ -1,0 +1,20 @@
+packets:
+  - packet_id: experts-retrieval-b-refreeze-drift-report
+    order: 2970-ekcw
+    status: ready
+    kind: chore
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [experts, local-models, litmus]
+    related: [2808-zm4k]
+    title: "re-freeze experts-retrieval-b frozen set; drift becomes a named report with the re-freeze command"
+    verifiable_closure: "litmus:experts-retrieval-b-frozen-set green against the current chunker; corpus drift prints drift:experts-frozen-set:corpus=<N>:frozen=<M>:frozen_at=<commit>:refreeze=\"<cmd>\" plus missing targets; arms: drift-line shape, exact-match control, missing target red"
+    context: |
+      litmus:experts-retrieval-b-frozen-set red on trunk: the corpus rebuilt at corpus_commit 343f4436 has 33401 chunks, the set
+      records 32826 (the spec-index chunker grew since 2808-zm4k froze the set). The red named no command to re-freeze.
+    next_action: "On work/2970-ekcw: add a refreeze mode, re-freeze set B, emit a named drift line, add arms."
+    events:
+    - {type: filed, ts: "2026-12-19T11:57:36Z", host: memo, summary: "p2 chore: re-freeze retrieval set B; drift as a named report"}

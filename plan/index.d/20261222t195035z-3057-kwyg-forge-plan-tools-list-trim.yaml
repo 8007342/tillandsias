@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-plan-tools-list-carries-no-order-tags-or-schema-examples
+    order: 3057-kwyg
+    title: "forge-plan's tools/list drops order tags, CLI-wrapper notes and schema examples that cost every agent start tokens (3055-s7ce slice 2)"
+    status: ready
+    kind: perf
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3055-s7ce]
+    unscoreable: false
+    verifiable_closure: "forge-plan tools/list answers with all 25 tools in fewer bytes than 17599, and the fixtures that read forge-plan.sh agree with trunk."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-22: the second static slice of 3055-s7ce.
+      forge-plan's tools/list is the largest text a forge agent loads (17,599 B,
+      about 4.4k tokens, at every agent and subagent start). Removals only, no new
+      wording. Every forge-plan tool runs inside the forge, so none is dropped;
+      the slice removes text inside descriptions.
+    exit_criteria:
+      - "Removed from tools/list: order tags (ORDER n. / (order n)), the `wrapping tillandsias-plan <verb>` notes, and property examples (e.g. ...) that repeat their tool's description. No tool removed and no words added."
+      - "The byte delta is recorded on 3055-s7ce, and the fixtures that read forge-plan.sh give the same verdicts as on trunk."
+    events:
+      - type: filed
+        ts: "2026-12-22T19:50:35Z"
+        host: yoga
+        summary: "Filed from the coordinator's slice-2 assignment for 3055-s7ce."

@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-smoke-runbooks-windows-block-aborts-provisioning-on-a-benign-stderr-line-and-leaves-a-half-provisioned-guest-that-still-passes-the-freshness-assertion
+    field: next_action
+    value: |-
+      Swap the invocation to Start-Process -Wait -PassThru with redirected streams and add the exit-code canary ahead of the first assertion — both are mechanical and were exercised on esmeraldinha during the v56.9.13.1 run. Then decide the destruction-marker question separately.
+
+      Fixed by doris on work/1178-eg49, 2026-12-19: the tray is called through Invoke-Tray and Read-Tray, and the em-dashes are gone from the PowerShell code. Close it, and 1043-c73v, once that lands and a Windows smoke has run section 3 under PowerShell 5.1. LEFT: the installer call in sections IP and 1 may have the same fault; not measured. The destruction-marker question is still open.
+    ts: "2026-12-19T20:41:41Z"
+    host: doris

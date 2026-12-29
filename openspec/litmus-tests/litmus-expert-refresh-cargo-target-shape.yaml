@@ -43,6 +43,11 @@ critical_path:
     timeout_ms: 60000
     expected_behavior: "ok:spec-index-yields-to-gates:7 arms"
 
+  - step: "the spec index rebuilds on commit only where a measured delta fits the commit cadence, else on push; meaningless commits skip (2871-k7rd)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-spec-index-cadence.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:spec-index-cadence:16 arms"
+
 observability:
   traces:
     - "@trace spec:forge-environment-discoverability"

@@ -1,0 +1,21 @@
+packets:
+  - packet_id: door-deadline-fixture-must-not-count-a-decider-that-never-ran
+    order: 2704-aa44
+    status: in_progress
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [gate, preflight, fixture]
+    estimated_hours: 1
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "litmus:deciders-within-door-deadline"
+    owned_files: [scripts/lua/test-deciders-within-door-deadline.lua]
+    title: |
+      test-deciders-within-door-deadline counted a decider that never ran (rc 127 in 0 s) as one that finished inside the door deadline; it must fail it by name, resolve its runner before PATH, and answer could-not-run with no timeout binary
+    context: |
+      Measured 2026-12-08T12:51:04Z on tlatoanis-macbook-air: with TILLANDSIAS_PLAN_BIN unset the runner fell back to a bare tillandsias-plan that is not on PATH, every decider exited 127 in 0 s, and each line read "finished inside the door deadline"; only the CONTROL arm went red. (macOS 27 ships /usr/bin/timeout, so the timeout binary was not the cause; the coordinator's population rule covers that case too.) Folded into #2122 at the coordinator's direction.
+    exit_criteria:
+      - rc 126/127 (or a non-exited status) fails the decider by name
+      - the runner resolves to the checkout's target/release build before a PATH lookup
+      - a host where neither timeout nor gtimeout runs answers could-not-run:deciders-within-door-deadline:no-timeout-binary (exit 2), never ok

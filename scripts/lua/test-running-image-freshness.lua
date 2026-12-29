@@ -1,9 +1,10 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, spec:user-runtime-lifecycle, spec:litmus-framework, order:422, order:2272-cuxh, order:2607-9ffc
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- preflight: gate-only — it builds two images and runs a container (32 s on lenovinha 2026-11-24)
 --
 -- test-running-image-freshness.lua — fixture for
--- scripts/check-running-image-freshness.sh (order 422). Port of
+-- scripts/lua/check-running-image-freshness.lua (order 422; ported by 2669-gp3e). Port of
 -- scripts/test-running-image-freshness.sh (shell-to-lua debt); the same six cases.
 --
 -- The gate exists to stop us debugging a defect we already fixed because the
@@ -31,7 +32,9 @@
 local fixture = require "common.fixture"
 local T = fixture.new("running-image-freshness")
 local ROOT = fixture.repo_root()
-local GATE = ROOT .. "/scripts/check-running-image-freshness.sh"
+-- 2669-gp3e: the gate is Lua, run on the one runner; `--` hands it its arguments.
+local PLAN = fixture.plan_binary()
+local GATE = "scripts/lua/check-running-image-freshness.lua"
 local C_NAME = "tillandsias-git-freshness-fixture"
 local STALE_HASH = "00000000000000000000000000000000000000000000000000000000deadbeef"
 local STALE_TAG = "localhost/tillandsias-git:" .. STALE_HASH
@@ -64,7 +67,7 @@ local function setup(ok, what)
     T:finish()
 end
 local function gate(...)
-    local r = T:run(argv(120000, GATE, ...))
+    local r = T:run(argv(120000, PLAN, "script", "run", GATE, "--", ...))
     return r.code, (r.stdout or "") .. (r.stderr or "")
 end
 local function inspect(fmt, ref)
@@ -72,6 +75,7 @@ local function inspect(fmt, ref)
     return r.code == 0 and text.trim(r.stdout or "") or ""
 end
 
+if PLAN == "" then T:refuse("no-plan-binary", "the gate is Lua and needs tillandsias-plan script run") end
 if fixture.which("podman") == nil then T:skip("no-podman (named skip, not a pass)") end
 podman_ok = true
 if pod("image", "exists", LATEST).code ~= 0 then
@@ -115,9 +119,8 @@ T:arm("3 NC a stale running image is DETECTED and named",
     "rc=" .. rc3 .. " output: " .. o3:gsub("\n", " "):sub(1, 300))
 
 -- 4 only where :latest is this checkout's image (2272-cuxh)
-local h = T:run{ ROOT .. "/scripts/hash-image-sources.sh", "git", ROOT .. "/images/git", ROOT, timeout_ms = 60000 }
-local expected = text.trim(h.stdout or "")
-setup(h.code == 0 and expected ~= "", "case 4: cannot hash images/git")
+local expected, hwhy = require("common.image_sources").hash("git", ROOT .. "/images/git", ROOT)
+setup(expected ~= nil, "case 4: cannot hash images/git: " .. tostring(hwhy))
 local tags = " " .. inspect("{{range .RepoTags}}{{.}} {{end}}", LATEST) .. " "
 if not tags:find(" localhost/tillandsias-git:" .. expected .. " ", 1, true) then
     out.line("not-run:running-image-freshness:case4 — :latest is not this checkout's image ("

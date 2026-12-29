@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: single-llm-host-swaps-fat-models-when-idle-and-returns-home
+    field: status
+    value: blocked
+    ts: "2026-12-12T17:20:59Z"
+    host: windows
+
+events:
+  - packet_id: single-llm-host-swaps-fat-models-when-idle-and-returns-home
+    event:
+      type: progress
+      ts: "2026-12-12T17:20:59Z"
+      host: windows
+      summary: |-
+        status 'blocked' (not terminal) with evidence_refs: premise check by yolanda 2026-12-12 after claiming: no profile has anything to swap. Since 2717-yus2 (54126d5c0's base) windows-small has fat=[] and CODE/THINK/ROUTER all start with Qwen3-4B-Instruct-2507-GGUF, so the home model is the CODE model; no profile sets llm_swap. The other one-LLM-pool profiles (macos, max_resident 2) have no CODE role. Building the swap now has no consumer and no hardware case to measure. Released to blocked until a small profile names a CODE/THINK model distinct from its home model (e.g. after 2717-62kd's NPU benchmark reorders windows-small).

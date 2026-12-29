@@ -1,0 +1,17 @@
+packets:
+  - packet_id: linux-npu-embedder-placement-measured
+    order: 2939-fubk
+    title: "Measure the embedder's latency on GPU and CPU while the NPU serves chat, in the inference container on yoga"
+    status: in_progress
+    priority: p3
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - plan/evidence/linux-npu-experts-yoga-2026-12-17
+    unscoreable: "evidence"
+    context: |
+      One of the measurements the coordinator asked for before a linux-small-npu profile:
+      where Qwen3-Embedding-0.6B runs while qwen3.5-2b-FLM holds the NPU.
+    exit_criteria:
+      - "p50/p90 for GPU and CPU, idle and with the NPU answering chat, on trunk with the commands that produced them"

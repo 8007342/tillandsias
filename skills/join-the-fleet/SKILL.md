@@ -127,9 +127,9 @@ Bare metal (all three OSes):
    (1025-a896: a re-auth on one host evicts the operator's token on every
    other host); the operator provides tokens (`tillandsias --github-login
    --with-token`, stdin), never an agent.
-6. **Start-of-day maintenance**: `scripts/check-daily-maintenance.sh check`;
+6. **Start-of-day maintenance**: `tillandsias-plan script run scripts/lua/check-daily-maintenance.lua`;
    on `due:*` run the Start Of Day gate in skills/meta-orchestration once.
-7. **Experts answer**: `scripts/check-mcp-expert-health.sh`; if not,
+7. **Experts answer**: `tillandsias-plan script run scripts/lua/check-mcp-expert-health.lua`; if not,
    `scripts/dev-host-experts.sh`. Reads go through the experts first
    (`plan_next`, `plan_status`, `methodology_ask`); the filesystem is the named
    fallback (CLAUDE.md, Bootstrap).
@@ -138,6 +138,7 @@ Bare metal (all three OSes):
    resolution you already made instead of asking for it again, and the checker
    prints `todo:join-the-fleet:rerere:git config rerere.enabled true` until it
    is set. All regimes, including forges.
+9. **Scratch inside the checkout** (2980-8nsj): keep worktrees and temp files under `target/scratch/<order>/`; the checker notes any worktree outside it and never deletes it.
 
 In a forge:
 
@@ -183,7 +184,7 @@ there.
   host arms its OWN slot; floor forges and the operator's own forge have no
   slot and are driven one-off by the coordinator. The full e2e lane is rate
   limited to one full cycle per 4 hours per host
-  (`scripts/forge-e2e-rate-limit.sh`).
+  (`scripts/lua/forge-e2e-rate-limit.lua`).
 - **A worker's slot** is two commands, in this order:
   `scripts/lua/check-fleet-membership.lua` (the daily-maintenance and credential
   checks come out as `todo:` lines; on `due:*` run the Start Of Day gate in
@@ -244,7 +245,18 @@ there.
      `stamped:plan-binary-validator-surface` means the stamp was written
      (yolanda, 2026-09-21, measured);
   4. open the PR: `gh pr create --base linux-next --head work/<order> --draft`,
-     and `gh pr ready` only once the closure evidence is on the row;
+     and `gh pr ready` only once the closure evidence is on the row.
+     Make it GREEDY (operator 2026-12-07, 2684-gycw):
+     - Bundle items that share readers, a domain or a gate step into one PR.
+     - Give each item one commit plus its own fixture arm, and name every
+       item in the title.
+     - A tiny PR (under 150 lines outside `plan/`, or a single-script port)
+       lands by train only; alone, it is `deferred:tiny-awaiting-train`.
+     - p0/p1 fixes go solo with `p0`/`p1` in the title.
+     - After an eviction, split out only the failing commit.
+
+     Canonical: `methodology/multi-host-development.yaml` →
+     `landing_queue.greedy_prs`.
      Before `gh pr ready`, the pre-ready check: MERGE `origin/linux-next` INTO
      THE WORK REF FIRST, then `git diff --name-status origin/linux-next...work/<order>`
      must show no `D` line the body does not explain. The order matters and it
@@ -288,7 +300,7 @@ there.
      check-sigpipe-verdict-pipelines-added,
      check-plan-binary-probe-usage, check-litmus-pin-claims,
      check-script-exec-bits, check-added-fragments-parse,
-     check-scorable-obligation-added, and `cargo fmt --check`.
+     check-scorable-obligation-added (Lua), and `cargo fmt --check`.
      ONE COMMAND FOR THE WHOLE SEQUENCE (trims 2026-09-27, 1437-664a,
      landed): `scripts/relay-preflight.sh work/<order>` merges onto a
      scratch branch, runs cycle-preflight, the deciders above plus
@@ -296,7 +308,7 @@ there.
      check-jq-callsite-ratchet, preflight-fixtures-default-target and
      check-issue-citation-convention, `cargo fmt --check`, the touched
      fixtures, the touched crates' tests and the SCOPED covering litmus
-     (`litmus-covering-specs.sh --relay-scope`, 1437-yfuh), and prints
+     (`litmus-covering-specs.lua --relay-scope`, 1437-yfuh), and prints
      ONE verdict line on stdout with per-item lines on stderr. Canonical:
      `methodology/multi-host-development.yaml` →
      `pull_merge_cadence.relay_preflight`.
@@ -438,7 +450,7 @@ there.
 
 ## 4 — Attestation
 
-- **Full-mode marker**: `scripts/mo-full-attest.sh self` prints the verified
+- **Full-mode marker**: `tillandsias-plan script run scripts/lua/mo-full-attest.lua self` prints the verified
   `MO-FULL:` line; `record` appends it to `plan/mo-full-attestations.d/<host>.md`.
   Never type a SHA (651-2x5s). On a work ref the marker attests the work ref:
   `self` reads the current branch and requires its pushed head to converge.
@@ -450,7 +462,7 @@ there.
   the verbatim `scripts/cycle-metrics.sh` block and a `tokens:` line
   (1119-6wn6); `subagent_tokens=0 agents=0` when nothing was spawned.
   The line's numbers come from the INSTRUMENT, not from memory: run
-  `scripts/cycle-metrics.sh --emit-tokens --from-transcript cycle=<id>
+  `tillandsias-plan metrics-emit tokens --from-transcript cycle=<id>
   label=<what>` at cycle end (1437-3pj7; it reads this session's own
   harness transcript and fills `main_ctx`, the sub-agent totals and
   `by_model`, or records `source=absent` when no transcript exists). A

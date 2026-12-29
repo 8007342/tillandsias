@@ -2,7 +2,7 @@
 # ORDER 1128-4ffr. Obeying the capability-row guard must not break the host that
 # obeys it.
 #
-# THE DEADLOCK. scripts/check-capability-row.sh tells a host whose row is absent
+# THE DEADLOCK. scripts/lua/check-capability-row.lua tells a host whose row is absent
 # or expired to publish one, and states in its own header that its verdicts
 # "never block work". The fold then declines to CONSUME a `capabilities:` row
 # whose host+locus the compacted base does not already carry — correctly, since

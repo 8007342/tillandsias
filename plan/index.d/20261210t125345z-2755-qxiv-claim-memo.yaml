@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: ca-mint-lock-test-fails-only-under-parallel-test-threads
+    field: status
+    value: in_progress
+    ts: "2026-12-10T12:53:45Z"
+    host: memo
+events:
+  - packet_id: ca-mint-lock-test-fails-only-under-parallel-test-threads
+    event: {type: claimed, ts: "2026-12-10T12:53:45Z", host: memo, summary: "claimed by memo on work/2755-qxiv: reproduce the_ca_mint_lock_is_not_held_across_podman at --test-threads=4 (tray,listen-vsock), fix shared state or the real lock race"}

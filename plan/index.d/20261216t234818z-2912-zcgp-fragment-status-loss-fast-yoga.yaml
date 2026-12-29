@@ -1,0 +1,22 @@
+packets:
+  - packet_id: fragment-status-loss-fast
+    order: 2912-zcgp
+    title: "check-fragment-status-loss runs four independent plan-binary passes one after another"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/check-fragment-status-loss.lua
+      - scripts/lua/test-fragment-status-loss.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      Measured on yoga 2026-12-16 over 9394 fragments, about 1.9 s in all. Three per-fragment
+      verbs take 0.37 to 0.38 s each and query --json takes 0.82 s, run in sequence although
+      none needs another's answer. The runner's proc.spawn can run them side by side.
+    exit_criteria:
+      - "stdout, stderr and exit code are unchanged on the real ledger and on every fixture scenario."
+      - "A pass that cannot be started or does not exit gives the same result as it does today, with a fixture arm."
+      - "The PR states the time before and after."

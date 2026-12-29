@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- inputs: plan/index.d/20260928t130215z-33163463-yoga-silverblue.yaml Cargo.lock plan/index.yaml lib/lua/common/ crates/tillandsias-plan/
 -- @trace order:2152-u7s4
@@ -20,7 +21,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("next-order-skips-trunk")
 
-local BIN = env.get("TILLANDSIAS_PLAN_BIN")
+local BIN = fixture.plan_binary()
 if BIN == nil or BIN == "" then BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if BIN == nil or BIN == "" then verdict.blocked("next-order-skips-trunk", "no plan binary (set TILLANDSIAS_PLAN_BIN)") end
 

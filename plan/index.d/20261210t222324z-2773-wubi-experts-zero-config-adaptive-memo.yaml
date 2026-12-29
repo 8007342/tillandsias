@@ -1,0 +1,46 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-experts-zero-config-adaptive-to-hardware
+    order: 2773-wubi
+    status: ready
+    kind: requirement
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, local-models, router, placement, npu, igpu, zero-config]
+    related: [2766-76ha, 2772-mp9f, 2656-qc8s, 2768-kxhz]
+    title: "BINDING: Local Experts and local models adapt to the hardware at runtime with zero configuration, always running, fastest for the local machine"
+    context: |
+      FIRM FLEET ORDER from the operator (2026-12-10, to the coordinator; translated):
+        "The limits for the low-RAM clients must adjust dynamically at runtime, since Memo,
+        Doris and Macuahuitl can run much larger models with much more parallelism; we want
+        them to use their hardware well too. Hosts like Lenovinha with iGPU+GPU must also be
+        supported out of the box. No configuration: the best result ALWAYS for the available
+        hardware. You launch a forge from the tray, on any hardware, and you ALWAYS have Local
+        Experts running as fast as possible for the local hardware, with the mini coding
+        models as the cherry on top."
+      Binding requirements (the coordinator's reading, adopted by memo for the Experts
+      openspec change):
+        R1 No host names and no fixed per-host limits. At launch, derive model size,
+           quantisation, context and parallelism from measured RAM, VRAM, iGPU, NPU, Metal
+           and what is already loaded; re-derive when those change. Floors prevent swapping.
+        R2 The main model comes first. Experts take what remains and never block or evict it.
+        R3 Multi-device hosts place each model by measured speed (e.g. dGPU for the main model,
+           iGPU/NPU for embeddings), accepted only after the output-agreement probe
+           (repeated runs vs the CPU; fall back by name on NaN, mismatch or device-lost).
+        R4 Always working: every hardware class has a rung, down to embedder-only excerpts on
+           the CPU, and the active rung is reported by name.
+        R5 2772-mp9f's one-benchmark-agent-per-host rule is a measurement guard only, never a
+           product limit.
+      Sequencing: 2768-kxhz first (it breaks "always" today), then the Experts openspec change
+      carrying R1-R5.
+    next_action: "write R1-R5 into the Experts openspec change as binding requirements with scenarios; derive the packets from them"
+    exit_criteria:
+      - "A stock tray launch with zero settings gives Local Experts on each host class (16 GB laptop, Mac, Windows, iGPU+dGPU, A5000/large RAM), reporting its active rung, with no swap and without evicting the main model."
+    verifiable_closure: "per-host-class acceptance runs recorded on this row, one per class"
+    unscoreable: "live acceptance across host classes"
+    notes: |
+      size: L
+    events:
+    - {type: filed, ts: "2026-12-10T22:23:24Z", host: memo, summary: "recorded on trunk at the coordinator's request, from the operator's firm fleet order"}

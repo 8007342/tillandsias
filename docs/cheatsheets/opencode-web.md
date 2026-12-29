@@ -1,5 +1,12 @@
 # OpenCode Web
 
+> **RETIRED 2026-12-20 (order 2990-hzcs). History, not the running system.**
+>
+> This describes the first tray, built with Tauri under `src-tauri/`. That folder is gone.
+> Its spec, `opencode-web-session`, is obsolete too. Read
+> `cheatsheets/runtime/opencode-web-launch.md` and
+> `openspec/specs/opencode-web-session-otp/spec.md` instead.
+
 Tillandsias ships OpenCode Web as the default session agent. Attach Here runs `opencode serve` inside a persistent per-project forge container and opens a Tauri webview pointed at the local HTTP server.
 
 `@trace spec:opencode-web-session`

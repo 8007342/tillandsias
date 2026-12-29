@@ -90,7 +90,7 @@ impl ContainerLauncher {
         spec = spec
             .tmpfs("/tmp:size=256m,mode=1777")
             .tmpfs("/run/user/1000:size=64m,mode=0700")
-            .tmpfs("/opt/cheatsheets:size=8m,mode=0755")
+            .tmpfs("/opt/cheatsheets:size=8m,mode=0755,U")
             .env("TILLANDSIAS_CHEATSHEETS", "/opt/cheatsheets");
 
         spec
@@ -317,7 +317,7 @@ fn allocate_single_port_with_probe(
     None
 }
 
-// @trace spec:browser-isolation-tray-integration, spec:host-chromium-on-demand
+// @trace spec:browser-isolation-tray-integration, spec:host-browser-mcp
 pub fn allocate_single_port(range_start: u16, range_end: u16, occupied: &[u16]) -> Option<u16> {
     allocate_single_port_with_probe(range_start, range_end, occupied, |port| {
         // Short-lived TCP bind probe — dropped immediately on scope exit.

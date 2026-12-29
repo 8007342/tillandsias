@@ -1,0 +1,22 @@
+packets:
+  - packet_id: build-floor-skips-a-tombstoned-litmus-and-refuses-an-unbound-one
+    order: 2781-9jud
+    status: ready
+    kind: defect
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [floor, litmus, gate]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:build-floor"
+    owned_files: [scripts/lua/build-floor.lua, scripts/lua/test-build-floor.lua]
+    title: |
+      build-floor.lua: a litmus the packet names that is tombstoned (# @tombstone plus status: retired) is skipped as retired:<name>; one that is neither bound in openspec/litmus-bindings.yaml nor tombstoned is refused, naming the remedy; a bound one runs as today
+    context: |
+      Coordinator queue after R5 (2026-12-10). #2226 (9b93cf179) tombstoned litmus:ca-ephemeral and litmus:mount-cleanup in place, keeping their yaml. The floor treats a named litmus as retired only when the SAME diff deletes its yaml (2114-sdj6), so a row naming a tombstoned test ran it, and #2240's floor went red on both. The tombstone grammar is check-litmus-bound-or-tombstoned.lua's.
+    exit_criteria:
+      - a row naming a tombstoned litmus prints retired:<name> and the floor is ok
+      - a row naming a litmus that is neither bound nor tombstoned gets violation:floor:litmus-unbound:<name> with a why and remedy
+      - a row naming a bound litmus runs it as before
+      - each arm is red with its branch removed

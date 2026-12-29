@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: litmus-decide-reads-a-test-failure-as-a-compile-error
+    field: status
+    value: completed
+    ts: "2026-12-08T17:46:20Z"
+    host: lenovinha
+
+events:
+  - packet_id: litmus-decide-reads-a-test-failure-as-a-compile-error
+    event:
+      type: completed
+      ts: "2026-12-08T17:46:20Z"
+      host: lenovinha
+      summary: |-
+        status 'completed' with evidence_refs: PR #2127 merged 9cd437839; litmus-decide-fixture arms=15 (11 testfail, 12 compile, 13 spawnfail)
+  - packet_id: litmus-decide-reads-a-test-failure-as-a-compile-error
+    event:
+      type: note
+      ts: "2026-12-08T17:46:20Z"
+      host: lenovinha
+      summary: |-
+        closed after merge 9cd437839 (#2127)

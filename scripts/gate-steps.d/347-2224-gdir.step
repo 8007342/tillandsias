@@ -7,6 +7,6 @@ STEP_LUA="scripts/lua/test-fixtures-ignore-inherited-git-dir.lua"
 STEP_ERROR="a fixture run under an inherited GIT_DIR wrote that repository, or build.sh no longer clears GIT_DIR (2224-gdir) — see the FAIL lines above"
 STEP_OK="Fixtures ignore an inherited GIT_DIR"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY.
-STEP_READS="scripts/lua/test-fixtures-ignore-inherited-git-dir.lua scripts/test-check-credential-channel.sh build.sh"
+STEP_READS="scripts/lua/test-fixtures-ignore-inherited-git-dir.lua scripts/lua/test-check-credential-channel.lua build.sh"
 STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-05 darwin ok:fixtures-ignore-inherited-git-dir:4 at cdd4bf303"
 # msys: yolanda 2026-11-23 msys ok:fixtures-ignore-inherited-git-dir:4 at 49352d5ea

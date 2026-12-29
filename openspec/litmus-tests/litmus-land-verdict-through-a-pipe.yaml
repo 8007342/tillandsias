@@ -47,6 +47,7 @@ preconditions:
 
 critical_path:
   - step: "fixture and the tool it pins both parse, and the fixture carries its exec bit"
+    # missing-path-ok: scripts/test-land-verdict-through-a-pipe.sh absence assertion: ! test -e proves the Lua port retired the shell fixture
     command: "bash -n scripts/land-on-platform-branch.sh && test -f scripts/lua/test-land-verdict-through-a-pipe.lua && ! test -e scripts/test-land-verdict-through-a-pipe.sh && echo 'ok: land-pipe-fixture-parses'"
     timeout_ms: 3000
     expected_behavior: "ok: land-pipe-fixture-parses"

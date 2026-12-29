@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace spec:macos-native-tray, order:1420-umka, order:2109-umac
 --
@@ -25,7 +26,7 @@ local T = fixture.new("check-macos-stock-binaries")
 
 local ROOT = fixture.repo_root()
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = fixture.named_plan_binary() end
 -- Otherwise the checkout's own build, release first (what preflight runs).
 for _, rel in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
     if (not PLAN or PLAN == "") and fs.exists(rel) then PLAN = ROOT .. "/" .. rel end
@@ -33,11 +34,10 @@ end
 if not PLAN or PLAN == "" then T:skip("no-plan-binary (TILLANDSIAS_SCRIPT_RUNNER_BIN, TILLANDSIAS_PLAN_BIN or target/*/tillandsias-plan)") end
 local LINT = ROOT .. "/scripts/lua/check-macos-stock-binaries.lua"
 
--- What the lint reads: the tray's src tree, two vm-layer files, the installer.
+-- What the lint reads: the tray's src tree, vz.rs, the installer.
 local ls = proc.run{ argv = { "git", "-C", ROOT, "ls-files", "crates/tillandsias-macos-tray/src" } }
 local SOURCES = text.lines(ls.stdout or "")
-for _, p in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs", "crates/tillandsias-vm-layer/src/materialize/macos.rs",
-        "scripts/install-macos.sh" }) do
+for _, p in ipairs({ "crates/tillandsias-vm-layer/src/vz.rs", "scripts/install-macos.sh" }) do
     SOURCES[#SOURCES + 1] = p
 end
 if #SOURCES < 4 then T:refuse("setup-failed", "git ls-files found no tray sources") end

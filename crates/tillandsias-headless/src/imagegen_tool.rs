@@ -51,6 +51,7 @@ pub fn descriptor() -> Value {
         "name": "image.generate",
         "description": format!(
             "Generate images locally on this computer (stable-diffusion.cpp; no hosted service, no cost). \
+             It needs a GPU and answers gpu_required at once without one. \
              Returns the saved PNG path under {FORGE_SCRATCH}/ and its metadata, never image bytes. \
              width/height/steps/seed/count are honoured exactly (sizes round to a multiple of 64, and the \
              result says so). Runs the biggest model already on this computer unless a tier is named. The first call may build the engine and \
@@ -431,6 +432,21 @@ pub fn lane_volume(project: &str, instance: &str) -> String {
 }
 
 fn podman_ok(args: &[&str]) -> Result<String, String> {
+    // 2755-qxiv: the forge-launch volume crossings refuse a test thread
+    // that does not hold the podman seam (the 2696-sz78 rule). An argv test
+    // reaches here through build_opencode_forge_args, and the process-wide
+    // TILLANDSIAS_PODMAN_BIN may be another test's stub at that moment.
+    #[cfg(test)]
+    if !crate::runtime_assets::holds_podman_seam() {
+        return Err(format!(
+            "podman {}: refused off the podman seam (test)",
+            args.join(" ")
+        ));
+    }
+    // 2767-ehtn: in tests, never reach a real podman store with a fixed
+    // tillandsias-* volume name.
+    #[cfg(test)]
+    crate::refuse_unseamed_podman(args)?;
     let out = crate::podman_command()
         .args(args)
         .output_bounded(std::time::Duration::from_secs(30))
@@ -450,7 +466,42 @@ fn podman_ok(args: &[&str]) -> Result<String, String> {
 pub fn ensure_lane_volume(project: &str, instance: &str) -> Result<String, String> {
     let name = lane_volume(project, instance);
     podman_ok(&["volume", "create", "--ignore", &name])?;
+    open_lane_volume(&name, &|args| podman_ok(args));
     Ok(name)
+}
+
+/// 3100-imgw: the file that marks a scratch volume as shared by the lane.
+pub(crate) const LANE_VOLUME_MARK: &str = ".tillandsias-lane";
+
+/// 3100-imgw: make a new scratch volume writable by every container of the
+/// lane. The forge runs as uid 1000 and the studios as uid 1001. Podman gives
+/// an EMPTY volume's root to the user of each container that mounts it, so a
+/// studio that started before the first file was written took the root (1001,
+/// 0755) from the running forge, and the forge got EACCES on `in/`. Podman
+/// leaves a volume that is not empty alone: the mark keeps it from being
+/// empty, and mode 0777 lets both users create files, and lets the forge delete a
+/// picture that the studio wrote (a sticky bit would refuse that).
+/// Best effort: a failure is said, and the lane still starts.
+pub(crate) fn open_lane_volume(name: &str, podman: &dyn Fn(&[&str]) -> Result<String, String>) {
+    let opened = podman(&["volume", "inspect", "--format", "{{.Mountpoint}}", name])
+        .and_then(|m| share_lane_root(Path::new(&m)).map_err(|e| format!("{m}: {e}")));
+    if let Err(e) = opened {
+        eprintln!("[tillandsias] scratch volume {name} may not be writable by the forge: {e}");
+    }
+}
+
+fn share_lane_root(root: &Path) -> std::io::Result<()> {
+    let mark = root.join(LANE_VOLUME_MARK);
+    if mark.exists() {
+        return Ok(());
+    }
+    // The mode first: the mark says that both steps are done.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o777))?;
+    }
+    std::fs::write(&mark, "Scratch files of one Tillandsias lane.\n")
 }
 
 /// Forge launch: a fresh, empty volume (a leftover one from a crashed forge
@@ -599,6 +650,19 @@ fn available(tier: &TierRow, present: Option<&[String]>) -> bool {
 #[cfg(test)]
 pub static SEAM_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// 3097-amdi: `Err` on a host whose probe found no GPU that containers can use,
+/// before the consent question, the download and the engine build.
+fn host_can_render(envelope: &str) -> Result<(), String> {
+    if imagegen_tiers::envelope_facts(envelope).gpu_usable {
+        return Ok(());
+    }
+    Err(crate::gpu_fallback::gpu_required(
+        "image.generate",
+        "the hardware probe found no GPU that containers can use on this computer",
+        "Use a computer with a GPU.",
+    ))
+}
+
 /// The tool call. `progress` receives each event as it happens.
 pub fn call(
     project: &str,
@@ -617,6 +681,7 @@ pub fn call(
                 let env = crate::accel_probe::accel_envelope(&crate::accel_probe::load_or_probe(
                     crate::effective_inference_tier(),
                 ));
+                host_can_render(&env)?;
                 (
                     Arc::new(PodmanSdCli::for_this_host()),
                     imagegen_tiers::ceiling(&ladder, &env).tier.clone(),
@@ -702,17 +767,20 @@ pub fn call(
     if let Some(s) = &staged {
         job.aux.init = Some(s.engine.clone());
     }
-    // D3 (1956-x7xp): one GPU queue per host, shared with the studio.
-    let q0 = Instant::now();
-    let turn = gpu_queue::wait_for_gpu(&mut |position| progress(Progress::Queued { position }));
-    // 1957-emar: with the device ours, make room: the weights plus 1 GiB of
-    // activations, evicting a resident LLM when free VRAM is short.
+    // What the job needs: the weights plus 1 GiB of activations.
     let need: u64 = imagegen_models::files_for_tier(&imagegen_models::manifest(), &job.tier.tier)
         .iter()
         .chain(job.aux.files().iter())
         .map(|m| m.bytes)
         .sum::<u64>()
         + (1 << 30);
+    // D3 (1956-x7xp): one GPU queue per host, shared with the studio.
+    let q0 = Instant::now();
+    let turn = gpu_queue::wait_for_gpu(Some(need), &mut |position| {
+        progress(Progress::Queued { position })
+    });
+    // 1957-emar: with the device ours, make room, evicting a resident LLM when
+    // free VRAM is short.
     let a0 = Instant::now();
     let queue_ms = a0.duration_since(q0).as_millis() as u64;
     let evicted = gpu_queue::arbiter().admit(need);
@@ -791,7 +859,7 @@ pub fn call(
                 .cloned()
                 .chain(d11_inputs.iter().cloned())
                 .collect(),
-            seed: job.seed + i as u64,
+            seed: Some(job.seed + i as u64),
             prompt: job.prompt.clone(),
             negative_prompt: job.negative_prompt.clone(),
             tier: Some(job.tier.tier.clone()),
@@ -1239,7 +1307,88 @@ impl Engine for PodmanSdCli {
 
 #[cfg(test)]
 mod tests {
+    /// 3097-amdi. Pre-fix: FAILS, every host was offered at least tier I0.
+    #[test]
+    fn a_host_without_a_usable_gpu_is_refused_before_anything_else() {
+        for env in [
+            "accel_gpu=none accel_ram_gb=64",
+            "accel_gpu=present-unusable accel_ram_gb=64",
+            "",
+        ] {
+            let e = super::host_can_render(env).unwrap_err();
+            assert!(e.starts_with("gpu_required:"), "{env}: {e}");
+        }
+        assert!(super::host_can_render("accel_gpu=usable accel_ram_gb=13").is_ok());
+    }
+
+    /// 2767-ehtn: with no podman seam, the lane volume helpers refuse before
+    /// spawning anything, so a fixed tillandsias-* name never reaches a real
+    /// store; with the seam set they run as before (control).
+    #[test]
+    fn unseamed_lane_volume_ops_are_refused_before_any_spawn() {
+        let _seam = crate::runtime_assets::podman_seam_lock();
+        let _env = crate::test_support::env_lock();
+        let prev = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+        unsafe { std::env::remove_var("TILLANDSIAS_PODMAN_BIN") };
+        let create = super::ensure_lane_volume("alpha", "default");
+        let scratch = super::forge_scratch_volume("alpha", "default");
+        super::remove_lane_volume("alpha", "default");
+        unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", "/usr/bin/false") };
+        let seamed = super::ensure_lane_volume("alpha", "default");
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+            }
+        }
+        let err = create.expect_err("unseamed create must be refused");
+        assert!(
+            err.starts_with("refused:test-podman-unseamed: podman volume create"),
+            "{err}"
+        );
+        assert!(scratch.is_none());
+        let seamed = seamed.expect_err("/usr/bin/false fails");
+        assert!(
+            !seamed.contains("refused:test-podman-unseamed"),
+            "the seam set runs podman: {seamed}"
+        );
+    }
+
     use super::*;
+
+    /// 3100-imgw: a new scratch root is open to the forge (uid 1000) and the
+    /// studio (uid 1001) and is not empty, so podman never re-owns it.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_lane_volume_is_open_to_the_forge_and_the_studio() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("_data");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mount = root.display().to_string();
+        let asked = std::cell::RefCell::new(Vec::new());
+        open_lane_volume("tillandsias-imagegen-p-default", &|args| {
+            asked.borrow_mut().push(args.join(" "));
+            Ok(mount.clone())
+        });
+        assert_eq!(
+            *asked.borrow(),
+            ["volume inspect --format {{.Mountpoint}} tillandsias-imagegen-p-default"]
+        );
+        let mode = || std::fs::metadata(&root).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(), 0o777);
+        assert!(
+            root.join(LANE_VOLUME_MARK).is_file(),
+            "the root is not empty"
+        );
+        // A second call leaves a volume that is already shared as it is.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        open_lane_volume("tillandsias-imagegen-p-default", &|_| Ok(mount.clone()));
+        assert_eq!(mode(), 0o700);
+        // A failed inspect does not stop the lane.
+        open_lane_volume("gone", &|_| Err("no such volume".into()));
+    }
 
     #[test]
     fn sizes_round_to_the_grid_and_say_so() {

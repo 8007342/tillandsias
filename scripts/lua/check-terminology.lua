@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_TERMINOLOGY_DICT TILLANDSIAS_LOCALE_DIR
 -- @read-env TILLANDSIAS_TERMINOLOGY_DICT TILLANDSIAS_LOCALE_DIR
 -- @trace order:629-t6bx, spec:tray-ui-integration, order:1500-gu5r, order:1247-nx5c
@@ -108,10 +109,11 @@ for _, p in ipairs(walked) do
 end
 table.sort(files)
 
+local SRC = require("common.listed_read").read_all("terminology", files, function(name) return LOCALE_DIR .. "/" .. name end)
 local violations, nfiles = 0, 0
 for _, name in ipairs(files) do
-    local okr, body = pcall(fs.read, LOCALE_DIR .. "/" .. name)
-    if okr and type(body) == "string" then
+    local body = SRC[LOCALE_DIR .. "/" .. name]
+    if type(body) == "string" then
         nfiles = nfiles + 1
         for _, line in ipairs(text.lines(body)) do
             -- VALUES ONLY: the right-hand side of `key = "value"`. Keys are

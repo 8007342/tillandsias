@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: pre-push-landed-gates-entry-runs-linux-gates-from-windows
+    field: status
+    value: ready
+    ts: "2026-12-07T22:11:16Z"
+    host: yolanda
+
+events:
+  - packet_id: pre-push-landed-gates-entry-runs-linux-gates-from-windows
+    event:
+      type: note
+      ts: "2026-12-07T22:11:16Z"
+      host: yolanda
+      summary: |-
+        released by yolanda on the coordinator ask 2026-12-07 to free a WIP slot. Work parked on origin work/2529-lgat (304a7db76: pre-push landed-gates entry and fixture, 11 arms). The live WSL preflight still waits for the operator's OK; the next taker needs that OK first.

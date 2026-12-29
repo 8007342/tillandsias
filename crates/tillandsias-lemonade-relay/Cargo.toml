@@ -1,0 +1,19 @@
+[package]
+name = "tillandsias-lemonade-relay"
+version = "0.1.0"
+edition.workspace = true
+description = "Platform-neutral core of the forge -> host Lemonade relay (order 2609-kncz 1.1): routes, policy, approved models, header rebuild, caps, lane registry."
+
+[dependencies]
+tokio = { workspace = true, features = ["full"] }
+tracing = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+httparse = "1.10"
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

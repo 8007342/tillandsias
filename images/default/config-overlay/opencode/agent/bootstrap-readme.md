@@ -11,8 +11,8 @@ description: "Regenerate and validate README.md from source manifests."
 ## Flow
 
 1. Print "Regenerating README.md from source manifests..."
-2. Run `regenerate-readme.sh` (invokes summarizers, writes README.md)
-3. Run `tillandsias-plan script run scripts/lua/check-readme-discipline.lua` (validates structure)
+2. Read the project's manifests (Cargo.toml, go.mod, package.json, pubspec.yaml, pyproject.toml, flake.nix) and write README.md's FOR HUMANS and FOR ROBOTS sections from them
+3. Run `tillandsias-plan script run /usr/local/lib/tillandsias/lua/check-readme-discipline.lua` (validates structure)
 4. Print per-check status and result
 5. If validation fails, offer next step (re-run, or manual edit)
 6. Preserve any agent-curated sections (Security, Architecture, Privacy) from previous README

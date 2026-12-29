@@ -22,7 +22,7 @@ critical_path:
   - step: "rollback fixtures pass (broken @latest reverts, no-last-good is loud, healthy records)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-harness-rollback.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:harness-rollback:7 arms"
+    expected_behavior: "ok:harness-rollback:8 arms"
 
   - step: "updater probes fresh installs and has a rollback branch"
     command: "grep -Fq 'harness_record_last_good' images/default/lib-common.sh && grep -Fq 'rolling back to last-good' images/default/lib-common.sh && echo 'ok: rollback-wired'"

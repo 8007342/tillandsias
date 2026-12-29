@@ -1,5 +1,5 @@
 # @trace spec:ci-release
-# @trace order:2471-8ifv
+# @trace order:2471-8ifv, order:2710-7mu4
 #
 # The land queue fetches refs/attest/native-lint/* and refs/attest/smoke/* from its
 # remote before it gates anything, so an attestation another host pushed is seen.
@@ -15,15 +15,15 @@ preconditions:
   - the plan binary (resolve_plan_binary); bash; git; jq; a scratch bare remote and clones under target/plan-scratch; gh stubbed; no network, no podman
 
 critical_path:
-  - step: "remote-only native-lint attestation lands its candidate; a remote-only smoke ref is fetched; an unattested candidate is still evicted"
+  - step: "remote-only native-lint attestation lands its candidate; a remote-only smoke ref is fetched; an unattested candidate is still evicted; a missing checker says skip:native-lint:no-checker"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-land-queue-attest-fetch.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:land-queue-attest-fetch:4 arms"
+    expected_behavior: "ok:land-queue-attest-fetch:5 arms"
 
 observability:
   traces:
     - "@trace spec:ci-release"
-  expected_log: "four arms"
+  expected_log: "five arms"
   log_fields:
     spec: "ci-release"
     test: "land-queue-attest-fetch"

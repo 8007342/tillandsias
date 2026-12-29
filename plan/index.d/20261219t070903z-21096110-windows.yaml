@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-windows-forge-learns-the-lemonade-relay-so-local-experts-gets-an-embed-endpoint
+    field: status
+    value: completed
+    ts: "2026-12-19T07:09:03Z"
+    host: windows
+
+events:
+  - packet_id: the-windows-forge-learns-the-lemonade-relay-so-local-experts-gets-an-embed-endpoint
+    event:
+      type: completed
+      ts: "2026-12-19T07:09:03Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: e6dc16fb3 relay_forge_env_is_empty_unless_armed_2562 ok; test-local-experts-lemonade-backend.lua ok:local-experts-lemonade-backend:23 arms
+  - packet_id: the-windows-forge-learns-the-lemonade-relay-so-local-experts-gets-an-embed-endpoint
+    event:
+      type: note
+      ts: "2026-12-19T07:09:03Z"
+      host: windows
+      summary: |-
+        Live on doris 2026-12-19 in a Local Models forge: experts-probe answered l0, l1 and l2 ready on the relay URL, and an expert query returned cited results.

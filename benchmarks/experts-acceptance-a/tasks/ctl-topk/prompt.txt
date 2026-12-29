@@ -1,0 +1,6 @@
+Task ctl-topk.
+
+Implement `topk(text, k)` in `lib/lua/topk.lua`: split `text` into words (runs
+of ASCII letters, lower-cased), count them, and return a list of the `k` most
+frequent words, highest count first, ties broken alphabetically. If there are
+fewer than `k` distinct words, return them all.

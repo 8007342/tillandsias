@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: image-ensure-breaker-fixture-races-the-marker-expiry
+    field: status
+    value: completed
+    ts: "2026-12-19T14:47:26Z"
+    host: doris
+
+events:
+  - packet_id: image-ensure-breaker-fixture-races-the-marker-expiry
+    event:
+      type: completed
+      ts: "2026-12-19T14:47:26Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: a248bb023 scripts/lua/test-image-ensure-breaker.lua on Linux ok
+  - packet_id: image-ensure-breaker-fixture-races-the-marker-expiry
+    event:
+      type: note
+      ts: "2026-12-19T14:47:26Z"
+      host: doris
+      summary: |-
+        With a 1.2 s pause before each refused launch the old fixture fails 2 of 2 runs and the new one passes 2 of 2; without it the old fails 2 of 6 and the new 0 of 6.

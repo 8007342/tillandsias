@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: router-delegate-resident-only-cap-one
+    field: status
+    value: completed
+    ts: "2026-12-08T16:18:06Z"
+    host: yolanda
+events:
+  - packet_id: router-delegate-resident-only-cap-one
+    event: {type: completed, ts: "2026-12-08T16:18:06Z", host: yolanda, sha: 627dc2ce1, summary: "Landed via #2123 (land 627dc2ce1). POST /v1/delegate in opencode-router.mjs sends the x-tillandsias-delegate marker; the relay admits it resident-only (admit_resident_only, never loads) under the fat-model cap of one, refuses delegate-unguarded with no chat guard, and never forwards the marker. On trunk the native Windows run gives litmus:router-delegate PASS (6 arms); relay cargo test 49/49."}

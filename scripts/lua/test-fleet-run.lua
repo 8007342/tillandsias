@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2250-44uy
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN CARGO_TARGET_DIR
 --
@@ -43,7 +44,7 @@
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run("fleet-run-shape", "no repo") end
-local BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local BIN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or require("common.fixture").named_plan_binary() or ""
 if BIN == "" then
     local ctd = env.get("CARGO_TARGET_DIR") or ""
     BIN = (ctd ~= "" and ctd or ROOT .. "/target") .. "/release/tillandsias-plan"

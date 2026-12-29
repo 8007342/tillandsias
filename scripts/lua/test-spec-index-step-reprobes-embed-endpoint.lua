@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1747-e9d6, order:712-r5x8, order:919-vvyv
 -- @env PATH
 --
@@ -98,6 +99,9 @@ local function run(impl, extra)
         TILLANDSIAS_INFERENCE_ENDPOINT = "http://inference-stub:11434",
         FORGE_EMBED_REPROBE_WAIT = "5", FORGE_EMBED_REPROBE_INTERVAL = "0",
         FORGE_SPEC_INDEX_MODEL_WAIT = "0",
+        -- 2691-th2s: the background retry is forever in a forge; bounded here
+        -- so arm 2 still reaches its named skip.
+        FORGE_EMBED_RETRY_MAX = "1", FORGE_EMBED_RETRY_INITIAL = "0",
         -- A host may export its own dev endpoint (yoga does, for its local
         -- inference); proc.run passes every TILLANDSIAS_* through, so the
         -- launch-time state is pinned here: unset unless an arm sets it.

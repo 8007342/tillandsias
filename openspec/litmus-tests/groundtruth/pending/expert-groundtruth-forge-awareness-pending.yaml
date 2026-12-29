@@ -4,7 +4,7 @@
 # @trace spec:forge-environment-discoverability
 # @trace order:1821-xcwc, order:1814-x78v, order:1815-tei4, order:1816-iyyc
 #
-# Why a subdirectory: scripts/test-groundtruth-corpus-declaration.sh (and any
+# Why a subdirectory: scripts/lua/test-groundtruth-corpus-declaration.lua (and any
 # `grade openspec/litmus-tests/groundtruth/*.yaml`) requires fail=0 over every
 # top-level set, so one known-red case there would red every gate in the fleet.
 # This directory is NOT matched by that glob. litmus:expert-groundtruth-harness

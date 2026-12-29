@@ -1,0 +1,26 @@
+packets:
+  - packet_id: flm-npu-backend-pinned-in-the-inference-container
+    order: 2936-rsgq
+    title: "Install FastFlowLM 1.0.14 for the container's Lemonade, sha256-pinned, when an NPU was passed in (slice of order 543)"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - images/inference/lemonade-lane.sh
+      - scripts/lua/test-inference-lemonade-flm-pinned.lua
+    unscoreable: "fixture-scored"
+    context: |
+      Carries order 543 under an id the land queue accepts. The NPU reaches the inference
+      container since 2932-v7kd. Lemonade there cannot fetch its flm:npu backend: the lane
+      sets no_fetch_executables after the llama.cpp backend, and 543 requires a pinned
+      fetch. Measured on yoga 2026-12-17 in the v56.12.17.1 image: with FLM 1.0.14 in
+      place, qwen3.5-2b-FLM answered 12/15 and declined 3/3; short router prompts gave
+      first-token p90 0.40 s (n=80) and experts questions 1.11 s (n=72).
+      FLM fetches models from huggingface.co (already allowed); no proxy host is added.
+      Vendoring the binary stays an operator question; this is fetch-only.
+    exit_criteria:
+      - "with a usable /dev/accel node the lane fetches the pinned tarball, checks its sha256 BEFORE unpacking, and places it where Lemonade 2026.50.5 reports flm:npu installed"
+      - "a wrong digest refuses with a named reason and installs nothing; no NPU node fetches nothing"
+      - "a second start does not fetch again"

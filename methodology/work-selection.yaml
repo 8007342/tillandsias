@@ -102,7 +102,7 @@ work_selection:
     one_definition: >
       The score is computed in crates/tillandsias-plan (one function,
       `minmax_score`, exported as `tillandsias-plan score [<order>]`) and
-      read by `next`, by `select-rows`, and by scripts/select-work-batch.sh.
+      read by `next`, by `select-rows`, and by scripts/lua/select-work-batch.lua.
       Two copies would drift the way forgotten.rs documents. Until the
       tooling lands (1800-kbfe), the selector's epic score stands and this
       section is the rationale a human applies when hand-ranking.
@@ -188,7 +188,7 @@ work_selection:
 
   tooling_needed:
     # Named so the rows that deliver them are checkable against this list.
-    - "1800-kbfe: `tillandsias-plan score` computing minmax_score with printed inputs; `next` and `select-rows` rank by it; select-work-batch.sh reads it for the epic frontier (epic = max packet score) and the explore slot"
+    - "1800-kbfe: `tillandsias-plan score` computing minmax_score with printed inputs; `next` and `select-rows` rank by it; select-work-batch.lua reads it for the epic frontier (epic = max packet score) and the explore slot"
     - "1800-jybu: the DIRECTION block in plan/loop_status.md, folded like ACTIVE RELEASE, with direction_weight exposed on the JSON projection; the first block is filed by the operator from the triage's proposed outcomes"
     - "1800-qkst: `forgotten --diligence` with the six triggers, the `stale-rows` carried backlog counter, and the weekly coordinator step"
     - "1800-xagc: the 2026-10-19 regroup/merge actions executed as events (the triage's duplicate and ungrouped lists)"

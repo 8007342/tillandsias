@@ -1,6 +1,7 @@
 //! Order 2515-wprv pins for the Windows preview relay.
 
 use super::*;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-claims-fleet-visible-to-lua
+    order: 2824-9nm4
+    title: "test-claims-fleet-visible.sh ported to scripts/lua/test-claims-fleet-visible.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "litmus:claims-fleet-visible"
+    context: |
+      Shell-to-lua debt, COUNTED population (test-*.sh, not on the bootstrap allowlist), taken by yoga on a fleet pass 2026-12-12.
+      test-claims-fleet-visible.sh (1153-j2nm) is a hermetic 12-arm fixture: a bare remote, a working copy with the real
+      pre-push hook installed, and push-plan-fragments-to-trunk.sh driven through claim, relay, scope, trunk-fold, dotfile,
+      exists, dry-run, loop-status, ungated-code, status-loss, race and usage arms. 27/27 green on yoga at trunk 78eb2100d (6 s).
+      Callers: litmus:claims-fleet-visible, litmus:gate-pins-surface-root, test-gate-pins-surface-root.lua,
+      test-plan-fragments-lane-carries-status.lua, push-plan-fragments-to-trunk.sh (comment).
+    exit_criteria:
+      - "scripts/lua/test-claims-fleet-visible.lua asserts every arm the .sh asserts, measured side by side on the same tree"
+      - "a mutant of push-plan-fragments-to-trunk.sh (the trunk-fold check removed) reddens the Lua, as it reddens the .sh"
+      - "every caller names the Lua; scripts/test-claims-fleet-visible.sh is deleted"

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: spec-index-typed-not-ready-while-building
+    field: status
+    value: completed
+    ts: "2026-12-12T03:53:29Z"
+    host: linux
+
+events:
+  - packet_id: spec-index-typed-not-ready-while-building
+    event:
+      type: completed
+      ts: "2026-12-12T03:53:29Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: #2362 merged (c74137ab3 2026-12-12T03:53:00Z): not-ready:spec-index:building:<done>/<todo> + retry_after_s from expert-serve, experts-retrieve, ask, MCP experts_retrieve/spec_answer; litmus spec-index-not-ready-while-building 10 arms

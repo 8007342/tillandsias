@@ -1,0 +1,28 @@
+packets:
+  - packet_id: forge-exit-snapshot-pushes-unsaved-work
+    order: 2968-dxfv
+    title: "A forge that ends with unsaved work pushes it to a fresh work/forge-snapshot-* ref before teardown, without touching the tree"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - images/default/forge-exit-snapshot.sh
+      - images/default/Containerfile
+      - images/default/entrypoint-forge-opencode.sh
+      - images/default/entrypoint-forge-claude.sh
+      - images/default/entrypoint-forge-codex.sh
+      - images/default/entrypoint-forge-antigravity.sh
+      - images/default/entrypoint-forge-copilot.sh
+      - scripts/lua/test-forge-exit-snapshot.lua
+      - openspec/litmus-tests/litmus-forge-exit-snapshot.yaml
+    verifiable_closure: "litmus:forge-exit-snapshot"
+    context: |
+      Coordinator (macuahuitl) 2026-12-19, from the demon_attack lane: a forge wrote a full handoff and ~117 lines
+      of fixes, never committed, and teardown lost them; saved by hand with git stash create + a push to
+      work/linger-parity-wip-snapshot-2. The mirror refuses force pushes and deletes, so every ref name is fresh.
+    exit_criteria:
+      - "tracked edits, untracked files and unpushed commits reach work/forge-snapshot-<stamp>-<sha>; tree and index untouched"
+      - "one line: note:forge-snapshot:pushed:<ref>:<sha> | clean | failed:<reason>; never blocks teardown; agent rc kept"
+      - "every agent launch in the forge entrypoints runs under forge-exit-snapshot"

@@ -2,12 +2,14 @@
 # test-gate-stamp-memoization.sh — fixtures for order 765-tkq2.
 # @trace spec:methodology-accountability
 # @trace order:1184-u5mg (case 11 must own the variable case 12 sets)
+# @trace order:2732-54j8 (the wiring layer runs in a throwaway worktree)
 #
 # Two layers, because the two halves fail differently:
 #
 #   DECISION  `gate-stamp.sh memo-check` in a throwaway repo — every refusal
 #             reason, driven against real stamps. Fast and hermetic.
-#   WIRING    the real `./build.sh --check` in this checkout — that the memo
+#   WIRING    the real `./build.sh --check` in a throwaway WORKTREE of this
+#             checkout, never the live tree (2732-54j8) — that the memo
 #             is actually consulted, that it is LOUD, that the override and
 #             combined dispatches bypass it, and that a RED gate leaves no
 #             stamp behind to memoize.
@@ -222,6 +224,22 @@ else
 fi
 
 # ── WIRING layer (the real build.sh in this checkout) ────────────────────────
+# OPT-IN (#2188 eviction, run287). The wiring layer drives four real build.sh
+# runs in a throwaway worktree, each re-staging the musl sidecar and policy
+# binary for the new path: ~4.5 min. Run bare (as a changed-fixture decider
+# like preflight-fixtures-default-target does, with its 300 s deadline) the
+# unit layer above answers alone and says so by name; the size:long litmus
+# step litmus:release-gates-run-locally sets TILLANDSIAS_MEMO_WIRING=1 and
+# pins all 16.
+if [ "${TILLANDSIAS_MEMO_WIRING:-0}" != 1 ]; then
+    echo "skip:gate-stamp-memoization:wiring-opt-in — set TILLANDSIAS_MEMO_WIRING=1 for the build.sh wiring arms (litmus:release-gates-run-locally does)"
+    if [ "$fail" -eq 0 ]; then
+        echo "ok:gate-stamp-memoization-fixture:$pass:unit-only"
+        exit 0
+    fi
+    echo "fail: gate-stamp-memoization fixture had failures" >&2
+    exit 1
+fi
 # ORDER 2319-fmgy. The litmus runner puts its podman wrapper first on PATH, and
 # toolbox calls podman. The first build.sh below touches the crate sources
 # (1599-egzz), the wrapper then refuses its own prebuilt as stale (1270-5mz8),
@@ -256,6 +274,43 @@ took_memo()         { grep -q 'ok:gate-fresh (stamped' "$1"; }
 # the background and are waited on, because bash defers a TERM trap until a
 # FOREGROUND child exits, and the litmus runner's TERM-then-KILL would
 # otherwise land KILL first.
+
+# ── THE WIRING LAYER NEVER WRITES INTO THE CHECKOUT IT GATES (order 2732-54j8) ──
+# Case 14 below appends a formatting break to a real .rs file. It used to do that
+# in $ROOT, the LIVE checkout, and restore it afterwards; the v56.12.9.1 cut gate
+# (third try) ran this fixture concurrently with its own `cargo fmt --check`,
+# which saw the mutation and went red on fmt, clippy and all-features clippy.
+# Every wiring case now runs in a throwaway worktree of the same tree (HEAD plus
+# the checkout's uncommitted tracked diff), so the break, build.sh's writes and
+# the gate-state files (each worktree has its own git dir) all land there. The
+# live tree is fingerprinted before and after, and that is an arm of its own.
+LIVE_ROOT="$ROOT"
+live_fingerprint() { # HEAD + the tracked diff + the untracked list, as one hash
+    local f="$TDIR/live-fp.$1"
+    { git -C "$LIVE_ROOT" rev-parse HEAD; git -C "$LIVE_ROOT" diff HEAD --binary
+      git -C "$LIVE_ROOT" ls-files --others --exclude-standard; } >"$f" 2>&1
+    "${PORTABLE_SHA256[@]}" "$f" | cut -d' ' -f1
+}
+LIVE_FP_BEFORE="$(live_fingerprint before)"
+WIRING_WT="$TDIR/wiring-wt"
+git -C "$LIVE_ROOT" worktree add -q --detach "$WIRING_WT" HEAD >/dev/null 2>&1 \
+    || { echo "FAIL: could not create the wiring worktree; refusing to run the wiring layer in the live checkout" >&2; exit 1; }
+git -C "$LIVE_ROOT" diff HEAD --binary >"$TDIR/live.diff"
+if [ -s "$TDIR/live.diff" ]; then
+    git -C "$WIRING_WT" apply --whitespace=nowarn "$TDIR/live.diff" \
+        || { echo "FAIL: could not carry the checkout's uncommitted diff into the wiring worktree" >&2; exit 1; }
+fi
+remove_wiring_worktree() {
+    [ -d "$WIRING_WT" ] || return 0
+    git -C "$LIVE_ROOT" worktree remove --force "$WIRING_WT" >/dev/null 2>&1
+    git -C "$LIVE_ROOT" worktree prune >/dev/null 2>&1
+}
+trap 'remove_wiring_worktree; rm -rf "$TDIR"' EXIT
+# The worktree has no target/: share the checkout's build products (the plan
+# binary build.sh resolves, and cargo's cache) rather than rebuilding them.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$LIVE_ROOT/target}"
+ROOT="$WIRING_WT"
+cd "$ROOT" || exit 3
 ROOT_GIT_DIR="$(git -C "$ROOT" rev-parse --absolute-git-dir)"
 GATE_SNAPSHOT="$ROOT_GIT_DIR/tillandsias-gate-fixture-snapshot"
 ROOT_GATE_FILES=(
@@ -335,6 +390,13 @@ run_child() {
     return "$rc"
 }
 
+# A run of the OLD fixture killed mid-wiring left its snapshot in the LIVE git
+# dir; repair that once, with the same functions aimed there.
+LIVE_GIT_DIR="$(git -C "$LIVE_ROOT" rev-parse --absolute-git-dir)"
+if [ -d "$LIVE_GIT_DIR/tillandsias-gate-fixture-snapshot" ]; then
+    echo "note: an older run left the live checkout's gate state borrowed; restoring it now" >&2
+    ( ROOT_GIT_DIR="$LIVE_GIT_DIR"; GATE_SNAPSHOT="$LIVE_GIT_DIR/tillandsias-gate-fixture-snapshot"; restore_root_gate_state )
+fi
 if [ -d "$GATE_SNAPSHOT" ]; then
     echo "note: a previous run was killed before restoring this checkout's gate state; restoring it now" >&2
     restore_root_gate_state
@@ -342,7 +404,7 @@ fi
 GATE_FIXTURE_OWNER="memo-fixture-$$-$(date +%s)-$RANDOM"
 export TILLANDSIAS_GATE_FIXTURE_OWNER="$GATE_FIXTURE_OWNER"
 snapshot_root_gate_state || { echo "FAIL: could not snapshot the checkout's gate state; refusing to mint into it" >&2; exit 1; }
-trap 'wiring_cleanup; rm -rf "$TDIR"' EXIT
+trap 'wiring_cleanup; remove_wiring_worktree; rm -rf "$TDIR"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -454,6 +516,15 @@ fi
 # reality", which left an unearned ok:gate-fresh behind on every run (order
 # 1442-22d2). The EXIT trap restores the checkout's gate state exactly as the
 # fixture found it; only a real green gate earns a stamp.
+
+# 15. The live checkout this fixture gates is byte-identical before and after
+#     (2732-54j8): every write above landed in the wiring worktree.
+LIVE_FP_AFTER="$(live_fingerprint after)"
+if [ "$LIVE_FP_BEFORE" = "$LIVE_FP_AFTER" ] && [ "$ROOT" != "$LIVE_ROOT" ]; then
+    ok "the live checkout is byte-identical before and after (the wiring ran in $WIRING_WT)"
+else
+    bad "the live checkout changed during the fixture (before=$LIVE_FP_BEFORE after=$LIVE_FP_AFTER) or the wiring ran in it (ROOT=$ROOT)"
+fi
 
 if [ "$fail" -eq 0 ]; then
     echo "ok:gate-stamp-memoization-fixture:$pass"

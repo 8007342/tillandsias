@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1600-nn5b
 -- inputs: scripts/lua/check-worktree-add-cleanup.lua lib/lua/common/ crates/tillandsias-plan/ build.sh scripts/portability/worktree-add-scan-exempt.txt
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
@@ -36,7 +37,7 @@ if not fs.exists(SUBJECT_REL) then
 end
 local PLAN
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.could_not_run("worktree-add-cleanup-fixture", "no plan binary named (--plan, TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN)")

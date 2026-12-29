@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_FORGE_IMAGE
 -- @trace spec:git-mirror-service, order:321, order:2368-efqj
 --
@@ -14,7 +15,7 @@ local fixture = require "common.fixture"
 local forge = require "common.forge_image"
 local T = fixture.new("forge-gitconfig-bidirectional-quarantine")
 local IMAGE = forge.pick(T)
-if not IMAGE then T:refuse("no-forge-image", "no tillandsias-forge image available (need one build first)") end
+if not IMAGE then T:skip("could-not-run:no-forge-image") end  -- a precondition, not a failed property (2731-sgiu)
 local W = T:scratch()
 fs.mkdir(W.rel .. "/home")
 local ENV = { HOME = W.abs .. "/home", GIT_CONFIG_NOSYSTEM = "1" }

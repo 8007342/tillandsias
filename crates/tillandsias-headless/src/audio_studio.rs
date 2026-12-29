@@ -173,6 +173,21 @@ mod tools {
     }
 
     fn podman_ok(args: &[&str]) -> Result<String, String> {
+        // 2755-qxiv: the forge-launch volume crossings refuse a test thread
+        // that does not hold the podman seam (the 2696-sz78 rule). An argv test
+        // reaches here through build_opencode_forge_args, and the process-wide
+        // TILLANDSIAS_PODMAN_BIN may be another test's stub at that moment.
+        #[cfg(test)]
+        if !crate::runtime_assets::holds_podman_seam() {
+            return Err(format!(
+                "podman {}: refused off the podman seam (test)",
+                args.join(" ")
+            ));
+        }
+        // 2767-ehtn: in tests, never reach a real podman store with a fixed
+        // tillandsias-* volume name.
+        #[cfg(test)]
+        crate::refuse_unseamed_podman(args)?;
         let out = crate::podman_command()
             .args(args)
             .output_bounded(Duration::from_secs(30))
@@ -193,9 +208,10 @@ mod tools {
     pub fn forge_scratch_volume(project: &str, instance: &str) -> Option<String> {
         let name = lane_volume(project, instance);
         let _ = podman_ok(&["volume", "rm", &name]);
-        podman_ok(&["volume", "create", "--ignore", &name])
-            .ok()
-            .map(|_| name)
+        podman_ok(&["volume", "create", "--ignore", &name]).ok()?;
+        // 3100-imgw: the audio studio is uid 1001 too.
+        crate::imagegen_tool::open_lane_volume(&name, &|args| podman_ok(args));
+        Some(name)
     }
 
     /// Forge teardown: the audio goes with the forge.
@@ -208,6 +224,7 @@ mod tools {
     pub fn lane_host_dir(project: &str, instance: &str) -> Result<PathBuf, String> {
         let name = lane_volume(project, instance);
         podman_ok(&["volume", "create", "--ignore", &name])?;
+        crate::imagegen_tool::open_lane_volume(&name, &|args| podman_ok(args));
         podman_ok(&["volume", "inspect", "--format", "{{.Mountpoint}}", &name]).map(PathBuf::from)
     }
 
@@ -318,7 +335,7 @@ mod tools {
             workflow: None,
             models: Vec::new(),
             inputs: vec![input],
-            seed: 0,
+            seed: Some(0),
             prompt: String::new(),
             negative_prompt: String::new(),
             tier: None,

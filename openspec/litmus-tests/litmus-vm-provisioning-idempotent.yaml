@@ -1,8 +1,13 @@
 # @trace spec:vm-provisioning-lifecycle
+# @tombstone retired:host-shell-cargo-examples-never-existed
+# Never runnable (2357-42x9). Provision idempotence is pinned by
+# fake_runtime_provision_is_idempotent in crates/tillandsias-vm-layer/src/fake.rs
+# (2737-n8n7).
 name: litmus:vm-provisioning-idempotent
 spec: vm-provisioning-lifecycle
 # RETIRED (2357-42x9, 2026-11-25): its commands are cargo examples of tillandsias-host-shell, which has none; it ran in no phase.
 phase: retired
+status: retired
 description: >
   Provisioning the VM twice on the same host must be a no-op on the second run:
   no re-download of the Fedora rootfs or tillandsias binary, no re-import of the

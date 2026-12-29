@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1118-fqfk
 --
@@ -9,7 +10,7 @@
 --          builder, and a runtime_secret_path that leaves the runtime dir
 --          -> each a violation.
 
-local runner = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+local runner = require("common.fixture").plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 if runner == "" then
     verdict.emit("could-not-run:runtime-secret-mounts-fixture:no-runner", 2)
 end
@@ -17,11 +18,11 @@ local SRC = "crates/tillandsias-headless/src"
 local root = "target/runtime-secret-mounts-fixture"
 proc.run{ argv = { "rm", "-rf", root } }
 fs.mkdir(root)
-local main0, vb0 = fs.read(SRC .. "/main.rs"), fs.read(SRC .. "/vault_bootstrap.rs")
+local main0, vb0 = fs.read(SRC .. "/main.rs"), fs.read(SRC .. "/vault_shared.rs")
 
 local function plant(main, vb)
     fs.write(root .. "/main.rs", main)
-    fs.write(root .. "/vault_bootstrap.rs", vb)
+    fs.write(root .. "/vault_shared.rs", vb)
 end
 
 local function check(which)

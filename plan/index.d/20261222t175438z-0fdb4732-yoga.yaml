@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: forge-agent-startup-injects-less-text
+    event:
+      type: note
+      ts: "2026-12-22T17:54:38Z"
+      agent_id: linux-yoga-claude-20261222t175438z
+      host: yoga
+      summary: |-
+        Static half, PR #2747 (8d7f73047): forge-agent-guidance.md 7079 -> 3831 bytes (-3248 B, about -810 tokens per agent and subagent start). Removed: Generating images (its consent_required result carries the same rules), Host tools bullets other than queue/watch (host-browser initialize instructions and tool descriptions carry them), the deprecated-alias paragraph (also in host-browser instructions). Kept queue/watch bullet (order 2095-kgdj, pinned by a test). Static ranking (bytes): forge-plan tools/list 17599, 33 project skill descriptions 10135, guidance 7079, project-info tools 4996, CLAUDE.md 2997, git-tools 1292. Open for the live half: project-discipline and start-a-new-project are both user-level links and project skills in a Tillandsias forge; check whether they are listed twice. The live ready-count waits on the forge Claude sign-in.

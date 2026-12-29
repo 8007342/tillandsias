@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: github-login-container-leaks-when-the-operator-closes-the-terminal
+    field: status
+    value: completed
+    ts: "2026-12-19T16:24:37Z"
+    host: doris
+
+events:
+  - packet_id: github-login-container-leaks-when-the-operator-closes-the-terminal
+    event:
+      type: completed
+      ts: "2026-12-19T16:24:37Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: fcf48e2f8 cargo test closing_the_sign_in_terminal_removes_the_login_container ok
+  - packet_id: github-login-container-leaks-when-the-operator-closes-the-terminal
+    event:
+      type: note
+      ts: "2026-12-19T16:24:37Z"
+      host: doris
+      summary: |-
+        1799-a6xi added the cleanup. The new test sends SIGHUP to a process holding the guard and sees the container removed; it fails with SIGHUP taken out of the guard.

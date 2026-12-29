@@ -2,7 +2,7 @@
 # @trace order:1833-ytbe, spec:local-coding-delegation
 #
 # Delegate ONE packet to the local inference endpoint (implementer tier
-# `local`, below haiku). Sibling of scripts/claude-delegate.sh: same
+# `local`, below haiku). Sibling of scripts/lua/claude-delegate.lua: same
 # `<mode> <subject>` shape, one verdict line, never commits.
 #
 #   scripts/local-delegate.sh implement <order> [--model M] [--max-rounds N]

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2239-rmun
 -- @env TILLANDSIAS_PROBE_GH
 -- @env TILLANDSIAS_PROBE_GIT

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1083-gzqj, order:2302-yqv5
 --
 -- test-gate-thresholds-are-chosen.lua — a number a gate compares against must
@@ -20,8 +21,8 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("gate-thresholds-are-chosen")
-local CRED = "scripts/test-check-credential-channel.sh"
-local SELECTOR = "scripts/test-selector-drops-cross-branch-claims.sh"
+local CRED = "scripts/lua/test-check-credential-channel.lua"  -- the .sh retired in 2794-3bsv
+local SELECTOR = "scripts/lua/test-selector-drops-cross-branch-claims.lua"
 local HOOKS = "scripts/lua/test-forge-project-guard-hooks.lua"
 local CONTROL = "scripts/lua/test-precommit-zero-trace-scan-scope.lua"
 local src = {}
@@ -45,7 +46,7 @@ T:arm("2 COUNT probes are confined to the verdict function instead (structural, 
 
 -- The vacuity baseline must not be the live pool: the selector fixture red
 -- whenever the linux ready pool emptied, with no code change.
-T:arm("3 POOL the selector is driven through a pinned ledger, not the fleet's", has(SELECTOR, "TILLANDSIAS_PLAN_BIN="),
+T:arm("3 POOL the selector is driven through a pinned ledger, not the fleet's", has(SELECTOR, "TILLANDSIAS_PLAN_BIN"),
     SELECTOR .. " does not override TILLANDSIAS_PLAN_BIN")
 T:arm("4 POOL that ledger is a fixture the file owns", has(SELECTOR, "_FIXTURE_INDEX") or has(SELECTOR, "fixture-index.yaml"),
     "no fixture ledger in " .. SELECTOR)

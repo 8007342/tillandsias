@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: spec-index-measured-refresh-cadence
+    order: 2871-k7rd
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, git-hooks]
+    related: [2870-3339]
+    title: "the spec index rebuilds on commit only where a measured delta-embed time fits the host's commit cadence, else on push, and skips meaningless changes"
+    context: |
+      Operator row of 2026-12-14 (via coordinator), part C of memo's split (A and B are 2870-3339). The forge
+      post-commit hook already fires scripts/spec-index-ensure.sh on every commit (see its ONE BUILDER AT A TIME
+      block); nothing measures whether the delta embed finishes before the next commit, and plan-fragment-only
+      commits still trigger it. doris owns delta-identity-mismatch and this row does not touch it.
+    next_action: "record each delta-embed duration (from the .build.progress start/done fields) to a small timing log beside the index; derive the host's commit interval from git log; on-commit when the delta p90 is comfortably under the interval p50, else on-push via the mirror push path; skip commits touching only plan/index.d or paths chunk_corpus does not cover; one opt-out env"
+    exit_criteria:
+      - "a host whose measured delta fits rebuilds on commit; one whose delta does not rebuilds on push only"
+      - "a plan-fragment-only commit triggers nothing; the opt-out env disables the trigger"
+    verifiable_closure: "fixture litmus: synthetic timing log + commit intervals pick on-commit / on-push, a fragment-only change triggers nothing, the opt-out works; a negative control for each"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M. Filed separately because it did not fit 2870-3339's PR.
+    events:
+    - {type: filed, ts: "2026-12-14T21:55:02Z", host: memo, summary: "part C of memo's split of the operator's 2026-12-14 experts freshness row"}

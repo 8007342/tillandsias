@@ -106,7 +106,7 @@ expert-serve is not running in this forge (a pre-920-pxg6 binary, or
 the port was taken) — use the forge-plan MCP tools (`spec_answer`,
 `plan_answer`, `methodology_ask`) instead. On a typed `unsupported:`
 refusal or a degraded `experts_state` (see `.forge-startup-context.md`;
-`scripts/check-mcp-expert-health.sh` probes it), fall back to reading
+`scripts/lua/check-mcp-expert-health.lua` probes it), fall back to reading
 the `plan/` files and RECORD the fallback in your output
 (`mcp_first_read_path`).
 

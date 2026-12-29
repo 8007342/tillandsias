@@ -7,7 +7,7 @@ severity: high
 size: instant
 
 # Order 634-39ik — the Tlatoāni-approved enforcement rung (2026-08-11) over
-# scan-litmus-expression-pinning.sh's ranking (622-rmit). This litmus DOGFOODS
+# the retired scan-litmus-expression-pinning.sh ranking (622-rmit; 2657-t7fb). This litmus DOGFOODS
 # the enforcer with the negative + positive controls the ruling itself requires
 # of every new step. It exercises the git-free --check-line seam so the checks
 # are deterministic and do not depend on the branch's diff.

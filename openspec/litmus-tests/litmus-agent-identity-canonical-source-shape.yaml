@@ -24,7 +24,7 @@ description: >
   ^refused:agent-identity:empty-(explicit-id|platform|workstation|backend|timestamp)$
   with empty stdout and non-zero exit, the full hermetic fixture
   (scripts/lua/test-agent-identity.lua, incl. the shared node-name probe alignment
-  with mo-full-attest.sh per 743-mgf3), and the consumers' wiring
+  with mo-full-attest.lua via common.mofull_host per 743-mgf3), and the consumers' wiring
   (advance-work-from-plan claim recipe + the agent_identity_contract block).
 severity: high
 size: instant
@@ -45,7 +45,7 @@ critical_path:
   - step: "all hermetic scenarios pass (breach-shape positives, refusal negatives, precedence, sanitize-once, shared-probe alignment)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-agent-identity.lua 2>&1"
     timeout_ms: 30000
-    expected_behavior: "ok:agent-identity:11 arms"
+    expected_behavior: "ok:agent-identity:12 arms"
 
   - step: "POSITIVE PATH (the 756-hn3a breach shape): hostname absent from PATH but HOSTNAME present yields the COMPLETE stable id"
     command: "out=$(env -i PATH=/nonexistent-756 TILLANDSIAS_HOST_KIND=forge HOSTNAME=forge-tillandsias TILLANDSIAS_AGENT=codex \"$BASH\" scripts/agent-identity.sh id); rc=$?; [ \"$rc\" = 0 ] && printf '%s' \"$out\" | grep -qE '^forge-forge-tillandsias-codex-[0-9]{8}t[0-9]{6}z$' && echo 'ok: hostnameless-complete-id' || { echo \"FAIL: rc=$rc out=$out\"; exit 1; }"
@@ -79,7 +79,7 @@ rollback:
     <platform>-<workstation>-<backend>-<utc-timestamp> with precedence (1)
     TILLANDSIAS_AGENT_ID taken whole, else workstation from
     TILLANDSIAS_WORKSTATION -> HOSTNAME -> /etc/hostname -> the shared
-    tillandsias_node_name probe (which scripts/mo-full-attest.sh host must
+    tillandsias_node_name probe (which lib/lua/common/mofull_host.lua must
     keep sourcing — 743-mgf3), backend from argument -> TILLANDSIAS_AGENT,
     UTC timestamp from the printf time builtin; sanitize exactly once
     (lowercase, [^a-z0-9-] -> '-', collapse); and REFUSE non-zero with empty

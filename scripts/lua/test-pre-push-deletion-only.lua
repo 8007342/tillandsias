@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1427-r2d2, order:2288-vx6k, spec:ci-release
 --
@@ -50,6 +51,7 @@ git("remote", "add", "origin", BARE)
 git("config", "core.hooksPath", ".git/hooks")
 git("config", "core.autocrlf", "false")
 w("scripts/hooks/pre-push-local-gate.sh", fs.read("scripts/hooks/pre-push-local-gate.sh"))
+w("scripts/plan-lane-paths.txt", fs.read("scripts/plan-lane-paths.txt"))  -- 2716-dqxz
 for _, f in ipairs{ "gate-stamp.sh", "plan-binary-probe.sh", "common.sh" } do
     if fs.exists("scripts/" .. f) then
         w("scripts/" .. f, fs.read("scripts/" .. f))

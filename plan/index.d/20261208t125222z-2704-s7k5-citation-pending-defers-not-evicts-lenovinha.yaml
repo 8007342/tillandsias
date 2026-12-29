@@ -1,0 +1,20 @@
+packets:
+  - packet_id: a-citation-filed-on-another-open-pr-defers-the-candidate-instead-of-evicting-it
+    order: 2704-s7k5
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [land-queue, gate]
+    estimated_hours: 2
+    observed_by: macuahuitl-fedora
+    verifiable_closure: "litmus:unreferenced-lane-fixtures-run"
+    owned_files: [scripts/lua/check-order-citations-resolve.lua, scripts/lua/test-order-citations-resolve.lua, scripts/land-queue.sh, scripts/lua/test-land-queue-eviction.lua]
+    title: |
+      #2090 (cites 2686-wvip, filed in #2084) and #2100 (cites 2690-3msj, filed in #2101) were each evicted on order-citations-unresolvable because the citing PR gated before the filing PR; a citation declared in an open origin/work/* ref's plan fragments is blocked:citation-pending:<order>:<ref>, the landing queue defers it without a comment, and a citation found nowhere is still refused
+    context: |
+      Coordinator proposal 2026-12-08 (macuahuitl-fedora), bundled with 2704-4iuv in one PR. The proposal named the token deferred:citation-pending; the script runtime accepts only house verdict words, so the decider answers blocked:citation-pending (exit 2) and the queue prints deferred:citation-pending.
+    exit_criteria:
+      - a citation filed only on an open work ref is blocked:citation-pending:<order>:<ref>; beside it, one found nowhere is still violation:order-citations-unresolvable
+      - the landing queue posts no comment and no eviction marker for it, before any untouched-red re-run, and gates it again on the next run

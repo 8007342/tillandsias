@@ -18,7 +18,7 @@ select-work-batch.sh
 
 ## 2. The delegate
 
-`scripts/local-delegate.sh implement <order>` uses the same argument shape and verdict style as `scripts/claude-delegate.sh`.
+`scripts/local-delegate.sh implement <order>` uses the same argument shape and verdict style as `scripts/lua/claude-delegate.lua`.
 
 ### Inputs
 
@@ -60,7 +60,7 @@ local-delegate:<model>:<quant>:<order>:<accepted|rejected|reverted>:<frontier_to
 
 ### Recording
 
-- The token is written by `scripts/delegate-outcome.sh local-record`.
+- The token is written by `scripts/lua/delegate-outcome.lua local-record`.
 - The existing `delegate-outcome:<id>:<disposition>` grammar is unchanged.
 - `reverted` means the result was accepted and later reverted. It counts against acceptance and also counts as a revert.
 

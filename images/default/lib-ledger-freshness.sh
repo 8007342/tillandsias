@@ -50,7 +50,9 @@ tillandsias_ledger_freshness() {
     for c in "${BASH_SOURCE[0]%/*}/lua/ledger-freshness.lua" /usr/local/lib/tillandsias/lua/ledger-freshness.lua; do
         if [[ -r "$c" ]]; then lua="$c"; break; fi
     done
-    [[ -n "$lua" ]] && command -v "${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" >/dev/null 2>&1 || return 0
+    [[ -n "$lua" ]] || return 0
+    command -v "${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" >/dev/null 2>&1 \
+        || { { printf 'refused:no-plan-binary:tillandsias_ledger_freshness — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" >&2; printf '[lifecycle] tillandsias_ledger_freshness | refused:no-plan-binary:tillandsias_ledger_freshness — %s is not on PATH (2690-3msj)\n' "${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }; return 0; }
     vals="$("${TILLANDSIAS_PLAN_BIN:-tillandsias-plan}" script run --helper "$lua" -- "$project_dir" 2>/dev/null)" || return 0
     # Three lines in a fixed order (the module's header): head, lag_h, newest.
     {

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-selector-and-the-plan-tool-both-report-blocking-and-mean-different-things
+    field: next_action
+    value: OPERATOR DECISIONS LEFT, in plain words. (1) Is criterion 1 met? The figure is reproduced by one command, tillandsias-plan blocking-counts --epic E --claimable-by ROLE --release V --limit 400 (PR 2257). It matches the selector exactly unless the selector drops rows its host cannot take (tier floor, missing tool or accelerator), and then the command's numbers are the larger ones, as its second output line says. Decide whether naming that difference is enough, or the command must also apply the host filters. (2) If yes and 2257 has landed, close the row; criteria 2 and 3 already hold. Nothing else is waiting on an agent.
+    ts: "2026-12-10T19:06:09Z"
+    host: yoga
+
+events:
+  - packet_id: the-selector-and-the-plan-tool-both-report-blocking-and-mean-different-things
+    event:
+      type: note
+      ts: "2026-12-10T19:06:09Z"
+      host: yoga
+      summary: |-
+        coordinator asked for the open operator decision in plain words

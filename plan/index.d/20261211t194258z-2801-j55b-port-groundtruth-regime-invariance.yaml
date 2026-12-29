@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-groundtruth-regime-invariance-to-lua
+    order: 2801-j55b
+    title: "Port check-groundtruth-regime-invariance.sh to Lua and retire the .sh"
+    status: implemented
+    owner_host: any
+    pickup_role: any
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/check-groundtruth-regime-invariance.lua
+      - scripts/check-groundtruth-regime-invariance.sh
+      - scripts/lua/test-groundtruth-regime-fails-closed.lua
+    verifiable_closure: "litmus:groundtruth-regime-fails-closed"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-11). Same grammar, exit codes, stderr lines and concurrency
+      (proc.spawn, compared in set order). Real corpus, plain and --strict: the .sh and the Lua both print
+      ok:groundtruth-regime-invariant:35-cases rc 0, in about 2.7 s each. The fail-closed fixture passes 3/3 against
+      the Lua. Control: with the incomplete-grade check removed, arm 2 reds (a killed grade read as a divergence).
+      The fixture now steers its fake plan through a file, not GT_* env, because the runner gives grade children an
+      allowlisted environment. build.sh runs it through _run_lua_decider; test-deciders-within-door-deadline still
+      finds its gate-only-decider declaration (7/7). SUPERSEDES 2673-9z7b (#2057, the held port of the same script):
+      everything #2057 had is on trunk or here; the one thing it had that this lacked, forwarding
+      TILLANDSIAS_SPEC_INDEX_DIR to grade, is taken. #2057 is closed with a tombstone pointing at #2337.
+    next_action: "none (the gate runs it on every host; a darwin or msys gate run is its second regime)"

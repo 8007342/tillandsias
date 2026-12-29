@@ -16,20 +16,15 @@
 //! @trace spec:local-web-preview, spec:vsock-transport
 
 use std::future::Future;
-use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 
+use tillandsias_host_shell::preview_relay::{self, listen_addr};
+
 pub(crate) use tillandsias_control_wire::transport::{
     PREVIEW_RELAY_VSOCK_PORT, VM_HOST_PREVIEW_TLS_PORT,
 };
-
-/// The listener's address: this Mac's loopback at `port`.
-pub(crate) fn listen_addr(port: u16) -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
-}
 
 /// Bind the loopback listener and serve it for the life of the process,
 /// opening one guest relay stream per accepted connection with `open`. A bind
@@ -55,43 +50,25 @@ where
     });
 }
 
-/// Accept connections until the listener fails, relaying each to a stream
-/// from `open`. A connection whose guest stream cannot be opened is closed.
-pub(crate) async fn serve<O, F, S>(listener: TcpListener, open: O)
+async fn serve<O, F, S>(listener: TcpListener, open: O)
 where
     O: Fn() -> F + Clone + Send + 'static,
     F: Future<Output = Result<S, String>> + Send,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    loop {
-        let (mut browser, _) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(e) => {
-                eprintln!("[preview-relay] accept failed: {e}");
-                return;
-            }
-        };
-        let open = open.clone();
-        tokio::spawn(async move {
-            match open().await {
-                Ok(mut guest) => {
-                    let _ = tokio::io::copy_bidirectional(&mut browser, &mut guest).await;
-                }
-                Err(e) => eprintln!("[preview-relay] guest relay unavailable: {e}"),
-            }
-        });
-    }
+    preview_relay::serve(listener, open, |line| eprintln!("[preview-relay] {line}")).await;
 }
 
 /// Bind at an ephemeral loopback port (tests).
 #[cfg(test)]
-async fn bind_ephemeral() -> io::Result<TcpListener> {
+async fn bind_ephemeral() -> std::io::Result<TcpListener> {
     TcpListener::bind(listen_addr(0)).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::SocketAddr;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

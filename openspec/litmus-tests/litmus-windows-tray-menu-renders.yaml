@@ -1,8 +1,14 @@
 # @trace spec:windows-native-tray
+# @tombstone superseded:litmus:tray-menu-lifecycle
+# Never runnable: its probes (scripts/litmus/*) do not exist (2357-42x9). The
+# portable menu-parity contract is built once in host_shell::menu_state and
+# pinned by litmus:tray-menu-lifecycle; the NotifyIcon side by the unit tests in
+# crates/tillandsias-windows-tray/src/notify_icon.rs (2737-n8n7).
 name: litmus:windows-tray-menu-renders
 spec: windows-native-tray, host-shell-architecture
 # RETIRED (2357-42x9, 2026-11-25): its probes (scripts/litmus/*) do not exist; it ran in no phase.
 phase: retired
+status: retired
 description: >
   On a Windows 11 host, spawn tillandsias-tray.exe. Assert the NotifyIcon is
   registered via Shell_NotifyIcon, and the right-click menu items match the

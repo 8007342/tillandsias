@@ -1,0 +1,85 @@
+{
+ "prompt_set": "experts-probe-v1",
+ "runs": 20,
+ "lemonade": "2026.50.10",
+ "rows": [
+  {
+   "class": "classifier",
+   "model": "Qwen3-4B-Instruct-2507-GGUF",
+   "device": "cpu",
+   "backend": "cpu",
+   "load_s": 4.99,
+   "p50_s": 0.629,
+   "p90_s": 0.658,
+   "n": 80,
+   "self_stable": true,
+   "agrees_with_cpu": true,
+   "sample": [
+    "Paris",
+    "1, 2, 3, 4, 5",
+    "The function you've provided is a simple Rust function that adds two integers:\n\n```",
+    "The statement \"A device is trusted only after its output agrees with the CPU\""
+   ]
+  },
+  {
+   "class": "classifier",
+   "model": "Qwen3-4B-Instruct-2507-GGUF",
+   "device": "gpu",
+   "backend": "vulkan",
+   "load_s": 4.81,
+   "p50_s": 0.618,
+   "p90_s": 0.66,
+   "n": 80,
+   "self_stable": true,
+   "agrees_with_cpu": true,
+   "sample": [
+    "Paris",
+    "1, 2, 3, 4, 5",
+    "The function you've provided is a simple Rust function that adds two integers:\n\n```",
+    "The statement \"A device is trusted only after its output agrees with the CPU\""
+   ]
+  },
+  {
+   "class": "classifier",
+   "model": "Qwen3-4B-Instruct-2507-NPU",
+   "device": "npu",
+   "backend": "ryzenai-llm",
+   "load_s": 9.59,
+   "p50_s": 1.533,
+   "p90_s": 1.577,
+   "n": 80,
+   "self_stable": true,
+   "agrees_with_cpu": false,
+   "sample": [
+    "\nParis",
+    "\nOne, two, three, four, five.",
+    "You've written a simple Rust function:\n\n```rust\nfn add(a: i",
+    "The statement \"A device is trusted only after its output agrees with the CPU\""
+   ]
+  },
+  {
+   "class": "embedder",
+   "model": "Qwen3-Embedding-0.6B-GGUF",
+   "device": "cpu",
+   "backend": "cpu",
+   "load_s": 1.95,
+   "p50_s": 0.0433,
+   "p90_s": 0.0575,
+   "n": 80,
+   "min_cosine_vs_cpu": 1.0,
+   "agrees_with_cpu": true
+  },
+  {
+   "class": "embedder",
+   "model": "Qwen3-Embedding-0.6B-GGUF",
+   "device": "gpu",
+   "backend": "vulkan",
+   "load_s": 2.58,
+   "p50_s": 0.0364,
+   "p90_s": 0.0522,
+   "n": 80,
+   "min_cosine_vs_cpu": 0.999577,
+   "agrees_with_cpu": true
+  }
+ ]
+}

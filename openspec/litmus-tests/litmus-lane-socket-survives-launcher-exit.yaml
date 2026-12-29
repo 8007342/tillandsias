@@ -29,9 +29,9 @@ critical_path:
     timeout_ms: 10000
     expected_behavior: "ok:lane-adoption-pattern-floor"
   - step: "Req: the forge reports the lane as ready, stale, absent or unset (a missing socket is not called stale)"
-    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lane-socket-state.lua 2>&1"
+    command: "PB=\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\"; TILLANDSIAS_PLAN_BIN=\"$PB\" \"$PB\" script run scripts/lua/test-lane-socket-state.lua 2>&1"
     timeout_ms: 60000
-    success_pattern: "ok:lane-socket-state:4 arms"
+    success_pattern: "ok:lane-socket-state:5 arms"
 observability:
   traces:
     - "@trace spec:mcp-tool-socket"

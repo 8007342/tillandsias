@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2456-lrly, order:2587-rbsy
 -- @env LEMONADE_RELAY_FIXTURE_FILE
 -- check-lemonade-relay-policy.lua: the forge -> host Lemonade relay keeps its
@@ -22,7 +23,9 @@
 --   violation:lemonade-relay-policy:tests-failed:<name>          exit 1
 -- Test seam: LEMONADE_RELAY_FIXTURE_FILE names a recorded cargo transcript.
 
-local SOURCE = "crates/tillandsias-windows-tray/src/lemonade_relay.rs"
+-- 2677-abfu: the policy core moved to the shared crate; the tray keeps only hv
+-- and the dark-flag test, so both crates' tests run below.
+local SOURCE = "crates/tillandsias-lemonade-relay/src/lib.rs"
 
 local APPROVED_ROUTES = {
     "GET /api/v1/models",
@@ -56,7 +59,7 @@ local PINNED_TESTS = {
     "a_dialed_connection_parks_past_the_preamble_timeout_then_obeys_every_rule",
     "a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not",
     -- round 3: capped dial backoff
-    "dial_backoff_is_1_2_4_then_capped_at_8_and_resets",
+    "dial_backoff_doubles_to_its_30_s_cap_and_resets",
     "the_dial_worker_backs_off_and_resets_after_a_successful_dial",
     -- #1747 lands dark
     "the_tray_is_dark_when_the_flag_is_unset",
@@ -64,11 +67,23 @@ local PINNED_TESTS = {
     "withheld_embed_models_leave_the_approved_set",
     -- 2587-rbsy: /health is forwarded read-only; /load, /unload, /pull, /delete stay 403
     "get_health_is_forwarded_read_only",
+    -- 2753-ndx6: the router's reads have their own bounded gate
+    "a_lane_at_its_cap_can_still_read_models_and_health",
+    "a_lanes_reads_are_bounded_and_never_lend_a_slot",
+    -- 2753-q6mt: the lane cap is two unless the role map declares more slots
+    "a_models_slots_are_its_declared_np_within_the_bound",
+    "a_declared_model_passes_the_general_cap_and_no_other_does",
+    "a_declared_model_is_capped_at_its_np_and_the_lane_at_the_bound",
+    "a_media_body_never_uses_a_models_slots",
+    -- 2683-g4e6 ruling (b): the chat guard loads only role models, bounded
+    "an_unresident_model_outside_the_role_set_is_refused_and_never_loaded",
+    "an_unresident_chat_model_is_preloaded_with_the_bounded_ctx_before_forwarding",
+    "a_second_in_flight_request_to_a_fat_model_is_busy_until_the_first_ends",
 }
 
 -- 2557-qemb ruling (b): the tray pre-loads the embed model host-side (the relay
 -- keeps denying /load); its llamacpp_args are policy, pinned here.
-local MODELS_SOURCE = "crates/tillandsias-windows-tray/src/lemonade_models.rs"
+local MODELS_SOURCE = "crates/tillandsias-lemonade-relay/src/embed.rs"
 local EMBED_ARGS_PIN = 'pub const EMBED_LLAMACPP_ARGS: &str = "--parallel 1 -b 2048 -ub 2048";'
 
 
@@ -101,9 +116,11 @@ if fixture ~= nil and fixture ~= "" then
 else
     local cargo = require("common.fixture").which("cargo") or require("common.fixture").which("cargo.exe")
     if not cargo then verdict.emit("skip:lemonade-relay-policy-unverifiable:no-cargo", 0) end
-    local r = proc.run({ argv = { cargo, "test", "-p", "tillandsias-windows-tray",
+    local core = proc.run({ argv = { cargo, "test", "-p", "tillandsias-lemonade-relay" }, timeout_ms = 170000 })
+    local tray = proc.run({ argv = { cargo, "test", "-p", "tillandsias-windows-tray",
         "--bin", "tillandsias-windows-tray", "lemonade_relay" }, timeout_ms = 170000 })
-    output = (r.stdout or "") .. "\n" .. (r.stderr or "")
+    output = (core.stdout or "") .. "\n" .. (core.stderr or "") .. "\n"
+        .. (tray.stdout or "") .. "\n" .. (tray.stderr or "")
 end
 
 if text.contains(output, "Application Control policy has blocked") then

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: run-litmus-test-parse-only-fails-for-any-absolute-path-on-a-windows-host-so-the-bound-but-unrunnable-guard-refuses-every-newly-bound-litmus-there
+    field: status
+    value: completed
+    ts: "2026-12-19T21:35:55Z"
+    host: doris
+
+events:
+  - packet_id: run-litmus-test-parse-only-fails-for-any-absolute-path-on-a-windows-host-so-the-bound-but-unrunnable-guard-refuses-every-newly-bound-litmus-there
+    event:
+      type: completed
+      ts: "2026-12-19T21:35:55Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: ec6131dc1 (PR 2637); test-bound-litmus-is-runnable.lua 9 arms on trunk cf8a71986, native Windows
+  - packet_id: run-litmus-test-parse-only-fails-for-any-absolute-path-on-a-windows-host-so-the-bound-but-unrunnable-guard-refuses-every-newly-bound-litmus-there
+    event:
+      type: note
+      ts: "2026-12-19T21:35:55Z"
+      host: doris
+      summary: |-
+        the fault no longer reproduces; the same file parsed by relative and absolute path reaches the same verdict, and an arm now pins it

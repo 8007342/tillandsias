@@ -30,7 +30,7 @@ preconditions:
 
 critical_path:
   - step: "the addendum file exists and carries the findings-persistence gate"
-    command: "test -f images/default/startup-context-addendum.md && grep -q 'check-forge-findings-persisted.sh' images/default/startup-context-addendum.md && grep -qi 'did not PUSH' images/default/startup-context-addendum.md && echo 'ok: addendum-carries-gate'"
+    command: "test -f images/default/startup-context-addendum.md && grep -q 'check-forge-findings-persisted.lua' images/default/startup-context-addendum.md && grep -qi 'did not PUSH' images/default/startup-context-addendum.md && echo 'ok: addendum-carries-gate'"
     timeout_ms: 3000
     expected_behavior: "ok: addendum-carries-gate"
 
@@ -68,14 +68,14 @@ critical_path:
     expected_behavior: "ok: fail-soft"
 
   - step: "the append lands AFTER the generated context, so it cannot be truncated by the heredoc"
-    command: "ctx=$(grep -n 'CONTEXT_EOF' images/default/lib-common.sh | tail -1 | cut -d: -f1); add=$(grep -n 'project_dir/images/default/startup-context-addendum.md' images/default/lib-common.sh | head -1 | cut -d: -f1); [ \"$add\" -gt \"$ctx\" ] && echo \"ok: addendum-after-heredoc (ctx=$ctx add=$add)\" || { echo \"FAIL: addendum at $add is not after heredoc end $ctx\"; exit 1; }"
+    command: "ctx=$(grep -n '_startup_ctx render >' images/default/lib-common.sh | tail -1 | cut -d: -f1); add=$(grep -n 'project_dir/images/default/startup-context-addendum.md' images/default/lib-common.sh | head -1 | cut -d: -f1); [ \"$add\" -gt \"$ctx\" ] && echo \"ok: addendum-after-heredoc (ctx=$ctx add=$add)\" || { echo \"FAIL: addendum at $add is not after heredoc end $ctx\"; exit 1; }"
     timeout_ms: 3000
     expected_behavior: "ok: addendum-after-heredoc"
 
   - step: "appending an addendum to a generated context yields a file carrying the gate (functional)"
     # Exercises the append semantics themselves against real files, so the pin is
     # not purely structural.
-    command: "d=$(mktemp -d); printf '# Forge Startup Context\\n\\n## Plan entry points\\n' > \"$d/ctx.md\"; { printf '\\n'; cat images/default/startup-context-addendum.md; } >> \"$d/ctx.md\"; grep -q 'check-forge-findings-persisted.sh' \"$d/ctx.md\" && grep -q 'Forge Startup Context' \"$d/ctx.md\" && echo 'ok: append-preserves-both' || { echo FAIL; rm -rf \"$d\"; exit 1; }; rm -rf \"$d\""
+    command: "d=$(mktemp -d); printf '# Forge Startup Context\\n\\n## Plan entry points\\n' > \"$d/ctx.md\"; { printf '\\n'; cat images/default/startup-context-addendum.md; } >> \"$d/ctx.md\"; grep -q 'check-forge-findings-persisted.lua' \"$d/ctx.md\" && grep -q 'Forge Startup Context' \"$d/ctx.md\" && echo 'ok: append-preserves-both' || { echo FAIL; rm -rf \"$d\"; exit 1; }; rm -rf \"$d\""
     timeout_ms: 8000
     expected_behavior: "ok: append-preserves-both"
 
@@ -94,7 +94,7 @@ critical_path:
     expected_behavior: "ok: regular-file-gate"
 
   - step: "the read is byte-bounded, so a huge regular file cannot blow up the context (747-iavs)"
-    command: "grep -q 'head -c \"\\$addendum_max_bytes\" \"\\$addendum\"' images/default/lib-common.sh && grep -q 'TILLANDSIAS_STARTUP_ADDENDUM_MAX_BYTES' images/default/lib-common.sh && echo 'ok: bounded-read'"
+    command: "grep -q '_ctx_head_bytes \"\\$addendum_max_bytes\" \"\\$addendum\"' images/default/lib-common.sh && grep -q 'TILLANDSIAS_STARTUP_ADDENDUM_MAX_BYTES' images/default/lib-common.sh && echo 'ok: bounded-read'"
     timeout_ms: 3000
     expected_behavior: "ok: bounded-read"
 
@@ -104,7 +104,7 @@ critical_path:
     # real values. The header is emitted by the image-baked generator BEFORE the
     # addendum, so every authoritative machine line provably precedes it and a
     # tail-grep consumer can stop there. Nothing pinned this when it landed.
-    command: "grep -q 'NOT authoritative for machine-readable lines' images/default/lib-common.sh && hdr=$(grep -n 'NOT authoritative for machine-readable lines' images/default/lib-common.sh | head -1 | cut -d: -f1); rd=$(grep -n 'head -c \"\\$addendum_max_bytes\"' images/default/lib-common.sh | head -1 | cut -d: -f1); [ \"$hdr\" -lt \"$rd\" ] && echo \"ok: boundary-header-precedes-addendum (hdr=$hdr read=$rd)\" || { echo \"FAIL: header at $hdr does not precede the read at $rd\"; exit 1; }"
+    command: "grep -q 'NOT authoritative for machine-readable lines' images/default/lib-common.sh && hdr=$(grep -n 'NOT authoritative for machine-readable lines' images/default/lib-common.sh | head -1 | cut -d: -f1); rd=$(grep -n '_ctx_head_bytes \"\\$addendum_max_bytes\"' images/default/lib-common.sh | head -1 | cut -d: -f1); [ \"$hdr\" -lt \"$rd\" ] && echo \"ok: boundary-header-precedes-addendum (hdr=$hdr read=$rd)\" || { echo \"FAIL: header at $hdr does not precede the read at $rd\"; exit 1; }"
     timeout_ms: 5000
     expected_behavior: "ok: boundary-header-precedes-addendum"
 
@@ -130,7 +130,7 @@ critical_path:
   - step: "AGENTS.md states the rule at CHECKOUT level (live without an image rebuild)"
     # The surface that cannot be stale. An agent whose only bootstrap is the
     # checkout must still meet the gate.
-    command: "grep -q 'check-forge-findings-persisted.sh' AGENTS.md && grep -qi 'did not PUSH is a finding you destroyed' AGENTS.md && echo 'ok: agents-md-states-rule'"
+    command: "grep -q 'check-forge-findings-persisted.lua' AGENTS.md && grep -qi 'did not PUSH is a finding you destroyed' AGENTS.md && echo 'ok: agents-md-states-rule'"
     timeout_ms: 3000
     expected_behavior: "ok: agents-md-states-rule"
 

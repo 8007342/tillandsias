@@ -1,0 +1,27 @@
+packets:
+  - packet_id: port-check-bash-dialect-slice3-case-in-cs
+    order: 2926-q637
+    title: "port(2926-q637): check-bash-dialect slice 3 -- the case-in-$( ) passes and the images/ pass into Rust"
+    status: filed
+    kind: port
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [lua-to-rust, plan-binary, gate-speed, linux]
+    related: [2872-79zg, 2872-q4dl]
+    parent: 2872-79zg
+    estimated_hours: 3
+    observed_by: memo
+    unscoreable: "its closure is scripts/lua/test-check-bash-dialect.lua (EQUIV arms per ported group), a gate step no litmus wraps"
+    context: |
+      Slice 3 of the 2872-79zg slice plan. The delegate (bash_dialect_unported.lua) still held ~500 Lua lines:
+      the case-in-$( ) family (case_in_cs_sites, ml_case_sites, the images/ epilogue) and the x8js family
+      (sed-brace, sed-i, stat-c). Over the ~400-line budget, so slice 3 ports the case-in-$( ) family, output
+      byte-identical to the frozen Lua; slice 4 (a child row) ports x8js and deletes the delegate.
+    next_action: "Port case_in_cs_sites, ml_case_sites and the images/ pass; EQUIV arms per ported group."
+    exit_criteria:
+      - "the case-in-$( ) passes and the images/ pass run in Rust and are gone from bash_dialect_unported.lua"
+      - "EQUIV arms per ported group over the real tree (one snapshot) and a fixture corpus; EQUIV-CONTROL stays"
+    events:
+    - {type: filed, ts: "2026-12-17T12:55:06Z", host: memo, summary: "slice 3 of 2872-79zg (case-in-$( ) family); slice 4 takes x8js and the delegate"}

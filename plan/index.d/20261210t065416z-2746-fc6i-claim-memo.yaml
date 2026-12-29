@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: tray-tick-runs-mirror-auth-repair-behind-no-live-lanes
+    field: status
+    value: in_progress
+    ts: "2026-12-10T06:54:16Z"
+    host: memo
+events:
+  - packet_id: tray-tick-runs-mirror-auth-repair-behind-no-live-lanes
+    event: {type: claimed, ts: "2026-12-10T06:54:16Z", host: memo, summary: "claimed by memo on work/2746-fc6i: hook the shared mirror auth repair into the existing tray reconcile tick behind the no-live-lanes rule, no new timer"}

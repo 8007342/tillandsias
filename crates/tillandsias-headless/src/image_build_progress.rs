@@ -225,7 +225,13 @@ pub fn bar_line(image: &str, percent: usize, step: Option<(u64, u64, &str)>) -> 
 #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
 pub fn progress_in_log(image: &str, log: &str) -> Option<(u64, u64, String)> {
     let announce = format!("[tillandsias] building image {image} (");
-    let run = &log[log.rfind(&announce)?..];
+    let at = log.rfind(&announce)?;
+    // 2755-8jmx: a base builds inside its dependent's helper, into the same
+    // log, so the newest announcement names the image that is building.
+    if log.rfind("[tillandsias] building image ")? != at {
+        return None;
+    }
+    let run = &log[at..];
     let bar_prefix = format!("Building {image}, step ");
     let done_prefix = format!("Building {image} [");
     for line in run.lines().rev() {
@@ -257,6 +263,19 @@ pub(crate) fn image_build_progress(image: &str) -> Option<(u64, u64, String)> {
     let text = std::fs::read_to_string(crate::image_build_helper_log_path(image)).ok()?;
     progress_in_log(image, &text)
 }
+
+/// 2755-8jmx: [`image_build_progress`] for a `base` that builds inside its
+/// `dependent`'s helper, so it reports in the dependent's log.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) fn base_build_progress(base: &str, dependent: &str) -> Option<(u64, u64, String)> {
+    let text = std::fs::read_to_string(crate::image_build_helper_log_path(dependent)).ok()?;
+    progress_in_log(base, &text)
+}
+
+/// What a "preparing" reply says when no step is known (2755-8jmx).
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) const STEP_UNKNOWN: &str =
+    "step unknown: the build log names no running step, so it is starting or finishing";
 
 /// The tray's status while an on-demand build runs, in the step wording the
 /// operator approved for the `--init` bar (1771-4iw3), without the bar.
@@ -446,6 +465,26 @@ STEP 3/9: RUN microdnf install -y fonts
         assert_eq!(progress_in_log("forge-base", &done), None);
         assert_eq!(progress_in_log("forge", &log), None);
         assert_eq!(progress_in_log("forge-base", "STEP 1/2: FROM x\n"), None);
+    }
+
+    /// 2755-8jmx: a base builds in its dependent's helper, into that log. While
+    /// it does, its step is the one reported and the dependent has none; once
+    /// the dependent's build is announced it is the other way round.
+    #[test]
+    fn a_base_building_in_its_dependents_log_reports_its_step() {
+        let base = "[tillandsias] building image chromium-core (t, digest_missing); x\n\
+                    Building chromium-core, step 3/12: installing system packages [#] 16%\n";
+        let old = "[tillandsias] building image chromium-framework (t, stale); x\n\
+                   Building chromium-framework, step 9/22: copying files [#] 40%\n";
+        let log = format!("{old}{base}");
+        assert_eq!(
+            progress_in_log("chromium-core", &log),
+            Some((3, 12, "installing system packages".to_string()))
+        );
+        assert_eq!(progress_in_log("chromium-framework", &log), None);
+        let log = format!("{base}{old}");
+        assert_eq!(progress_in_log("chromium-core", &log), None);
+        assert!(progress_in_log("chromium-framework", &log).is_some());
     }
 
     #[test]

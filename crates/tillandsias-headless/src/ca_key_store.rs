@@ -679,17 +679,13 @@ impl Store {
     }
 }
 
-#[cfg(all(unix, feature = "vault"))]
+// ORDER 1488-m96k: the tmpfs probe lives in vault_shared and is compiled in
+// every feature set, so a build without Vault answers the same question the
+// same way (the store itself stays inactive there: see `session`).
+#[cfg(unix)]
 #[cfg_attr(all(test, not(target_os = "linux")), allow(dead_code))]
 fn is_tmpfs(path: &Path) -> bool {
     crate::vault_bootstrap::path_is_tmpfs(path)
-}
-
-/// Without the vault module there is no store, so nothing is ever tmpfs to it.
-#[cfg(all(unix, not(feature = "vault")))]
-#[cfg_attr(all(test, not(target_os = "linux")), allow(dead_code))]
-fn is_tmpfs(_path: &Path) -> bool {
-    false
 }
 
 fn file_name(path: &Path) -> &str {

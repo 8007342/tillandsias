@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: unbound-retired-build-litmus-bind-or-tombstone
+    field: status
+    value: in_progress
+    ts: "2026-12-09T18:54:08Z"
+    host: yoga
+events:
+  - packet_id: unbound-retired-build-litmus-bind-or-tombstone
+    event: {type: note, ts: "2026-12-09T18:54:08Z", host: yoga, summary: "claimed by yoga (coordinator assignment, macuahuitl-fedora); work starts on work/2736-8vbc after #2194 merges, since #2194 edits the four litmus files."}

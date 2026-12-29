@@ -1,0 +1,160 @@
+@@@@ epics s1 rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s1 pick=1/2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ epics s2 rc=0
+batch: epic=epic-a role=linux release=v0.5 size=3 budget=10 score=18.333 seed=s2 pick=2/2
+packet	100-aaaa	a-one	p2
+packet	101-bbbb	a-two	p2
+packet	50-cccc	a-three	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ epics s3 rc=0
+batch: epic=epic-a role=linux release=v0.5 size=3 budget=10 score=18.333 seed=s3 pick=2/2
+packet	100-aaaa	a-one	p2
+packet	101-bbbb	a-two	p2
+packet	50-cccc	a-three	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ epics s4 rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s4 pick=1/2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ epics s5 rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s5 pick=1/2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ epics s6 rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s6 pick=1/2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ ungrouped rc=0
+batch: epic=UNGROUPED role=any release=v0.5 size=2 budget=10 score=5.000 seed=z pick=1/1
+packet	10-a	x1	p2
+packet	9-b	x2	p2
+triage: eligible=2 grouped=0 ungrouped=2 epics=0 urgency_unscored=0
+frontier	5.000	UNGROUPED	packets=2	blocking=0	neglect=1.0	p=1.000
+@@@@ urgent rc=0
+batch: epic=epic-b role=linux release=v0.5 size=3 budget=10 score=28.800 seed=s1 pick=1/2 urgent=z-urgent
+packet	999-zzzz	z-urgent	p0
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=8 grouped=6 ungrouped=2 epics=3 urgency_unscored=1
+frontier	28.800	epic-b	packets=2	blocking=10	neglect=9.8	p=0.658
+frontier	19.499	epic-a	packets=3	blocking=4	neglect=9.5	p=0.342
+@@@@ lowend rc=0
+batch: epic=epic-a role=linux release=v0.5 size=1 budget=10 score=2.000 seed=s1 pick=1/1 route=tier:low-end
+packet	101-bbbb	a-two	p2
+triage: eligible=1 grouped=1 ungrouped=0 epics=1 urgency_unscored=0
+frontier	2.000	epic-a	packets=1	blocking=0	neglect=0.0	p=1.000
+@@@@ general-drops-tier rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=13.333 seed=s1 pick=1/2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=6 grouped=4 ungrouped=2 epics=2 urgency_unscored=1 tier_filtered=1
+frontier	13.333	epic-b	packets=2	blocking=0	neglect=9.3	p=0.533
+frontier	12.333	epic-a	packets=2	blocking=0	neglect=8.3	p=0.467
+@@@@ tier rc=0
+batch: epic=epic-b role=linux release=v0.5 size=1 budget=10 score=19.000 seed=s1 pick=1/1 tier=sonnet tier_fallback=1
+packet	200-dddd	b-one	p2
+triage: eligible=1 grouped=1 ungrouped=0 epics=1 urgency_unscored=0
+frontier	19.000	epic-b	packets=1	blocking=10	neglect=0.0	p=1.000
+@@@@ tier-none rc=1
+refused:no-tier-work:model-tier=haiku — no ready packet at or below that tier is claimable by role linux; never the general queue
+@@@@ caps rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s1 pick=1/2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=6 grouped=4 ungrouped=2 epics=2 urgency_unscored=1 caps_filtered=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.825
+frontier	10.333	epic-a	packets=2	blocking=0	neglect=8.3	p=0.175
+@@@@ accels rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s1 pick=1/2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=6 grouped=4 ungrouped=2 epics=2 urgency_unscored=1 accel_filtered=1(npu:1) accel_bringup=rocm
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=2	blocking=4	neglect=8.3	p=0.326
+@@@@ routed rot=0 rc=0
+batch: epic=epic-a role=linux release=v0.5 size=3 budget=10 score=18.333 seed=silverblue-unknown-amd+npu-yoga-20261211 pick=2/2 route=rank:2/3:width=2
+packet	100-aaaa	a-one	p2
+packet	101-bbbb	a-two	p2
+packet	50-cccc	a-three	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ routed rot=1 rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=silverblue-unknown-amd+npu-yoga-20261211 pick=1/2 route=rank:2/3:width=2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ routed rot=2 rc=0
+batch: epic=epic-a role=linux release=v0.5 size=3 budget=10 score=18.333 seed=silverblue-unknown-amd+npu-yoga-20261211 pick=2/2 route=rank:2/3:width=2
+packet	100-aaaa	a-one	p2
+packet	101-bbbb	a-two	p2
+packet	50-cccc	a-three	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ routed rot=7 rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=silverblue-unknown-amd+npu-yoga-20261211 pick=1/2 route=rank:2/3:width=2
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=0.674
+frontier	18.333	epic-a	packets=3	blocking=4	neglect=8.3	p=0.326
+@@@@ held rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s1 pick=1/1
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=1.000
+@@@@ scoped rc=0
+batch: epic=epic-b role=linux release=v0.5 size=2 budget=10 score=28.333 seed=s1 pick=1/1
+packet	200-dddd	b-one	p2
+packet	20-eeee	b-two	p2
+host-scoped	200-dddd	its exit criteria name yoga and not lenovinha — claimable and worth advancing, but the EVIDENCE must come from there (1199-aw6m)
+triage: eligible=7 grouped=5 ungrouped=2 epics=2 urgency_unscored=1
+frontier	28.333	epic-b	packets=2	blocking=10	neglect=9.3	p=1.000
+@@@@ refuse solaris rc=1
+refused:bad-role:solaris (want linux|macos|windows|any)
+@@@@ refuse linux --budget 0 rc=1
+refused:bad-role:budget must be >= 1
+@@@@ refuse linux --budget x rc=1
+refused:bad-role:budget must be a positive integer
+@@@@ refuse linux --bogus rc=1
+refused:bad-role:unknown argument --bogus
+@@@@ refuse linux --seed s rc=1
+refused:no-eligible-work:no ready packet for role linux is claimable, dependency-clear, and unleased
+@@@@ refuse linux --tier gpt rc=1
+refused:bad-role:unknown model tier gpt (want local|haiku|sonnet|opus)
+@@@@ locale en_US rc=0
+batch: epic=epic-a role=linux release=v0.5 size=3 budget=10 score=25.300 seed=s1 pick=1/1 urgent=z-ten
+packet	10	z-ten	p2
+packet	2-xx	a-old	p2
+packet	100-aaaa	a-one	p2
+triage: eligible=4 grouped=4 ungrouped=0 epics=2 urgency_unscored=0
+frontier	25.300	epic-a	packets=2	blocking=10	neglect=9.8	p=1.000
+@@@@ locale C rc=0
+batch: epic=epic-a role=linux release=v0.5 size=3 budget=10 score=25.300 seed=s1 pick=1/1 urgent=z-dash
+packet	1-zz	z-dash	p2
+packet	2-xx	a-old	p2
+packet	100-aaaa	a-one	p2
+triage: eligible=4 grouped=4 ungrouped=0 epics=2 urgency_unscored=0
+frontier	25.300	epic-a	packets=2	blocking=10	neglect=9.8	p=1.000

@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: delegation-by-resource
+    event:
+      type: progress
+      ts: "2026-12-18T21:11:18Z"
+      agent_id: windows-doris-claude-20261218t211118z
+      host: doris
+      summary: |-
+        Live on doris (PR #2548): this router against the host's Lemonade 2026.50.10, not inside a forge. Four delegate turns with the nine real instruction files and four tools were all served by qwen3-it-4b-FLM on the NPU at ctx 8192; each called the expected tool (read, bash, forge-plan_experts_retrieve, write) with usable arguments in 2.9 to 5.1 s. Messages went from about 51.5 kB to 1.2 kB, 707 to 721 prompt tokens. The full forge tool list (7233 measured tokens) and a real OpenCode sub-agent were not exercised. Router notes are now joined, not replaced (memo's review).

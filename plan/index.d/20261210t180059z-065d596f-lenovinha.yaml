@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: check-enclave-ca-consistency-is-lua-on-script-run-and-its-four-callers-follow
+    field: status
+    value: obsoleted
+    ts: "2026-12-10T18:00:59Z"
+    host: lenovinha
+
+events:
+  - packet_id: check-enclave-ca-consistency-is-lua-on-script-run-and-its-four-callers-follow
+    event:
+      type: completed
+      ts: "2026-12-10T18:00:59Z"
+      host: lenovinha
+      summary: |-
+        status 'obsoleted' with evidence_refs: 4dbf85366 + check-enclave-ca-consistency.sh absent on origin/linux-next
+  - packet_id: check-enclave-ca-consistency-is-lua-on-script-run-and-its-four-callers-follow
+    event:
+      type: note
+      ts: "2026-12-10T18:00:59Z"
+      host: lenovinha
+      summary: |-
+        superseded: 2660-mw2c retired the script and every reader (4dbf85366); nothing left to port. Draft #1216 tombstoned.

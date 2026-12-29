@@ -45,7 +45,7 @@ I wrote `@cheatsheet patterns/gof-observer.md` from inside `architecture/reactiv
 
 I created 10 new cheatsheets in this session. `INDEX.md` doesn't know about any of them yet — it's a manual sync. The legacy 60 cheatsheets all carry `[DRAFT]` markers in INDEX.md added by `agent-source-of-truth`, but there's no automation keeping new entries in sync.
 
-**Fix:** `scripts/regenerate-cheatsheet-index.sh` that walks the tree, reads each frontmatter, and rebuilds INDEX.md from scratch. Run on every commit touching `cheatsheets/`. Effort: half a day.
+**Fix:** `scripts/lua/regenerate-cheatsheet-index.lua` that walks the tree, reads each frontmatter, and rebuilds INDEX.md from scratch. Run on every commit touching `cheatsheets/`. Effort: half a day.
 
 ### 3. No way to grep by tag — frontmatter is human-readable but not machine-indexed
 
@@ -70,7 +70,7 @@ I wrote `**Last updated:** 2026-04-25` in 10 files. Tomorrow they're "current". 
 line that the corpus abandoned for `last_verified:` frontmatter, so it reported
 217/217 stale then self-attested clean against the 2-file image dir. Deleted
 per the operator's 2026-08-01 "fix or delete" direction. Staleness now belongs
-to the source-layer frontmatter tooling (`fetch-cheatsheet-source.sh
+to the source-layer frontmatter tooling (`scripts/lua/fetch-cheatsheet-source.lua
 --max-age-days`, policy-crate `check-cheatsheet-sources`); the signed-manifest
 verification that finally drives `last_verified` is packet
 `cheatsheet-provenance-make-the-validator-honest-then-sign-a-manifest`

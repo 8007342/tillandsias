@@ -1,5 +1,6 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
--- inputs: plan/index.yaml plan/loop_status.md scripts/diagnose-macos-enclave.sh scripts/lua/check-promote-gate.lua scripts/promote-stable.sh scripts/release-website-marker.sh VERSION lib/lua/common/ crates/tillandsias-plan/ plan/index.d/ plan/issues/ plan/loop_status.d/
+-- inputs: plan/index.yaml plan/loop_status.md scripts/lua/check-promote-gate.lua scripts/promote-stable.sh scripts/lua/release-website-marker.lua VERSION lib/lua/common/ crates/tillandsias-plan/ plan/index.d/ plan/issues/ plan/loop_status.d/
 -- @trace spec:ci-release, order:864-8tqv, order:1061-zd83, order:2296-pn45, order:2404-grd6
 --
 -- test-promote-stable-evidence-gate.lua — pin promote-stable.sh's gates. Ported from
@@ -31,7 +32,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("promote-stable-evidence-gate")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local SH = fixture.direct_shell()
 local REAL_GIT = fixture.which("git")
 if not REAL_GIT then T:refuse("no-git", "the step-3 stubs pass reads through to git") end
 local SUBJECT = "scripts/promote-stable.sh"
@@ -68,7 +69,14 @@ if [ "$1" = "api" ]; then
 fi
 exit 0
 ]])
+-- 2876-kqhn: the one git use a dry-run makes is refreshing the LOCAL attest refs from
+-- origin before judging them (nothing outward); it is answered here, everything else
+-- is still a mutation.
 exe(WB, "git", [[#!/usr/bin/env bash
+case " $* " in
+    *" remote get-url origin ") echo "/nonexistent/origin.git"; exit 0 ;;
+    *" fetch -q --no-tags origin +refs/attest/smoke/*:refs/attest/smoke/* ") exit 0 ;;
+esac
 echo "MUTATION git $*" >> "$VIOLATIONS"
 exit 1
 ]])

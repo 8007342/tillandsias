@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora).
+packets:
+  - packet_id: port-test-refusal-affordance-added-sh-to-lua
+    order: 2664-nr2u
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua]
+    size: S
+    title: |
+      Port scripts/test-refusal-affordance-added.sh (1470-v67y) to scripts/lua/test-refusal-affordance-added.lua and repoint gate step 288
+    context: |
+      A shell-to-lua item with one caller (gate step 288-1470-v67y). The guard it drives,
+      check-refusal-affordance-added.sh, stays shell for now. Claimed with the peers.
+    exit_criteria:
+      - 'The Lua fixture has the .sh arms 1:1 (8), passes on yoga, and fails arm 5 when the guard admits an empty affordance-ok marker.'
+      - 'The .sh is deleted, step 288 runs the Lua fixture via STEP_LUA, and the .sh leaves shell-decider-floor.'
+    unscoreable: 'a port; the fixture is its own proof'
+    related: [1470-v67y, 1247-amcu, 2662-qd4b]
+    next_action: Land the work ref.

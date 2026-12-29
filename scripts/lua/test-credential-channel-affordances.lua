@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1497-ahmd, order:1247-amcu, order:1025-a896, order:2378-hcxg
 --
@@ -18,7 +19,8 @@ local T = fixture.new("credential-channel-affordances")
 local SH, ROOT = fixture.posix_shell(), fixture.repo_root()
 local GUARD = "scripts/check-credential-channel.sh"
 local function count(s, p) return select(2, s:gsub(p, "")) end
-local r = proc.run{ argv = { SH, ROOT .. "/scripts/check-refusal-affordance-added.sh", "--audit" }, cwd = ROOT, env = bus.env(), env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
+-- 2754-yygq: the audit is scripts/lua/check-refusal-affordance-added.lua since its port.
+local r = proc.run{ argv = { fixture.plan_binary(), "script", "run", ROOT .. "/scripts/lua/check-refusal-affordance-added.lua", "--", "--audit" }, cwd = ROOT, env = bus.env(), env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
 local audit = "\n" .. (r.stdout or "")
 local bare, covered = count(audit, "\nbare scripts/check%-credential%-channel%.sh:"), count(audit, "\ncovered scripts/check%-credential%-channel%.sh:")
 T:arm("1 no bare verdict site, at least fifteen covered", bare == 0 and covered >= 15, "bare=" .. bare .. " covered=" .. covered)
@@ -57,7 +59,7 @@ manager
 exit 0
 ]==])
 T:must{ "chmod", "+x", d.abs .. "/bin/gh", d.abs .. "/bin/busctl", d.abs .. "/probe.sh" }
-local PRE = 'W="$1"; export PATH="$W/bin:$PATH" HOME="$W/home" GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1 TILLANDSIAS_CRED_PROBE_CMD="$W/probe.sh"\nunset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE\n'
+local PRE = 'W="$(cd "$1" && pwd)"; export PATH="$W/bin:$PATH" HOME="$W/home" GIT_CONFIG_NOSYSTEM=1 TILLANDSIAS_CCC_NO_LANE=1 TILLANDSIAS_CRED_PROBE_CMD="$W/probe.sh"\nunset GH_TOKEN GITHUB_TOKEN GIT_DIR GIT_WORK_TREE\n'
 local function sh(body)
     local x = proc.run{ argv = { SH, "-s", "--", d.abs, ROOT .. "/" .. GUARD }, cwd = d.abs, stdin = PRE .. body, env = bus.env{ HOME = d.abs .. "/home" }, env_unset = { "TILLANDSIAS_*", "GIT_*" }, timeout_ms = 120000 }
     return { rc = x.code, out = x.stdout or "", err = "\n" .. (x.stderr or ""), why = "rc=" .. tostring(x.code) .. " " .. (x.stdout or ""):sub(1, 200) .. (x.stderr or ""):sub(1, 500) }

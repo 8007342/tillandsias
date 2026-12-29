@@ -1,0 +1,30 @@
+# @trace spec:local-web-preview, order:3056-9scd
+#
+# Every Lean project under ~/src gets its .lake linked into the project cache
+# before any Lean program runs, whatever directory the program starts in. On
+# macuahuitl 2026-12-22 the lean-mcp front ran from the checkout root, found
+# no project there, linked nothing, and the `lake serve` it started made a
+# real .lake on the tmpfs: fresh clones, no Mathlib build, every check
+# "Imports are out of date".
+# NEGATIVE CONTROL (verified 2026-12-22, lean v56.12.18.1 with the old
+# lean-setup.lua): the two link arms and the warning arm fail.
+name: litmus:lean-lake-links-every-project-before-lean-runs
+spec: local-web-preview
+phase: post-build
+status: active
+description: >
+  Order 3056-9scd. In the built lean image, lean-setup.lua run for
+  lean-lsp-mcp from a checkout root links .lake for each Lean project below it
+  (lean/ and a deeper one) to the cache key path-with-/-as-__, skips
+  node_modules, and keeps a real .lake with the move warning.
+severity: high
+size: e2e
+
+preconditions:
+  - workspace contains images/lean/test/test-lean-setup-lake-links.lua
+
+critical_path:
+  - step: "lean-setup links .lake for every Lean project before lean-lsp-mcp"
+    command: "imgs=\"$(podman images --format '{{.Repository}}:{{.Tag}}')\"; LEAN_IMAGE=\"${TILLANDSIAS_LEAN_IMAGE:-$(grep -m1 -E '(^|/)tillandsias-lean:v' <<<\"$imgs\")}\"; test -n \"$LEAN_IMAGE\" || { echo 'FAIL: no tillandsias-lean image present'; exit 1; }; podman run --rm --user 1000 --network none -v \"$PWD/images/lean/test:/t:ro,z\" --entrypoint lua \"$LEAN_IMAGE\" /t/test-lean-setup-lake-links.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lean-setup-lake-links:5/5"

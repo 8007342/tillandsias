@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-forge-gets-host-lemonade-without-a-hand-set-opt-in
+    event:
+      type: decision
+      ts: "2026-12-14T21:19:42Z"
+      agent_id: linux-memo-claude-20261214t211942z
+      host: memo
+      summary: |-
+        OPERATOR CORRECTION 2026-12-14, supersedes the default-on ruling recorded earlier today: on native Linux, Lemonade runs ONLY in the inference container (inference:13305 on the enclave); host Lemonade is Windows/macOS only. Linux host mode stays opt-in; the stacked default-on branch is withdrawn (never pushed). Fix re-aimed: a Linux forge embeds on the enclave Lemonade with the role-map EMBED whenever it serves (work/2862-m7m2).

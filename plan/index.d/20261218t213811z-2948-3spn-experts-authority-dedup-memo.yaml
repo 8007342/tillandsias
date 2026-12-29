@@ -1,0 +1,49 @@
+packets:
+  - packet_id: experts-retrieval-authority-and-dedup
+    order: 2948-3spn
+    status: ready
+    kind: bug
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, expert-corpus]
+    related: [2934-qdpy, 2937-xdxy, 2947-4dfx]
+    title: "yoga #2549: experts retrieval ranked non-authoritative agent files; 3 agreeing copies read as ambiguous"
+    context: |
+      yoga e2e #2549 (linux-small-npu, 2026-12-18): experts_retrieve "which branch does Linux checkpoint to"
+      returned the Platform Branch Coordination sections of AGENTS.md, CODEX.md and GEMINI.md (near-identical,
+      all saying linux-next). The local model called them ambiguous and never answered (189 s); the cloud lane
+      answered in 49 s via methodology_ask. Fix on the retrieval side: a deterministic source-authority tier
+      in ranking (methodology/openspec specs > cheatsheets/plan > code > root agent-instruction pointers) and
+      near-duplicate collapse into one result listing "also in" sources. Prompt wording changes are drafted for
+      the operator, not applied.
+    next_action: "Land work/2948-3spn with hermetic arms; operator reviews the new envelope fields and drafted synthesis sentence"
+    exit_criteria:
+      - "fixture: the same section in AGENTS/CODEX/GEMINI plus a methodology YAML -> top result is the methodology chunk; the copies collapse to one entry with also_in"
+      - "a control query unrelated to those files returns the same ranking as before; the same query twice is byte-identical"
+    verifiable_closure: "cargo test -p tillandsias-plan retrieve_authority"
+    events:
+    - {type: filed, ts: "2026-12-18T21:38:11Z", host: memo, summary: "yoga #2549: experts retrieval ranked non-authoritative agent files; 3 agreeing copies read as ambiguous"}
+  - packet_id: lane-teardown-keeps-inference-logs
+    order: 2949-5itv
+    status: pending
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, lanes, observability]
+    unscoreable: "unpinnable-until-the-guard-exists: future litmus lane-teardown-keeps-inference-logs is written with the fix"
+    related: [2947-4dfx]
+    title: "lane teardown loses inference logs: keep router.decision plus the lemond log tail in the lane log or metrics digest before cleanup (yoga #2549)"
+    context: |
+      yoga e2e #2549 (linux-small-npu, 2026-12-18): after the lane was torn down the serving model per turn
+      could not be reconstructed, because router.decision lines and the lemond log went with the containers.
+    next_action: "Before lane cleanup, copy router.decision lines and the last N lines of the lemond log into the lane log or the metrics digest"
+    exit_criteria:
+      - "after a lane teardown the lane log or metrics digest names the serving model for each turn and carries the lemond log tail"
+    events:
+    - {type: filed, ts: "2026-12-18T21:38:11Z", host: memo, summary: "lane teardown loses inference logs (yoga #2549)"}

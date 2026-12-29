@@ -1,0 +1,22 @@
+packets:
+  - packet_id: lib-common-launcher-tail-pick-to-bash-expansion
+    order: 2742-wqdc
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge-helper-shell, debt]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a debt port; the closure is the forge-helper-shell counter falling by the ported item, with a side-by-side parity fixture and a mutant arm on the branch"
+    owned_files: [images/default/lib-common.sh, scripts/lua/test-lib-common-pick-builtins.lua, openspec/litmus-tests/litmus-forge-seed-branch-resolution-shape.yaml]
+    title: |
+      Replace claude_restore_cached_launcher's `| sort -V | tail -1` pick in images/default/lib-common.sh with a bash-3.2 ${x##*$'\n'} expansion
+    context: |
+      Follows 2738-x9yj. claude_version's `| head -1` stays: lib-common.sh runs under set -euo pipefail, so its `|| version="?"`
+      reads the pipeline status, which a read cannot see. _require_release_harness is left alone (coordinator). Both callers of
+      claude_restore_cached_launcher run it under `|| true`, so the `|| true` added on the substitution is behaviour-neutral.
+    exit_criteria:
+      - the tail fork is gone and the forge-helper-shell counter falls by one (186 -> 185)
+      - a fixture runs the pipeline beside the expansion on the same listings, and a no-|| true mutant arm shows set -e would abort

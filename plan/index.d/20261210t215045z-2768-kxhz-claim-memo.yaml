@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: forge-plan-experts-retrieve-resolves-embed-pair-and-plan-bin
+    field: status
+    value: in_progress
+    ts: "2026-12-10T21:50:45Z"
+    host: memo
+events:
+  - packet_id: forge-plan-experts-retrieve-resolves-embed-pair-and-plan-bin
+    event: {type: claimed, ts: "2026-12-10T21:50:45Z", host: memo, summary: "claimed by memo on work/2768-kxhz (built on #2260's work/2763-q2jq): experts_retrieve resolves the embed pair via resolve_embed_pair, PLAN_BIN re-resolved per call, stock-env and binary-swap litmus arms"}

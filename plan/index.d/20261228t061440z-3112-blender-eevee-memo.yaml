@@ -1,0 +1,23 @@
+events:
+  - packet_id: blender-toolchain-gets-the-wsl-gpu
+    event:
+      type: note
+      ts: "2026-12-28T06:14:40Z"
+      host: memo
+      summary: >-
+        Replaces the earlier "EEVEE fails" note: Workbench and EEVEE now render on memo's Radeon
+        through the lane's blender-python.
+        Causes: toolchain_exec.rs gives the blender session no GPU; the d3d12 driver in bookworm
+        Mesa 22.3.6 fails Blender's GL context (EGL_BAD_MATCH); with mesa-vulkan-drivers installed,
+        Blender picks software-only Vulkan (llvmpipe), so leave that package out.
+        Fix (uncommitted on memo, worktree based on v56.12.25.1):
+        images/blender/Containerfile installs libegl-mesa0, libglx-mesa0 and libgl1-mesa-dri from
+        bookworm-backports (25.0.7). When /dev/dxg and /usr/lib/wsl both exist, toolchain blender adds
+        --device=/dev/dxg, --volume=/usr/lib/wsl:/usr/lib/wsl:ro (the whole tree; lib/ alone fell
+        back to software), LD_LIBRARY_PATH=/usr/lib/wsl/lib and GALLIUM_DRIVER=d3d12.
+        No /dev/dri node was needed.
+        Results, one run each with a CPU build running: EEVEE at 1080p, first/second frame
+        17.6/6.3 s on the GPU vs 67.0/18.5 s on the CPU. A lean layout script passes need_gpu.py,
+        and 164 headless tests pass.
+        Not tested: NVIDIA or Intel under WSL2. Bare-metal Linux still gets no GPU.
+        This is a forge image change: tell lean-forge before it lands.

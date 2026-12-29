@@ -1,0 +1,34 @@
+# @trace spec:ci-release
+# @trace order:1401-x76w, order:2715-v3ka
+#
+# The default-target fixture decider (scripts/preflight-fixtures-default-target.sh)
+# refuses a fixture that passes only under a masking plan-binary regime and admits
+# one that absolutises; its fixture is Lua since 2715-v3ka and carries a mutant
+# decider that leaves plan binaries on PATH.
+name: litmus:fixture-default-target-fixture
+spec: ci-release
+phase: pre-build
+description: the default-target decider refuses masked, skipping and ungated-red fixtures by name, admits absolutising ones, notes gated reds and could-not-run, skips by name without a timeout command, covers Lua fixtures, and its PATH-keeping mutant is caught
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); bash; git; scratch repositories under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "the decider's fixture passes, mutant included"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-preflight-fixtures-default-target.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:fixture-default-target-fixture:19 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "nineteen arms"
+  log_fields:
+    spec: "ci-release"
+    test: "fixture-default-target-fixture"
+
+rollback:
+  on_failure: "read the FAIL lines; the decider is scripts/preflight-fixtures-default-target.sh"
+  command: "grep -n 'stripped_path' scripts/preflight-fixtures-default-target.sh"

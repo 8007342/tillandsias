@@ -1,0 +1,33 @@
+{
+  "_doc": "PROPOSAL, not yet in images/default/local-models-roles.json. Insert under profiles. Ids are the ones Lemonade 2026.47.1 listed on yolanda 2026-12-08 (/api/v1/models?show_all=true). Change: openspec/changes/small-host-npu-local-models.",
+  "windows-small": {
+    "_why": "yolanda-class host: Ryzen AI 7 350 (XDNA2 NPU + Radeon 860M), 16 GB (15.2 GB visible), Lemonade max_models llm:1 embedding:1 (read from /api/v1/health 2026-12-08). Power first: every role names an NPU (flm) id before its llama.cpp fallback; an id Lemonade does not list as downloaded is skipped, never pulled, so the GGUF fallbacks serve until the operator personally accepts the FastFlowLM terms and pulls. ONE LLM is resident at a time. HOME model = the first downloaded ROUTER/FAST/DELEGATE candidate (the three lists are identical on purpose: one resident model must hold all three). CODE/THINK are SWAP-INS that evict the home model (llm pool of 1), so they are fat (one request in flight) and /v1/delegate answers not-resident while one is loaded. Qwen3-1.7B: 4/5 on yolanda at 47-59 tok/s, 3.2 GB working set, no code edits (cheatsheets/runtime/local-small-models-capability.md, yolanda 2026-12-08). Qwen3-0.6B holds no role (2/5), so qwen3-0.6b-FLM is not named although it is downloaded. Bonsai-8B-gguf (4/5, 2.4-2.7 GB) is the last FAST/DELEGATE fallback. CODE/THINK lead with the 27B ternary Bonsai at the operator's direction; it is UNMEASURED here and may not fit: 8.01 GB of weights against 7.7-8.0 GB free before any load with WSL and the tray up, and a 2.5 GB floor where this host starts reaping. Until the benchmark row measures it, expect the 4B fallbacks to serve CODE. chat_ctx_size 8192 is the only context measured on this host (Qwen3-4B at 8192 with a 4096 output cap reached the reap floor); OpenCode's ~42k-token first forge turn does not fit, so on this profile local models serve Local Experts and short chat, not a full OpenCode tool turn. context_budget 4096 leaves the 4096 output tokens Qwen3-4B needs to finish an edit. UNMEASURED: every flm and ryzenai-llm row, whether flm honours ctx_size, whether an flm LLM and the flm embedder co-reside on the NPU, and swap cost.",
+    "max_resident": 2,
+    "chat_ctx_size": 8192,
+    "context_budget": 4096,
+    "llm_swap": "idle",
+    "swap_idle_return_secs": 300,
+    "fat": [
+      "Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0",
+      "qwen3-4b-FLM",
+      "Qwen3-4B-GGUF",
+      "Bonsai-4B-gguf"
+    ],
+    "roles": {
+      "ROUTER":   ["qwen3-1.7b-FLM", "Qwen3-1.7B-GGUF", "Bonsai-8B-gguf"],
+      "FAST":     ["qwen3-1.7b-FLM", "Qwen3-1.7B-GGUF", "Bonsai-8B-gguf"],
+      "DELEGATE": ["qwen3-1.7b-FLM", "Qwen3-1.7B-GGUF", "Bonsai-8B-gguf"],
+      "CODE":     ["Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0", "qwen3-4b-FLM", "Qwen3-4B-GGUF", "Bonsai-4B-gguf"],
+      "THINK":    ["Ternary-Bonsai-2.5-27B-GGUF-Ternary-Bonsai-2.5-27B-Q2_0", "qwen3-4b-FLM", "Qwen3-4B-GGUF"],
+      "VISION": [],
+      "EMBED":    ["embed-gemma-300m-FLM", "Qwen3-Embedding-0.6B-GGUF"],
+      "IMAGE": [],
+      "TTS": [],
+      "TRANSCRIBE": [],
+      "MUSIC": []
+    },
+    "preload": ["embed-gemma-300m-FLM", "qwen3-1.7b-FLM", "Qwen3-1.7B-GGUF"],
+    "pin": ["embed-gemma-300m-FLM"],
+    "evict_order": ["CODE", "ROUTER"]
+  }
+}

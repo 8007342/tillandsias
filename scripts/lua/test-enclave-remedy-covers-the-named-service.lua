@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1219-dcma, order:975-rsgm, order:2301-2r4s, spec:enclave-network
 --
 -- test-enclave-remedy-covers-the-named-service.lua — the way out a guard prints
@@ -24,7 +25,7 @@
 local fixture = require "common.fixture"
 local V = require "common.verdict"
 local T = fixture.new("enclave-remedy")
-local GUARD = "scripts/check-enclave-service-health.sh"
+local GUARD = "scripts/lua/check-enclave-service-health.lua"
 if not fs.exists(GUARD) then V.emit("skip:enclave-remedy:" .. GUARD .. " absent", 3) end
 local src = fs.read(GUARD)
 local function has(s) return src:find(s, 1, true) ~= nil end
@@ -39,7 +40,7 @@ T:arm("3 CONTROL 'podman start' stays foreclosed, with 975-rsgm's reason",
     has("NOT 'podman start") and has("X509_check_private_key"),
     "the podman-start foreclosure or its measured reason was lost")
 T:arm("4 the uncovered list is DERIVED from this run's detail lines, not hardcoded",
-    src:find("sed %-n [^\n]s/%.%*:service=") ~= nil,
+    has(":service=([^:]*):"),
     "the uncovered set looks hardcoded; a service added later would be misclassified")
 T:arm("5 rc=137 is not left to read as an OOM without a check", has("journalctl -k"),
     "rc=137 is presented without the check that tells an OOM from an external kill")

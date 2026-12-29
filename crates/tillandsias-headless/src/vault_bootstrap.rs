@@ -28,6 +28,10 @@ use tillandsias_podman::{PodmanClient, podman_cmd_sync};
 use tillandsias_vault_client::{HealthStatus, Policy, VaultClient, VaultError, auto_unseal};
 use zeroize::Zeroize;
 
+// ORDER 1488-m96k: the vault-free helpers live in vault_shared; callers keep
+// addressing them as vault_bootstrap::*.
+pub(crate) use crate::vault_shared::*;
+
 pub(crate) const VAULT_CONTAINER_NAME: &str = "tillandsias-vault";
 
 const VAULT_UNSEAL_SECRET: &str = "tillandsias-vault-unseal";
@@ -180,6 +184,56 @@ pub static IN_VM_CREDENTIALS: OnceLock<Mutex<Option<InVmCredentials>>> = OnceLoc
 #[cfg(feature = "vault")]
 #[allow(dead_code)]
 pub static PENDING_HANDOVER: OnceLock<Mutex<Option<PendingHandover>>> = OnceLock::new();
+
+/// Order 2878-rh2t (156, SC-01). Woken each time a handover is staged, so a
+/// first-boot `GetVaultHandover` parks instead of polling on a 1 s sleep.
+static HANDOVER_STAGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The pending handover, waiting up to `budget` for one to be staged.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+pub(crate) async fn wait_for_pending_handover(
+    budget: Duration,
+) -> (Option<String>, Option<String>) {
+    wait_for_staged(&HANDOVER_STAGED, budget, get_pending_handover).await
+}
+
+/// Returns at once when `read` already yields a share; otherwise wakes on
+/// `staged`, never on a timer. The `Notified` future is enabled BEFORE the
+/// re-check, so a stage landing between the check and the wait is not missed.
+#[cfg_attr(not(feature = "listen-vsock"), allow(dead_code))]
+async fn wait_for_staged(
+    staged: &tokio::sync::Notify,
+    budget: Duration,
+    read: impl Fn() -> (Option<String>, Option<String>),
+) -> (Option<String>, Option<String>) {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        let woken = staged.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        let result = read();
+        if result.0.is_some() {
+            return result;
+        }
+        if tokio::time::timeout_at(deadline, woken).await.is_err() {
+            return read();
+        }
+    }
+}
+
+/// Put `handover` in `cell`, then wake every waiter. The one way a handover is
+/// staged, so a stage that wakes nobody cannot be written by accident.
+#[cfg(feature = "vault")]
+fn stage_and_wake(
+    cell: &Mutex<Option<PendingHandover>>,
+    staged: &tokio::sync::Notify,
+    handover: PendingHandover,
+) {
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(handover);
+    }
+    staged.notify_waiters();
+}
 
 /// ORDER 1200-ih38. What can be known about a delivered share WITHOUT a live
 /// vault, decided before anything is stored or persisted.
@@ -384,13 +438,14 @@ pub(crate) fn stage_handover_from_lane(share_b64: String, token: String) {
 /// heal, and a lane's push (order 1927-q6fk).
 #[cfg(feature = "vault")]
 fn store_handover_in_memory(share_b64: &str, token: &str) {
-    let cell = PENDING_HANDOVER.get_or_init(|| Mutex::new(None));
-    if let Ok(mut guard) = cell.lock() {
-        *guard = Some(PendingHandover {
+    stage_and_wake(
+        PENDING_HANDOVER.get_or_init(|| Mutex::new(None)),
+        &HANDOVER_STAGED,
+        PendingHandover {
             unseal_share_b64: Some(share_b64.to_string()),
             root_token: Some(token.to_string()),
-        });
-    }
+        },
+    );
     let creds_cell = IN_VM_CREDENTIALS.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = creds_cell.lock() {
         if let Some(creds) = guard.as_mut() {
@@ -564,13 +619,6 @@ pub fn is_running_in_vm() -> bool {
 pub const APPROLE_TOKEN_TTL_SECS: u64 = 3_600;
 /// Hard upper bound on a renewed AppRole token (24h).
 pub const APPROLE_TOKEN_MAX_TTL_SECS: u64 = 86_400;
-/// Dedicated bounded-reuse AppRole for the long-running git-mirror Vault Agent.
-///
-/// Ordinary roles keep one-use, 30-second SecretIDs. This role is the narrow
-/// exception that can log in again after its client token reaches max_ttl;
-/// the host destroys each issued SecretID by accessor on shutdown, while the
-/// role's 48h server TTL bounds credentials orphaned by an uncatchable crash.
-pub const GIT_MIRROR_AGENT_ROLE: &str = "git-mirror-agent";
 
 /// Process-wide registry of per-container vault tokens that should be
 /// revoked on shutdown. The tray installs entries here when minting a token
@@ -694,6 +742,10 @@ where
 }
 
 fn owning_container_state(name: &str) -> OwningContainerState {
+    #[cfg(test)]
+    let Some(_turn) = crate::runtime_assets::podman_turn() else {
+        return OwningContainerState::Unknown;
+    };
     let out = podman_cmd_sync()
         .args(["inspect", "--format", "{{.State.Running}}", name])
         .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget());
@@ -2428,6 +2480,22 @@ pub struct VaultCloudflareTokenStore {
 
 #[cfg_attr(not(any(feature = "tray", feature = "listen-vsock")), allow(dead_code))]
 impl VaultCloudflareTokenStore {
+    /// One record under `secret/cloudflare/`, or `None` when absent (3009-tau8,
+    /// `--mesh-login`'s node token). Starts Vault like `read_bundle` does.
+    pub fn read_record(&self, path: &str) -> Result<Option<serde_json::Value>, String> {
+        vault_up_or_start_unless(
+            crate::read_only_process() || !self.may_start_vault,
+            || container_running(VAULT_CONTAINER_NAME),
+            || ensure_vault_running(self.debug),
+        )?;
+        let (_stability, rt, client) = self.client()?;
+        match rt.block_on(client.read_secret(path)) {
+            Ok(v) => Ok(Some(v)),
+            Err(VaultError::NotFound(_)) => Ok(None),
+            Err(e) => Err(cloudflare_vault_reason(&e).into()),
+        }
+    }
+
     fn client(
         &self,
     ) -> Result<
@@ -2447,33 +2515,6 @@ impl VaultCloudflareTokenStore {
             .map_err(|_| "vault-unavailable".to_string())?;
         Ok((stability, rt, client))
     }
-}
-
-/// Order 1770-z575: the Cloudflare store's ONE answer to "Vault is stopped":
-/// start the Vault enclave alone (ensure_vault_running builds or reuses the
-/// single vault image, then launches and unseals it), never the full `--init`
-/// image set. MEASURED on macuahuitl, v56.10.16.2, no tray running: the read
-/// refused vault-unavailable and its remedy sent the operator to `--init`,
-/// which rebuilt every image and froze the desktop, while the write path
-/// already knew how to start Vault by itself.
-/// 2000-camv: a read-only process (`--cloud-usage`) never starts Vault: a
-/// start from a hook's environment re-minted the host CA under the running
-/// Vault. It reports the stopped Vault instead.
-pub(crate) fn vault_up_or_start_unless(
-    read_only: bool,
-    running: impl FnOnce() -> bool,
-    start: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    if running() {
-        return Ok(());
-    }
-    if read_only {
-        return Err("vault-unavailable:not-running".into());
-    }
-    eprintln!(
-        "note:cloudflare-store:vault-not-running:starting-the-vault-enclave-only (no other image is built or started)"
-    );
-    start().map_err(|_| "vault-start-failed".to_string())
 }
 
 impl CloudflareTokenStore for VaultCloudflareTokenStore {
@@ -2563,6 +2604,53 @@ impl CloudflareTokenStore for VaultCloudflareTokenStore {
                 cloudflare_vault_reason(&e)
             )),
         }
+    }
+}
+
+/// Order 1506-32k5: the fleet message bus's X25519 static key in the host's
+/// OWN Vault at [`crate::msg_identity::MSG_STATIC_PATH`]
+/// (`secret/fleet/msg/static`). The same root-token client, stability lease
+/// and confirm-by-read-back the Cloudflare store uses; only the host-resident
+/// `tray` policy's `secret/*` covers the path, and no forge, mirror, inference
+/// or login policy names anything under `secret/data/fleet/msg/` (asserted by
+/// `msg_static_key_policies_keep_forges_out` and the 1506-32k5 fixture).
+/// Errors are reason tokens, never the record (it holds the private half).
+pub struct VaultMsgStaticKeyStore {
+    pub debug: bool,
+}
+
+impl crate::msg_identity::MsgStaticKeyStore for VaultMsgStaticKeyStore {
+    fn describe(&self) -> String {
+        format!("vault:{}", crate::msg_identity::MSG_STATIC_PATH)
+    }
+
+    fn read(&self) -> Result<Option<crate::msg_identity::StoredStatic>, String> {
+        if !container_running(VAULT_CONTAINER_NAME) {
+            return Err("vault-unavailable".into());
+        }
+        let (_stability, rt, client) = VaultCloudflareTokenStore {
+            debug: self.debug,
+            may_start_vault: false,
+        }
+        .client()?;
+        match rt.block_on(client.read_secret(crate::msg_identity::MSG_STATIC_PATH)) {
+            Ok(v) => crate::msg_identity::parse_static_record(&v).map(Some),
+            Err(VaultError::NotFound(_)) => Ok(None),
+            Err(e) => Err(cloudflare_vault_reason(&e).into()),
+        }
+    }
+
+    fn write(&self, s: &crate::msg_identity::StoredStatic) -> Result<(), String> {
+        // Same store, same confirm-by-read-back, same refusal when Vault
+        // cannot be brought up: there is no other place this key may live.
+        VaultCloudflareTokenStore {
+            debug: self.debug,
+            may_start_vault: true,
+        }
+        .write_record(
+            crate::msg_identity::MSG_STATIC_PATH,
+            crate::msg_identity::static_record(s),
+        )
     }
 }
 
@@ -3398,61 +3486,6 @@ pub(crate) fn opencode_auth_content_available(debug: bool) -> Result<bool, Strin
 // Supported providers: anthropic, openai, gemini
 // @trace plan/issues/forge-harness-auth-vault-proxy-2026-06-27.md
 
-/// LLM provider identifier for Vault key storage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProviderId {
-    Anthropic,
-    Openai,
-    Gemini,
-}
-
-impl ProviderId {
-    /// Stable Vault path segment (`secret/<segment>/api-key`).
-    pub fn vault_segment(self) -> &'static str {
-        match self {
-            ProviderId::Anthropic => "anthropic",
-            ProviderId::Openai => "openai",
-            ProviderId::Gemini => "gemini",
-        }
-    }
-
-    /// Human-readable name for log messages.
-    pub fn display_name(self) -> &'static str {
-        match self {
-            ProviderId::Anthropic => "Anthropic",
-            ProviderId::Openai => "OpenAI",
-            ProviderId::Gemini => "Gemini",
-        }
-    }
-
-    /// The environment variable name that the provider's CLI reads.
-    ///
-    /// NOTE (order 430): OpenAI maps to `CODEX_API_KEY`, not `OPENAI_API_KEY`.
-    /// The CLI we run for the OpenAI provider is Codex, and Codex **ignores**
-    /// `OPENAI_API_KEY` entirely. Verified empirically against codex-cli
-    /// 0.144.4 with bogus keys and an empty `CODEX_HOME`:
-    ///
-    ///   OPENAI_API_KEY -> "Missing bearer or basic authentication in header"
-    ///                     (the key is never sent — no auth header at all)
-    ///   CODEX_API_KEY  -> "Incorrect API key provided: sk-bogus*****-111"
-    ///                     (the key is used)
-    ///
-    /// Injecting `OPENAI_API_KEY` was worse than a no-op: the Codex entrypoint
-    /// gated its Vault OAuth restore on that variable being empty, so setting
-    /// it ALSO suppressed the restore, leaving the lane with no credential at
-    /// all. Do not "fix" this back without re-running that experiment.
-    ///
-    /// `CODEX_API_KEY` is honoured only by `codex exec` — it is deliberately
-    /// disabled in the TUI upstream.
-    pub fn env_var(self) -> &'static str {
-        match self {
-            ProviderId::Anthropic => "ANTHROPIC_API_KEY",
-            ProviderId::Openai => "CODEX_API_KEY",
-            ProviderId::Gemini => "GEMINI_API_KEY",
-        }
-    }
-}
-
 fn provider_vault_path(provider: ProviderId) -> String {
     format!("secret/{}/api-key", provider.vault_segment())
 }
@@ -3592,19 +3625,6 @@ fn vault_data_volume_exists() -> bool {
 // which also counts the share the host DELIVERED, inside decide_partial_init(),
 // which waits for that delivery before concluding "absent".
 
-/// What the OS keychain can say about the unseal share (order 1437-qza3).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyringShare {
-    /// The keychain answered and holds a valid 32-byte share.
-    Present,
-    /// The keychain answered and has no valid share.
-    Absent,
-    /// The keychain could not be asked: no secret service, a locked keyring,
-    /// or a timeout. These cannot be told apart from here (1265-8qr6).
-    Unreachable,
-}
-
 /// Ask the keychain, and ONLY the keychain, for the unseal share. Unlike
 /// [`has_shamir_share_in_keyring`] this never consults the fallback file and
 /// keeps "no entry" apart from "could not ask", because the reset decision
@@ -3637,70 +3657,6 @@ pub fn probe_keyring_share() -> KeyringShare {
     });
     rx.recv_timeout(Duration::from_secs(2))
         .unwrap_or(KeyringShare::Unreachable)
-}
-
-/// The reset's Vault disposition, one of the three named tokens in
-/// host-state-lifecycle (order 1437-qza3, aligned to 1443-bs9z). The tokens
-/// are an INTERFACE: fixtures and the tray read them, so do not respell them.
-///
-/// A SOFT reset never deletes the store under ANY disposition. The
-/// disposition only decides what the reset ANNOUNCES; for
-/// `AbsentReinitAtInit` the next `--init`'s partial-init guard is what
-/// re-initialises the store, with its own loud line.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResetVaultDisposition {
-    /// `Verified:KEEP` — the keyring answered and holds a 32-byte share.
-    VerifiedKeep,
-    /// `Unverified:KEEP` — the keyring could not be asked. Not evidence of an
-    /// absent share, so the store is kept unverified (operator 2026-09-27:
-    /// "Unverified:KEEP is ok for a soft reset").
-    UnverifiedKeep,
-    /// `Absent:REINIT-AT-INIT` — the keyring answered and holds no share, so
-    /// the store cannot be unsealed and is re-initialised at the next init.
-    AbsentReinitAtInit,
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-impl ResetVaultDisposition {
-    /// The token, exactly as the spec spells it.
-    pub fn token(self) -> &'static str {
-        match self {
-            Self::VerifiedKeep => "Verified:KEEP",
-            Self::UnverifiedKeep => "Unverified:KEEP",
-            Self::AbsentReinitAtInit => "Absent:REINIT-AT-INIT",
-        }
-    }
-
-    /// The announcement line, verbatim from the host-state-lifecycle table.
-    pub fn announcement(self) -> &'static str {
-        match self {
-            Self::VerifiedKeep => {
-                "reset: Vault store kept (Verified:KEEP) — share vault-shamir-share-v1 present"
-            }
-            Self::UnverifiedKeep => {
-                "reset: keyring unreachable — Vault store kept unverified (Unverified:KEEP); it \
-                 unseals at next init if the share is there, else init re-initialises it and \
-                 says so"
-            }
-            Self::AbsentReinitAtInit => {
-                "reset: no unlocking keyring holds vault-shamir-share-v1 — the Vault store cannot \
-                 survive this reset and will be re-initialised at next init"
-            }
-        }
-    }
-}
-
-/// Operator ruling 2026-09-27: "the presence of an unlocking keyring should be
-/// a requirement to survive the vault store." Decided by asking the keyring
-/// alone: an unreachable keyring is not evidence of an absent share.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn reset_vault_disposition(keyring: KeyringShare) -> ResetVaultDisposition {
-    match keyring {
-        KeyringShare::Present => ResetVaultDisposition::VerifiedKeep,
-        KeyringShare::Unreachable => ResetVaultDisposition::UnverifiedKeep,
-        KeyringShare::Absent => ResetVaultDisposition::AbsentReinitAtInit,
-    }
 }
 
 /// UNREACHABLE BY CONSTRUCTION — and this comment is the point (701-iu9b).
@@ -3836,6 +3792,59 @@ pub async fn mint_approle_auto_auth_for_container(
         }
     }
     Ok(secret_name)
+}
+
+/// ORDER 2568-ut8k. Clear Vault's user lockout on the git-mirror Agent's
+/// AppRole with the tray's own root credential, before a repaired mirror is
+/// recreated with fresh SecretID material. Errors are returned as text for
+/// `mirror_auth_repair::classify_failure`; they carry no secret (the client
+/// keeps the role_id and accessor out of its errors).
+///
+/// @trace order:2568-ut8k
+#[cfg(feature = "vault")]
+pub async fn clear_git_mirror_agent_lockout(debug: bool) -> Result<(), String> {
+    if !container_running(VAULT_CONTAINER_NAME) {
+        return Err("Vault container is not running".into());
+    }
+    let base_url = vault_api_base_url();
+    let root_token = read_and_handover_root_token(debug)?;
+    let client = vault_client(&base_url, &root_token, debug)?;
+    client
+        .unlock_approle_role(GIT_MIRROR_AGENT_ROLE)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Order 2568-yu6q. The NON-secret `(role, accessor)` of AppRole material this
+/// process minted under `secret_name`, so the mirror create path can record it
+/// on the container and a later rotation (possibly in another process) can
+/// destroy it once the replacement Agent holds a token.
+pub fn auto_auth_accessor_for(secret_name: &str) -> Option<(String, String)> {
+    let registry = approle_auto_auth_registry().lock().ok()?;
+    registry
+        .get(secret_name)
+        .map(|r| (r.role.clone(), r.secret_id_accessor.clone()))
+}
+
+/// Order 2568-yu6q. Destroy one superseded SecretID by accessor, and drop any
+/// in-process registration for it so the shutdown drain does not try twice.
+/// Errors name the role only; the accessor is not echoed.
+pub async fn destroy_superseded_auto_auth_accessor(
+    role: &str,
+    secret_id_accessor: &str,
+    debug: bool,
+) -> Result<(), String> {
+    let base_url = vault_api_base_url();
+    let root_token = read_and_handover_root_token(debug)?;
+    let client = vault_client(&base_url, &root_token, debug)?;
+    client
+        .destroy_approle_secret_id_accessor(role, secret_id_accessor)
+        .await
+        .map_err(|e| format!("destroy superseded AppRole accessor for role {role} failed: {e}"))?;
+    if let Ok(mut registry) = approle_auto_auth_registry().lock() {
+        registry.retain(|_, r| r.secret_id_accessor != secret_id_accessor);
+    }
+    Ok(())
 }
 
 /// ORDER 1313-prin. Mint a host's AppRole document to a PLAIN FILE, 0600.
@@ -4579,44 +4588,6 @@ fn read_machine_id() -> Result<String, String> {
 /// Where the vault container reads its unseal key (images/vault/entrypoint.sh).
 const UNSEAL_KEY_MOUNT: &str = "/run/secrets/tillandsias-vault-unseal";
 
-/// 1118-fqfk: the unseal key is handed to the vault container as a file on
-/// tmpfs, never as a podman secret. The operator ruled (2026-10-19) that no
-/// unseal share is ever in plaintext on durable disk, and podman keeps
-/// file-driver secrets, and every container's copy of one, under the
-/// containers storage dir.
-fn unseal_key_file_path() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/run"))
-        .join("tillandsias")
-        .join("vault-unseal")
-        .join("key")
-}
-
-/// True when `path` is on tmpfs. Off Linux nothing can be asked, so the
-/// caller's runtime dir is trusted.
-#[cfg(unix)]
-pub(crate) fn path_is_tmpfs(path: &std::path::Path) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        const TMPFS_MAGIC: i64 = 0x0102_1994;
-        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-        // SAFETY: a NUL-terminated path and a zeroed out-struct of the right type.
-        let rc = unsafe { libc::statfs(c.as_ptr(), &mut st) };
-        rc == 0 && st.f_type as i64 == TMPFS_MAGIC
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = path;
-        true
-    }
-}
-
 /// Write the unseal key for one launch: a 0700 directory on tmpfs holding a
 /// 0444 file. The file is world-readable so the container's `vault` user can
 /// read it through `--userns keep-id`, as it read the 0444 podman secret; the
@@ -4678,127 +4649,6 @@ fn scrub_unseal_key_file() {
         let _ = fs::write(&path, vec![0u8; len]);
         let _ = fs::remove_file(&path);
     }
-}
-
-/// `$XDG_RUNTIME_DIR/tillandsias`: the per-session tmpfs root that holds the
-/// unseal key, the runtime secrets and (slice 2b) the CA key bytes. Unused
-/// under test, where the CA key store stays off its real home.
-#[cfg_attr(any(test, not(unix)), allow(dead_code))]
-pub(crate) fn runtime_dir_tillandsias() -> PathBuf {
-    unseal_key_file_path()
-        .parent()
-        .and_then(|d| d.parent())
-        .expect("the runtime dir has a tillandsias directory")
-        .to_path_buf()
-}
-
-/// 1118-fqfk slice 2a: where per-container credentials live for a container's
-/// life. Podman file-driver secrets, and the copy podman keeps under every
-/// container's userdata, are plaintext on durable disk; this directory is on
-/// tmpfs and goes away with the session.
-pub(crate) fn runtime_secret_path(name: &str) -> PathBuf {
-    unseal_key_file_path()
-        .parent()
-        .and_then(|d| d.parent())
-        .expect("the runtime dir has a tillandsias directory")
-        .join("secrets")
-        .join(name)
-}
-
-/// Write one runtime secret: a 0444 file in a 0700 tmpfs directory, replaced
-/// atomically (write a sibling, then rename) so a concurrent reader never sees
-/// half a credential. 0444 because the reader is whatever uid the container
-/// maps, as podman's own secret mounts were readable; the 0700 directory keeps
-/// every other host user out. Refuses off tmpfs.
-#[cfg(unix)]
-pub(crate) fn write_runtime_secret(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-    if name.is_empty() || name.contains('/') || name.starts_with('.') {
-        return Err(format!("invalid runtime secret name {name:?}"));
-    }
-    let path = runtime_secret_path(name);
-    let dir = path.parent().expect("a runtime secret has a directory");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| format!("create {}: {e}", dir.display()))?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("chmod {}: {e}", dir.display()))?;
-    if !path_is_tmpfs(dir) {
-        return Err(format!(
-            "refused:runtime-secret-not-tmpfs: {} is not on tmpfs, and {name} may not be \
-             written to durable disk (1118-fqfk)\n  \
-             why: a plaintext credential on disk outlives the container that needed it\n  \
-             remedy: run tillandsias in a login session whose XDG_RUNTIME_DIR is the \
-             per-user tmpfs (/run/user/<uid>)",
-            dir.display()
-        ));
-    }
-    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
-    let _ = fs::remove_file(&tmp);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o400)
-        .open(&tmp)
-        .map_err(|e| format!("create {}: {e}", tmp.display()))?;
-    file.write_all(bytes)
-        .map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o444))
-        .map_err(|e| format!("chmod {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, &path).map_err(|e| format!("rename to {}: {e}", path.display()))?;
-    Ok(path)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn write_runtime_secret(name: &str, _bytes: &[u8]) -> Result<PathBuf, String> {
-    Err(format!(
-        "runtime secret {name} needs a unix tmpfs runtime dir"
-    ))
-}
-
-/// Overwrite a runtime secret with zeros and remove it.
-pub(crate) fn remove_runtime_secret(name: &str) {
-    let path = runtime_secret_path(name);
-    if let Ok(meta) = fs::metadata(&path) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-        }
-        let _ = fs::write(&path, vec![0u8; meta.len() as usize]);
-        let _ = fs::remove_file(&path);
-    }
-}
-
-/// The bind-mount source and target for runtime secret `name`, for the
-/// `ContainerSpec::bind_mount` builder (which relabels shared, like `z`).
-pub(crate) fn runtime_secret_bind(name: &str, opts: &str) -> (String, String) {
-    let target = opts
-        .split(',')
-        .find_map(|kv| kv.strip_prefix("target="))
-        .unwrap_or(name);
-    (
-        runtime_secret_path(name).display().to_string(),
-        format!("/run/secrets/{target}"),
-    )
-}
-
-/// The `--volume` value that hands runtime secret `name` to a container where
-/// a podman `--secret name,<opts>` used to put it: `/run/secrets/<target>`,
-/// with `target=` taken from `opts` (else the name). `z` relabels the tmpfs
-/// file for SELinux-confined containers, as podman did for its secret mounts.
-pub(crate) fn runtime_secret_volume(name: &str, opts: &str) -> String {
-    let target = opts
-        .split(',')
-        .find_map(|kv| kv.strip_prefix("target="))
-        .unwrap_or(name);
-    format!(
-        "{}:/run/secrets/{target}:ro,z",
-        runtime_secret_path(name).display()
-    )
 }
 
 /// The `tillandsias-*` file-driver secrets in a `podman secret ls --format
@@ -5149,6 +4999,10 @@ const SHARE_WAIT_POLL: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareCheck {
     pub keychain: bool,
+    /// 2520-vwip. True only when the keychain ANSWERED (an entry, or a
+    /// definite no-entry). A locked, absent or timed-out keychain is not an
+    /// answer, so its `keychain: false` is not evidence that the share is gone.
+    pub keychain_answered: bool,
     /// `None`: no delivery has arrived. `Some(ok)`: the host delivered, and
     /// `ok` says whether that delivery carried a well-formed share.
     pub delivered: Option<bool>,
@@ -5166,6 +5020,15 @@ impl ShareCheck {
     /// the host may be asleep, or its keyring locked (1909-aryk).
     fn must_wait_for_host(&self) -> bool {
         self.in_vm && self.delivered.is_none()
+    }
+
+    /// 2520-vwip, the credentials_at_rest ruling: a store is wiped only on
+    /// POSITIVE evidence that the share is gone: a host delivery that came
+    /// without one, or (native host only) a keychain that answered no-entry.
+    /// A deadline passing with no deliverer is absence of a deliverer, not
+    /// evidence, so it keeps the store sealed and waiting.
+    fn absence_is_proven(&self) -> bool {
+        self.delivered == Some(false) || (!self.in_vm && self.keychain_answered && !self.keychain)
     }
 
     /// One clause per source, so a wipe explains which places were empty.
@@ -5218,7 +5081,7 @@ pub(crate) fn decide_partial_init(
         }
         let waited = now().saturating_duration_since(start);
         if waited >= deadline {
-            if c.must_wait_for_host() {
+            if c.must_wait_for_host() || !c.absence_is_proven() {
                 return PartialInitVerdict::WaitForHost(c);
             }
             return PartialInitVerdict::Wipe { last: c, waited };
@@ -5249,11 +5112,23 @@ fn share_check_now() -> ShareCheck {
     if in_vm {
         let _ = adopt_agent_delivery();
     }
-    let keychain = !in_vm
-        && keyring_entry(VAULT_SHAMIR_SHARE_V1)
-            .ok()
-            .and_then(|entry| with_keyring_timeout(move || entry.get_password()).ok())
-            .is_some_and(|s| valid(&s));
+    // 2520-vwip: keep "answered no-entry" apart from "could not ask".
+    let (keychain, keychain_answered) = if in_vm {
+        (false, false)
+    } else {
+        match keyring_entry(VAULT_SHAMIR_SHARE_V1) {
+            Err(_) => (false, false),
+            Ok(entry) => match with_keyring_timeout(move || match entry.get_password() {
+                Ok(s) => Ok(Some(s)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(e),
+            }) {
+                Ok(Some(s)) => (valid(&s), true),
+                Ok(None) => (false, true),
+                Err(_) => (false, false),
+            },
+        }
+    };
     let delivered = IN_VM_CREDENTIALS.get().and_then(|cell| {
         let guard = cell.lock().ok()?;
         let creds = guard.as_ref()?;
@@ -5261,6 +5136,7 @@ fn share_check_now() -> ShareCheck {
     });
     ShareCheck {
         keychain,
+        keychain_answered,
         delivered,
         in_vm,
     }
@@ -6404,58 +6280,6 @@ fn read_and_handover_root_token(_debug: bool) -> Result<String, String> {
     Err("vault feature not compiled".into())
 }
 
-pub(crate) fn container_exit_state(name: &str) -> Option<(String, i64)> {
-    let out = podman_cmd_sync()
-        .args([
-            "inspect",
-            "--format",
-            "{{.State.Status}} {{.State.ExitCode}}",
-            name,
-        ])
-        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let mut parts = raw.split_whitespace();
-    let status = parts.next()?.to_string();
-    let code = parts.next()?.parse::<i64>().ok()?;
-    Some((status, code))
-}
-
-/// Order 1784-skfj: whether `name` is running, or `None` when podman did not
-/// answer (a budget kill, a spawn error, any failure that is not "no such
-/// container"). [`container_running`] folds that `None` into `false`, which is
-/// right for "should I start it?" and wrong for "did it die?": on the
-/// v56.10.17.1 smoke a wedged podman made a live Vault read as dead and the
-/// supervisor re-ensured it.
-pub(crate) fn container_running_answer(name: &str) -> Option<bool> {
-    let out = podman_cmd_sync()
-        .args(["inspect", "--format", "{{.State.Running}}", name])
-        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget())
-        .ok()?;
-    if out.status.success() {
-        return Some(String::from_utf8_lossy(&out.stdout).trim() == "true");
-    }
-    inspect_says_absent(&String::from_utf8_lossy(&out.stderr)).then_some(false)
-}
-
-/// podman's refusal for a name it has no object for.
-pub(crate) fn inspect_says_absent(stderr: &str) -> bool {
-    stderr.to_ascii_lowercase().contains("no such")
-}
-
-pub(crate) fn container_running(name: &str) -> bool {
-    let out = podman_cmd_sync()
-        .args(["inspect", "--format", "{{.State.Running}}", name])
-        .output_bounded(tillandsias_podman::OperationKind::Inspect.default_budget());
-    match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim() == "true",
-        _ => false,
-    }
-}
-
 /// Runtime seam for the sync bootstrap entry points.
 ///
 /// Was a raw current-thread `Runtime` — which PANICS ("Cannot start a
@@ -6659,18 +6483,6 @@ pub fn host_push_principal(host: &str) -> String {
     format!("til:host-push:{host}")
 }
 
-/// Minted per-host push policy: `update` on the exact
-/// `ssh-client-signer/sign/host-<host>` path and nothing else (D12 shape).
-pub fn host_push_policy_name(host: &str) -> String {
-    format!("ssh-host-push-{host}")
-}
-
-/// The per-host client-signer ROLE name, deliberately the same string as its
-/// policy, for the same one-role-one-policy visibility the lane side uses.
-pub fn host_push_role_name(host: &str) -> String {
-    host_push_policy_name(host)
-}
-
 /// Render the per-host push policy for ONE host.
 pub fn render_host_push_policy_hcl(host: &str) -> String {
     format!(
@@ -6718,16 +6530,6 @@ pub fn build_host_push_signer_role_config(host: &str, enclave_subnet: &str) -> s
     })
 }
 
-/// Opaque per-project mirror hostname `git-<mirror-id>` (24 chars, a single
-/// valid DNS label). The DNS swap point itself is
-/// `git_mirror_service_identity` (main.rs, order 659-8faj); this derivation
-/// exists so the Vault-side artifacts (host role `allowed_domains`, host-cert
-/// principal) name exactly the hostname that function will emit once the
-/// opaque identity is wired through it.
-pub fn mirror_service_hostname(mirror_id: &str) -> String {
-    format!("git-{mirror_id}")
-}
-
 /// Client-signer role name on [`SSH_CLIENT_SIGNER_MOUNT`]: the bare
 /// mirror-id (§2.3 — `roles/<mirror-id>`).
 pub fn mirror_client_signer_role(mirror_id: &str) -> String {
@@ -6738,11 +6540,6 @@ pub fn mirror_client_signer_role(mirror_id: &str) -> String {
 /// (§2.3 — the shared `roles/mirror-host` with alias domains is withdrawn).
 pub fn mirror_host_signer_role(mirror_id: &str) -> String {
     format!("host-{mirror_id}")
-}
-
-/// Name of the minted per-project lane-signer policy (D12).
-pub fn mirror_lane_signer_policy_name(mirror_id: &str) -> String {
-    format!("ssh-lane-signer-{mirror_id}")
 }
 
 /// Name of the minted per-project host-signer policy (D12).
@@ -6910,14 +6707,6 @@ pub async fn provision_mirror_ssh_roles(
             .map_err(|e| format!("mint policy {name}: {e}"))?;
     }
     Ok(())
-}
-
-/// AppRole name for one lane's ssh-agent sidecar (D6). Deliberately the SAME
-/// string as [`mirror_lane_signer_policy_name`]: the design names both the
-/// auth binding and the policy `ssh-lane-signer-<mirror-id>`, and a shared
-/// name makes the one-role-one-policy pairing visible in every Vault listing.
-pub fn mirror_lane_signer_role_name(mirror_id: &str) -> String {
-    mirror_lane_signer_policy_name(mirror_id)
 }
 
 /// Provision the per-lane sidecar AppRole (design T8/D6, order 749-6uby):
@@ -8927,6 +8716,7 @@ mod tests {
     fn delivery_without_a_share_leaves_the_wipe_predicate_able_to_fire() {
         let c = ShareCheck {
             keychain: false,
+            keychain_answered: false,
             delivered: Some(false),
             in_vm: true,
         };
@@ -10562,6 +10352,7 @@ mod tests {
     fn nothing() -> ShareCheck {
         ShareCheck {
             keychain: false,
+            keychain_answered: true,
             delivered: None,
             in_vm: false,
         }
@@ -10629,6 +10420,7 @@ mod tests {
     fn a_locked_host_keyring_waits_with_a_status_line_and_never_wipes() {
         let locked_host = ShareCheck {
             keychain: false,
+            keychain_answered: false,
             delivered: None,
             in_vm: true,
         };
@@ -10701,6 +10493,92 @@ mod tests {
         );
     }
 
+    /// 2520-vwip. The macOS `--exec-guest` wipe: a boot with no tray, so no
+    /// deliverer, and a keychain that cannot answer (no Secret Service in the
+    /// guest, or a misclassified guest reading as native). Before the fix the
+    /// deadline was the decision and this WIPED. A passing deadline is the
+    /// absence of a deliverer, not evidence: the store stays sealed and waits,
+    /// and the verdict names it.
+    #[test]
+    fn no_deliverer_and_an_unanswered_keychain_never_wipes_past_the_deadline() {
+        for in_vm in [false, true] {
+            let unanswered = ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: None,
+                in_vm,
+            };
+            let clock = FakeClock::new();
+            let v = decide_partial_init(
+                true,
+                || unanswered.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert_eq!(
+                v,
+                PartialInitVerdict::WaitForHost(unanswered.clone()),
+                "in_vm={in_vm}"
+            );
+            assert!(
+                clock.elapsed.get() >= SHARE_WAIT_DEADLINE,
+                "it still waited the deadline out first"
+            );
+            // A late delivery after the wait finds the store intact.
+            let late = ShareCheck {
+                delivered: Some(true),
+                ..unanswered
+            };
+            let v = decide_partial_init(
+                true,
+                || late.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert!(matches!(v, PartialInitVerdict::Keep(_)), "{v:?}");
+        }
+    }
+
+    /// 2520-vwip, the positive evidence still wipes: a delivery without a
+    /// share (guest or native), and a native keychain that ANSWERED no-entry.
+    #[test]
+    fn positive_evidence_of_absence_still_wipes() {
+        let cases = [
+            ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: Some(false),
+                in_vm: true,
+            },
+            ShareCheck {
+                keychain: false,
+                keychain_answered: false,
+                delivered: Some(false),
+                in_vm: false,
+            },
+            nothing(),
+        ];
+        for c in cases {
+            let clock = FakeClock::new();
+            let v = decide_partial_init(
+                true,
+                || c.clone(),
+                SHARE_WAIT_DEADLINE,
+                || clock.now(),
+                |d| clock.sleep(d),
+                || {},
+            );
+            assert!(
+                matches!(v, PartialInitVerdict::Wipe { .. }),
+                "{c:?} -> {v:?}"
+            );
+        }
+    }
+
     /// A share already present is kept at once, and no store means no decision.
     #[test]
     fn a_present_share_keeps_at_once_and_no_store_decides_nothing() {
@@ -10745,6 +10623,7 @@ mod tests {
     fn the_wipe_reason_names_every_source_and_the_wait() {
         let last = ShareCheck {
             keychain: false,
+            keychain_answered: false,
             delivered: Some(false),
             in_vm: true,
         };
@@ -11803,14 +11682,27 @@ mod cloudflare_token_rotation_tests {
     }
 
     fn audit_policy_dir(dir: &Path) -> Vec<String> {
-        const PROBES: &[&str] = &[
-            "secret/data/cloudflare/token",
-            "secret/data/cloudflare/refresh",
-            "secret/data/cloudflare/mesh",
-            "secret/data/cloudflare/anything",
-            "secret/metadata/cloudflare/token",
-            "secret/metadata/cloudflare/refresh",
-        ];
+        audit_policy_dir_for(
+            dir,
+            &[
+                "secret/data/cloudflare/token",
+                "secret/data/cloudflare/refresh",
+                "secret/data/cloudflare/mesh",
+                "secret/data/cloudflare/anything",
+                "secret/metadata/cloudflare/token",
+                "secret/metadata/cloudflare/refresh",
+            ],
+            &[
+                "secret/data/cloudflare/token",
+                "secret/data/cloudflare/refresh",
+            ],
+        )
+    }
+
+    /// Every shipped policy but tray.hcl grants nothing on any of `probes`;
+    /// tray.hcl (the host resident) can read every one of `tray_reads`;
+    /// git-mirror.hcl's stanza set is exactly the GitHub token pair.
+    fn audit_policy_dir_for(dir: &Path, probes: &[&str], tray_reads: &[&str]) -> Vec<String> {
         let mut violations = Vec::new();
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .expect("policy dir")
@@ -11830,10 +11722,7 @@ mod cloudflare_token_rotation_tests {
             let st = stanzas(&std::fs::read_to_string(f).unwrap());
             if name == "tray.hcl" {
                 saw_tray = true;
-                for need in [
-                    "secret/data/cloudflare/token",
-                    "secret/data/cloudflare/refresh",
-                ] {
+                for need in tray_reads {
                     if !st
                         .iter()
                         .any(|(p, c)| pattern_matches(p, need) && c.iter().any(|c| c == "read"))
@@ -11859,7 +11748,7 @@ mod cloudflare_token_rotation_tests {
                     violations.push(format!("git-mirror.hcl grants changed: {st:?}"));
                 }
             }
-            for probe in PROBES {
+            for probe in probes {
                 for (p, caps) in &st {
                     if pattern_matches(p, probe) && caps.iter().any(|c| c != "deny") {
                         violations.push(format!(
@@ -11904,6 +11793,47 @@ mod cloudflare_token_rotation_tests {
         ));
         let v = audit_policy_dir(&dir);
         assert!(v.is_empty(), "policy violations:\n{}", v.join("\n"));
+    }
+
+    /// Order 1506-32k5: the fleet message bus's static key at
+    /// secret/fleet/msg/static is the host's alone. No forge, mirror,
+    /// inference or login policy grants anything under secret/data/fleet/msg/
+    /// (or its metadata), the tray policy reads it, and git-mirror.hcl is
+    /// unchanged. A control proves the audit can fail on this probe set.
+    #[test]
+    fn msg_static_key_policies_keep_forges_out() {
+        const PROBES: &[&str] = &[
+            "secret/data/fleet/msg/static",
+            "secret/data/fleet/msg/anything",
+            "secret/metadata/fleet/msg/static",
+        ];
+        assert_eq!(
+            crate::msg_identity::MSG_STATIC_PATH,
+            "secret/fleet/msg/static",
+            "the probes below name the KV v2 form of this path"
+        );
+        // Read at run time (1590-j20f): cargo sets it for every test.
+        let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let dir = PathBuf::from(manifest).join("../../images/vault/policies");
+        let v = audit_policy_dir_for(&dir, PROBES, &["secret/data/fleet/msg/static"]);
+        assert!(v.is_empty(), "policy violations:\n{}", v.join("\n"));
+
+        // Control: the same audit over a copy whose forge.hcl gains a
+        // fleet-wide read MUST name forge.hcl.
+        let t = tempfile::tempdir().unwrap();
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            std::fs::copy(&p, t.path().join(p.file_name().unwrap())).unwrap();
+        }
+        let forge = t.path().join("forge.hcl");
+        let mut body = std::fs::read_to_string(&forge).unwrap();
+        body.push_str("\npath \"secret/data/fleet/*\" {\n  capabilities = [\"read\"]\n}\n");
+        std::fs::write(&forge, body).unwrap();
+        let v = audit_policy_dir_for(t.path(), PROBES, &["secret/data/fleet/msg/static"]);
+        assert!(
+            v.iter().any(|l| l.starts_with("forge.hcl grants")),
+            "the control did not reach: {v:?}"
+        );
     }
 
     /// ORDER 1751-ipuw: every unseal failure logs what VAULT said, never key
@@ -12122,5 +12052,75 @@ mod cloudflare_token_rotation_tests {
             Ok(())
         );
         assert!(!started);
+    }
+}
+
+/// Order 2878-rh2t: the waiter wakes on the stage, not on a timer. Local state
+/// only: the process-wide handover and credentials also steer
+/// `is_running_in_vm`, so writing them here would leak into other tests.
+#[cfg(all(test, feature = "vault"))]
+mod handover_wait_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    type Cell = Mutex<Option<PendingHandover>>;
+
+    fn read(cell: &Cell) -> (Option<String>, Option<String>) {
+        match &*cell.lock().unwrap() {
+            Some(h) => (h.unseal_share_b64.clone(), h.root_token.clone()),
+            None => (None, None),
+        }
+    }
+
+    fn handover() -> PendingHandover {
+        PendingHandover {
+            unseal_share_b64: Some("c2hhcmU=".to_string()),
+            root_token: Some("tok-2878".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_staged_handover_wakes_the_waiter_before_its_budget() {
+        let cell: Arc<Cell> = Arc::new(Mutex::new(None));
+        let staged = Arc::new(tokio::sync::Notify::new());
+        let waiter = {
+            let (cell, staged) = (cell.clone(), staged.clone());
+            tokio::spawn(async move {
+                let t0 = std::time::Instant::now();
+                let got = wait_for_staged(&staged, Duration::from_secs(5), || read(&cell)).await;
+                (got, t0.elapsed())
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiter.is_finished(), "nothing was staged yet");
+        stage_and_wake(&cell, &staged, handover());
+        let ((share, token), waited) = waiter.await.unwrap();
+        assert_eq!(share.as_deref(), Some("c2hhcmU="));
+        assert_eq!(token.as_deref(), Some("tok-2878"));
+        assert!(
+            waited < Duration::from_secs(2),
+            "waited {waited:?}: slept toward the 5 s budget instead of waking on the stage"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_handover_returns_empty_when_the_budget_ends() {
+        let cell: Cell = Mutex::new(None);
+        let staged = tokio::sync::Notify::new();
+        let budget = Duration::from_millis(200);
+        let t0 = std::time::Instant::now();
+        let got = wait_for_staged(&staged, budget, || read(&cell)).await;
+        assert_eq!(got, (None, None));
+        assert!(t0.elapsed() >= budget, "returned before the budget ended");
+    }
+
+    #[tokio::test]
+    async fn a_handover_already_held_is_returned_at_once() {
+        let cell: Cell = Mutex::new(Some(handover()));
+        let staged = tokio::sync::Notify::new();
+        let t0 = std::time::Instant::now();
+        let got = wait_for_staged(&staged, Duration::from_secs(5), || read(&cell)).await;
+        assert_eq!(got.0.as_deref(), Some("c2hhcmU="));
+        assert!(t0.elapsed() < Duration::from_secs(1));
     }
 }

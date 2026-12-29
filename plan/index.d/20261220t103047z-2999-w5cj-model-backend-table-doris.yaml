@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-model-request-goes-to-the-backend-that-lists-the-model
+    order: 2999-w5cj
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, local-experts, router]
+    related: [2656-qc8s, 2778-47r5, 2844-7aax]
+    owned_files: [openspec/changes/transparent-model-backends, images/default/opencode-router.mjs, images/default/lib-embed-endpoint.sh, crates/tillandsias-plan/src/spec_index.rs]
+    title: "The router and the Local Experts endpoint resolution know one model backend, so OpenVINO models on an Intel NPU cannot be served beside Lemonade's"
+    context: |
+      Operator direction, relayed by the coordinator on 2026-12-20: requests route transparently across backends, and
+      neither agents nor users see that there is more than one. Lemonade 2026.50.5 has no OpenVINO recipe on Linux.
+      Index builds and experts_retrieve do not go through opencode-router.mjs: resolve_embed_pair asks each endpoint's
+      model list itself, and cloud-agent lanes start no router. So both need the same backend list.
+    next_action: "OpenSpec change transparent-model-backends, then its tasks 3.1 to 3.4 against two stub backends"
+    exit_criteria:
+      - "with two stub backends, a request goes to the one that lists its model, and the router's list is the union"
+      - "a backend that is down or fails a load causes no load, unload or refusal on the other"
+      - "with one backend, requests and answers are the same as before"
+      - "the decision span's provider names the backend that served the turn"
+      - "resolve_embed_pair picks the OpenVINO endpoint for an index whose model only it lists"
+    verifiable_closure: "litmus:model-backend-table"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T10:30:47Z", host: doris, summary: "filed at the coordinator's request; design in openspec/changes/transparent-model-backends"}

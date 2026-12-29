@@ -9,6 +9,10 @@
 # 2004-in3v: the start of the forge-entry-total span (bash 5 in the image).
 FORGE_ENTRY_T0_US="${EPOCHREALTIME//[.,]/}"
 
+# ORDER 2862-m7m2: the lane is known BEFORE lib-common.sh is sourced, because
+# lib-embed-endpoint.sh resolves the embed endpoint at source time and picks
+# the forge default (inference:11434) only when it can see this.
+export TILLANDSIAS_HOST_KIND="forge"
 source /usr/local/lib/tillandsias/lib-common.sh
 
 # @trace gap:ON-008
@@ -21,7 +25,6 @@ load_agent_profile   # lib-common; 1517-p83m (the /opt path never existed)
 # Agent attribution for git commit trailers.
 export TILLANDSIAS_AGENT_NAME="Claude Code"
 export TILLANDSIAS_GENERATED_BY="tool=claude-code"
-export TILLANDSIAS_HOST_KIND="forge"
 
 # @trace spec:simplified-tray-ux
 # EXIT trap: pause on error so the popup terminal stays open long enough to
@@ -120,6 +123,7 @@ forge_step_done bypass-consent
 # ~/.claude/settings.json (additive, idempotent, forge-gated). The approvals
 # restore below only touches ~/.claude.json, so it cannot undo this.
 seed_claude_pretooluse_hook || true
+seed_claude_sessionstart_hook || true
 # order:2017-wtbr: sub-agent worktrees start from the session's HEAD.
 seed_claude_worktree_base_head || true
 # Operator-approved interactive dialogs, restored from vault (2026-08-31):
@@ -229,4 +233,13 @@ append_claude_remote_control_args
 if [ -n "${TILLANDSIAS_CLAUDE_PROMPT:-}" ]; then
     claude_forge_args+=("$TILLANDSIAS_CLAUDE_PROMPT")
 fi
+# 3075-4qsd: no claude.ai account connectors in a forge. Signed in with a
+# claude.ai subscription, Claude Code fetches the account's connectors
+# (mail, calendar, drive, docs, ...) as MCP servers. A forge must not reach the
+# operator's personal accounts (yoga 2026-12-24: 80 mcp__claude_ai_* tools in
+# a fresh lean forge). The documented switch, per process
+# (code.claude.com/docs/en/env-vars): "Set to `false` to stop Claude Code from
+# fetching claude.ai MCP servers." It is an environment variable, not a
+# settings key, so a settings.json restored from the vault cannot undo it.
+export ENABLE_CLAUDEAI_MCP_SERVERS=false
 exec /usr/local/bin/codex-oauth-session -- "$CC_BIN" "${claude_forge_args[@]}" "$@"

@@ -1,5 +1,6 @@
--- @trace order:1941-rlim
--- @env PATH
+#!/usr/bin/env -S tillandsias-plan script run
+-- @trace order:1941-rlim, order:3095-dnsi
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-provider-usage-limit.lua — a provider usage limit is reported as
 -- itself, stops the lane with a distinct verdict, records its deadline, and a
@@ -81,6 +82,10 @@ else
     local ABS = ROOT .. "/" .. REL
     fs.mkdir(REL)
     local PATH0 = env.get("PATH") or "/usr/bin:/bin"
+    -- 2706-2aqu: the library's clock runs on the plan binary's helper runner, named
+    -- explicitly so a host without tillandsias-plan on PATH still has one.
+    local PLAN = require("common.fixture").plan_binary() or ""
+    if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 
     local function bash(case, body, extra_env)
         fs.mkdir(REL .. "/" .. case)
@@ -92,13 +97,13 @@ else
             ". " .. ROOT .. "/" .. LIB,
             body,
         }, "\n") .. "\n")
-        local e = { PATH = PATH0, HOME = dir }
+        local e = { PATH = PATH0, HOME = dir, TILLANDSIAS_PLAN_BIN = PLAN ~= "" and PLAN or nil }
         for k, v in pairs(extra_env or {}) do e[k] = v end
-        local r = proc.run({ argv = { "bash", dir .. "/run.sh" }, env = e, timeout_ms = 30000 })
+        local r = proc.run({ argv = { require("common.fixture").posix_shell(), dir .. "/run.sh" }, env = e, timeout_ms = 30000 })
         return r, dir
     end
-    local function record_of(dir)
-        local p = (dir:sub(#ROOT + 2)) .. "/limits/opencode"
+    local function record_of(dir, provider)
+        local p = (dir:sub(#ROOT + 2)) .. "/limits/" .. (provider or "opencode")
         if not fs.exists(p) then return nil end
         local s = fs.read(p)
         if not s then return nil end
@@ -123,6 +128,22 @@ else
     local until1 = record_of(dir)
     arm("record: the deadline is the provider's own Retry-After (78443 s)",
         until1 and math.abs(until1 - now - 78443) <= 10, until1 and (until1 - now))
+
+    -- agy (3095-dnsi): Antigravity's quota line, measured on macuahuitl 2026-12-27, records
+    -- its own reset, and the record is mirrored into the forge's message lane.
+    local AGY_LINE = "HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached for this model. Resets in 3h8m1s."
+    r, dir = bash("agy", table.concat({
+        "mkdir -p \"$HOME/lane\"",
+        "export TILLANDSIAS_MSG_FORGE_MOUNT=\"$HOME/lane\"",
+        "provider_limit_watch_line antigravity " .. string.format("%q", AGY_LINE),
+    }, "\n"))
+    local until_agy = record_of(dir, "antigravity")
+    arm("agy: the RESOURCE_EXHAUSTED line holds for its own 'Resets in 3h8m1s' (11281 s)",
+        until_agy and math.abs(until_agy - now - 11281) <= 10, until_agy and (until_agy - now))
+    local lane_p = dir:sub(#ROOT + 2) .. "/lane/provider-limit"
+    local lane_rec = fs.exists(lane_p) and (fs.read(lane_p) or "") or ""
+    arm("agy: the record is mirrored at the top of the lane for the mover",
+        until_agy and lane_rec:match("^(%d+)") == tostring(until_agy) and lane_rec:find(" antigravity", 1, true) ~= nil, lane_rec)
 
     -- default
     r, dir = bash("default", "provider_limit_watch_line opencode " .. string.format("%q", LIMIT_LINE))
@@ -170,7 +191,7 @@ else
             pre or ":",
             "bash " .. ROOT .. "/" .. SUP .. " opencode bash " .. dir .. "/child.sh",
         }, "\n") .. "\n")
-        return proc.run({ argv = { "bash", dir .. "/run.sh" }, env = { PATH = PATH0, HOME = dir }, timeout_ms = 30000 })
+        return proc.run({ argv = { require("common.fixture").posix_shell(), dir .. "/run.sh" }, env = { PATH = PATH0, HOME = dir, TILLANDSIAS_PLAN_BIN = PLAN ~= "" and PLAN or nil }, timeout_ms = 30000 })
     end
     r = supervise("sup-limit", "provider_limit_record opencode 600 >/dev/null\nexit 1")
     arm("supervise: a run that hit the limit ends rc 75", r.status == "exited" and r.code == 75, r.code)
@@ -185,9 +206,38 @@ else
         "sleep 1.1",
     }, "\n"))
     arm("supervise: a limit recorded before the run does not hijack its exit", r.code == 3, r.code)
+
+    -- clock (2706-2aqu): the library's clock is lua/provider-limit.lua on the
+    -- helper runner, not `date`. Its conversion must agree with the system
+    -- clock (GNU `date -d @`, or BSD `date -r`), including leap days and 2100.
+    local L = ROOT .. "/images/default/lua/provider-limit.lua"
+    local bad = {}
+    for _, ep in ipairs({ 0, 951782400, 1709164800, 1796734921, 4107542399 }) do
+        local got = text.trim(proc.run({ argv = { PLAN ~= "" and PLAN or require("common.fixture").plan_binary(), "script", "run", "--helper", L, "--", "utc", tostring(ep) }, timeout_ms = 30000 }).stdout or "")
+        local d = proc.run({ argv = { "date", "-u", "-d", "@" .. ep, "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 5000 })
+        if d.code ~= 0 then d = proc.run({ argv = { "date", "-u", "-r", tostring(ep), "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 5000 }) end
+        local want = text.trim(d.stdout or "")
+        if got == "" or got ~= want then bad[#bad + 1] = ep .. ":" .. got .. "~=" .. want end
+    end
+    arm("clock: the Lua conversion agrees with the system clock (epoch 0, two leap days, today, 2100)", #bad == 0, table.concat(bad, " "))
+
+    -- noclock (2706-2aqu, NEGATIVE): with no runner nothing is guessed. A limit is
+    -- not recorded (the verdict still prints, retry_after=unknown), and an existing
+    -- record is not judged active, so the launch goes ahead.
+    r, dir = bash("noclock", table.concat({
+        "provider_limit_record opencode 600",
+        'mkdir -p "$TILLANDSIAS_PROVIDER_LIMIT_DIR"',
+        'echo "4107542399 2100-02-28T23:59:59Z 2026-12-08T00:00:00Z" > "$TILLANDSIAS_PROVIDER_LIMIT_DIR/claude"',
+        "provider_limit_refuse claude >/dev/null && echo REFUSED || echo WENT",
+    }, "\n"), { TILLANDSIAS_PLAN_BIN = ABS .. "/no-such-runner" })
+    arm("noclock: no runner records nothing and names the deadline unknown",
+        (r.stdout or ""):find("blocked:provider-usage-limit:provider=opencode:retry_after=unknown", 1, true) ~= nil
+            and record_of(dir) == nil, r.stdout)
+    arm("noclock: and an existing record is not judged without a clock",
+        (r.stdout or ""):find("WENT", 1, true) ~= nil, r.stdout)
 end
 
 if #failed > 0 then
     verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1)
 end
-verdict.ok(NAME, "static + record + default + control + refuse + supervise arms")
+verdict.ok(NAME, "static + record + agy + default + control + refuse + supervise + clock + noclock arms")

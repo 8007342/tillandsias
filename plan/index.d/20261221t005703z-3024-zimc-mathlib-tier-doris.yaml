@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-experts-has-a-mathlib-tier-pre-embedded-with-the-8b
+    order: 3024-zimc
+    status: pending
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [experts, embeddings, lean]
+    title: "Local Experts gains a Mathlib tier, pre-embedded once with Qwen3-Embedding-8B"
+    context: |
+      Filed for macuahuitl-fedora. lean-forge benchmark on macuahuitl, 14 invented-name cases (small n):
+      Qwen3-Embedding-8B Q8_0 hit@1 0.79, hit@5 1.00, MRR 0.87; today's 4B 0.50 / 0.86 / 0.68; the lemma finder
+      0.57 / 0.79 / 0.68. The 8B is too slow for live CPU use (105 min for 244 batched requests), so the corpus is
+      embedded once, offline, and only queries are embedded live.
+    next_action: "Embed the Mathlib corpus once with the 8B (on doris, or on a GPU between runs); store the vectors with the index in a fresh index volume (the dimension changes); serve query embeddings from the 8B on a pooled host or GPU slot."
+    exit_criteria:
+      - "a lemma query to Local Experts returns a Mathlib hit; on today's code there is no Mathlib tier and it returns none"
+      - "the index records which embedder and dimension built it, and refuses a query embedder that differs"
+    unscoreable: "the fixture is part of this row's work; it will bind a litmus when written"
+    notes: |
+      size: L
+    events:
+    - {type: filed, ts: "2026-12-21T00:57:03Z", host: doris, summary: "filed at macuahuitl-fedora's request with its benchmark"}

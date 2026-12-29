@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-host-push-cert-to-lua
+    order: 2893-rhv7
+    title: "Port tillandsias-host-push-cert.sh to Lua, with secrets off the command line and a first fixture, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/host-push-cert.lua
+      - scripts/lua/test-host-push-cert.lua
+      - scripts/tillandsias-host-push-cert.sh
+      - openspec/litmus-tests/litmus-host-push-cert.yaml
+      - skills/initialize-bare-metal-host/SKILL.md
+    verifiable_closure: "litmus:host-push-cert"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The .sh hands curl the AppRole secret_id with -d and the Vault token
+      with -H, so any local process that can read the process list can read both while it runs. It has no test, and needs jq.
+    exit_criteria:
+      - "same verdict line as the .sh for a minted certificate and for each refusal, against a stub Vault that signs with a scratch CA"
+      - "neither the secret_id nor the Vault token appears in any child's argv"
+      - "a refused certificate leaves the installed one untouched"
+      - "no jq; the .sh is deleted and the skill names the Lua"

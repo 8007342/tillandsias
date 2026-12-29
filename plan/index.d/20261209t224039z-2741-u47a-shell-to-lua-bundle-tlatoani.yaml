@@ -1,0 +1,19 @@
+packets:
+  - packet_id: shell-to-lua-bundle-darwin-host-scripts
+    order: 2741-u47a
+    status: in_progress
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [shell-to-lua, portability, debt]
+    estimated_hours: 6
+    observed_by: tlatoanis-macbook-air
+    unscoreable: "a port bundle: each ported script is scored by its own parity fixture, written in the same PR; the bundle's measure is the scripts/*.sh count, 343 on trunk at claim time"
+    title: |
+      Port a bundle of small host scripts/*.sh to scripts/lua with parity fixtures, delete the .sh and re-point callers (macuahuitl debt lane, 2026-12-09)
+    context: |
+      Coordinator assignment 2026-12-09: 6-10 small scripts/*.sh, not lib-common.sh (yoga) and not forge-helper shells; prefer ones that misbehave under darwin bash 3.2/BSD tools. Each port gets a parity fixture against the original and its mutant arm, every caller re-pointed in the same PR. The summarize-* family is excluded (lenovinha's 2114-sdj6, #1175). Scripts that must run with no plan binary stay shell (port-vs-keep rule): merge-floor-driver.sh (git merge driver) and sccache-wrapper.sh (RUSTC_WRAPPER) are out. The ported set is listed in the PR as it grows.
+    exit_criteria:
+      - each ported script has a parity fixture against the original plus a mutant arm, its .sh is deleted and every caller re-pointed
+      - the scripts/*.sh count on trunk drops by the bundle size

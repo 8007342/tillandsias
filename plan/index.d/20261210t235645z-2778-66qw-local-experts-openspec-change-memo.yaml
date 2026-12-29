@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-experts-router-pipeline-openspec-change
+    order: 2778-66qw
+    status: in_progress
+    kind: docs
+    priority: p1
+    desired_release: v0.5
+    owner_host: linux
+    pickup_role: linux
+    capability_tags: [local-experts, openspec, router, zero-config]
+    related: [2773-wubi, 2772-mp9f, 2766-76ha, 2656-qc8s, 2769-8vnf, 2768-hdq8, 2774-d5e3, 2764-kjun]
+    title: "openspec change local-experts-router-pipeline: verified small-model explanations behind one Local Router, with 2773-wubi's R1-R5 zero-config requirements binding"
+    context: |
+      Operator direction relayed by the coordinator, adopted by memo (2026-12-10): the embedder
+      finds excerpts, a small model explains, deterministic code attaches and verifies the
+      citations; retry once, escalate to a larger local model, else return excerpts or
+      "don't know". One Local Router for main-lane models and Experts; Experts never block or
+      evict the main model. Agents send standalone questions. Static-first prompts. R1-R5 of
+      2773-wubi bind. Docs and spec only; packets derived from tasks.md.
+    next_action: "open the PR into linux-next for the operator and coordinator to review; then derive the packets"
+    exit_criteria:
+      - "openspec/changes/local-experts-router-pipeline holds proposal, design, tasks and delta specs with scenarios, merged into linux-next"
+    verifiable_closure: "the change directory exists on linux-next and every tasks.md item names its plan order"
+    unscoreable: "docs: reviewed by the operator and the coordinator"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-10T23:56:45Z", host: memo, summary: "filed and claimed by memo; work on work/2778-66qw"}

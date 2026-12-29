@@ -1,0 +1,25 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-forge-validate-to-lua
+    order: 2885-2nfw
+    title: "Port forge-validate.sh to Lua with the same PASS, SKIP and FAIL rows, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/forge-validate.lua
+      - scripts/lua/test-forge-validate.lua
+      - scripts/forge-validate.sh
+    verifiable_closure: "litmus:forge-validation-profile"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The .sh runs six non-destructive checks for an agent in a forge
+      and prints one row each. Its fixture is already Lua. The runner scrubs a child's environment, so the port declares
+      the cargo, proxy, vault and session profiles its checks need.
+    exit_criteria:
+      - "rows, reasons and the SUMMARY match the .sh for every fixture case, and exit is non-zero only when a check fails"
+      - "a check's own output still reaches stderr when it fails"
+      - "cargo, proxy and vault settings of the caller reach the checks"
+      - "the .sh is deleted and the spec, litmus and skill name the Lua"

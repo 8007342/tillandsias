@@ -14,7 +14,7 @@
 # because its ad-hoc claim recipe shelled out to a `hostname` executable the
 # forge image does not ship. In the same process HOSTNAME=forge-tillandsias
 # was exported, /etc/hostname said forge-tillandsias, and
-# `scripts/mo-full-attest.sh host` resolved `forge`: the identity was sitting
+# `scripts/lua/mo-full-attest.lua host` resolved `forge`: the identity was sitting
 # in the environment and the recipe never looked. Every claiming workflow now
 # calls THIS helper instead of hand-composing an id from prose
 # (methodology/distributed-work.yaml -> agent_identity_contract).
@@ -36,7 +36,7 @@
 #                    TILLANDSIAS_ETC_HOSTNAME overrides the path for hermetic
 #                    fixtures only, same idiom as MO_FULL_REMOTE_PROBE)
 #                 5. tillandsias_node_name — the portable node-name probe
-#                    SHARED with scripts/mo-full-attest.sh's host label
+#                    SHARED with scripts/lua/mo-full-attest.lua's host label
 #                    (order 743-mgf3): hostname -s -> hostname -> uname -n ->
 #                    /etc/hostname, domain-stripped and lowercased with bash
 #                    builtins.
@@ -64,7 +64,7 @@
 # Litmus:  openspec/litmus-tests/litmus-agent-identity-canonical-source-shape.yaml
 
 # tillandsias_node_name — the portable node-name fallback chain, extracted
-# from mo-full-attest.sh's mo_full_host() (order 743-mgf3) so the agent
+# from mo-full-attest.lua's mo_full_host() (order 743-mgf3) so the agent
 # identity and the MO-FULL ledger label derive from ONE implementation.
 #
 # `hostname -s` is a GNU/BSD spelling. MSYS/Git Bash on Windows ships a
@@ -132,7 +132,7 @@ tillandsias_sanitize_component() {
 }
 
 # tillandsias_agent_platform — forge marker first (both the env kind every
-# forge entrypoint exports and the workspace marker mo-full-attest.sh keys
+# forge entrypoint exports and the workspace marker mo-full-attest.lua keys
 # on), then bash's own $OSTYPE (set by the shell itself, so it survives
 # `env -i` and an empty PATH), then $OS, then `uname -s`.
 tillandsias_agent_platform() {

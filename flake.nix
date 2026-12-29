@@ -216,6 +216,9 @@
         });
         stagePlanBin = plan: ''
           install -Dm0755 ${plan}/bin/tillandsias-plan images/default/policy-bin/tillandsias-plan
+          # ORDER 2683-3q5h: the forge reads this to tell whether a checkout's
+          # plan crate is newer than the binary it ships (empty = unknown = newer).
+          printf '%s\n' "${self.rev or ""}" > images/default/policy-bin/source-commit
         '';
 
         tillandsias-x86_64-musl =

@@ -17,6 +17,13 @@ M.POSTURE = { "--read-only", "--cap-drop=ALL", "--user", "1000", "--tmpfs", "/tm
 
 function M.new(T)
     if not fixture.which("podman") then T:skip("no-podman") end
+    -- 2731-sgiu: a podman CLIENT with no reachable engine (a darwin host), or no
+    -- flock(1) for build-image.sh's cross-process lock, is an absent
+    -- precondition: name it, do not refuse the build it could never start.
+    if T:run{ "podman", "info", "--format", "{{.Host.Arch}}", timeout_ms = 20000 }.code ~= 0 then
+        T:skip("could-not-run:no-podman-engine")
+    end
+    if not fixture.which("flock") then T:skip("could-not-run:no-flock") end
     local root = fixture.repo_root()
     local r = T:run{ root .. "/scripts/build-image.sh", "git", cwd = root, timeout_ms = 600000 }
     if r.code ~= 0 then T:refuse("image-build-failed", ((r.stdout or "") .. (r.stderr or "")):sub(-1500)) end

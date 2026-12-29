@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by tlatoanis-macbook-air with the relay half of surface 2 of 2760-ehdr.
+events:
+  - packet_id: macos-cold-start-replies-advise-backoff
+    event:
+      type: note
+      ts: "2026-12-10T16:40:18Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        surface 2, relay half: guest_exec_relay no longer drops a connection whose guest stream cannot open yet. It holds it for up to HOLD_FOR_READY (120 s, under the client's 300 s idle timeout) on a watch signal that apply_vm_status sets on the Ready phase (an event, not a poll), then opens ONCE more; on timeout it closes and the client prints the wait advice from the client half. Pinned by a_connection_before_ready_is_held_and_relayed_on_ready (exactly one open while held, relayed after Ready; red under a mutant that never reopens). All three surfaces are now in code; closure waits on the next release's non-destructive darwin smoke (an --exec-guest issued during first boot answers instead of erroring).

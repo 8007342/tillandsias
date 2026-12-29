@@ -14,6 +14,7 @@ critical_path:
     command: "command -v node >/dev/null || { echo skip:observatorium-metrics-history:no-node; exit 0; }; node --test observatorium/metrics/metrics.test.mjs observatorium/metrics/evidence.test.mjs observatorium/scripts/build.test.mjs"
     timeout_ms: 5000
   - step: "the release cut appends a snapshot naming its tag (the durable history is the repository); negative control: a runbook without the snapshot line must FAIL"
+    # missing-path-ok: scripts/build.mjs grep -F literal of the runbook text (run from observatorium/, where observatorium/scripts/build.mjs exists), not a path this step runs
     command: "set -u; T=target/litmus-observatorium; mkdir -p \"$T\"; K=skills/merge-to-main-and-release/SKILL.md; kept() { grep -qF \"scripts/run-litmus-test.sh --phase pre-build\" \"$1\" && grep -qF \"node scripts/build.mjs --release-snapshot\" \"$1\" && grep -qF 'grep -q \"\\\"release\\\":\\\"${new_tag}\\\"\"' \"$1\"; }; kept \"$K\" || { echo 'FAIL: the release cut no longer records a tagged snapshot'; rm -rf \"$T\"; exit 1; }; sed '/--release-snapshot/d' \"$K\" > \"$T/k.md\"; if kept \"$T/k.md\"; then echo 'FAIL: negative control passed'; rm -rf \"$T\"; exit 1; fi; rm -rf \"$T\"; echo 'ok: tagged release snapshot; seeded omission caught'"
     timeout_ms: 5000
     expected_behavior: "ok: tagged release snapshot"

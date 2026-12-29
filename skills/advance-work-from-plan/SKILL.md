@@ -156,10 +156,9 @@ doing local work. A host whose gh token went bad kept merging and porting for
     the daily-maintenance body, the capability-row republish, or any edit:
     ```bash
     boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-    scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+    tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
     ```
-    `scripts/finalize-cycle.sh` (§7) refuses without it, and the fleet
-    heartbeat reads a host that commits without attesting as WEDGED. The
+    `scripts/finalize-cycle.sh` (§7) refuses without it. The
     order is the whole rule, learned three times on 2026-09-04: yoga landed a
     cycle unattested because no snapshot was taken; lenovinha and yolanda
     snapshotted AFTER a preamble guard had already written a fragment (a
@@ -180,7 +179,7 @@ doing local work. A host whose gh token went bad kept merging and porting for
     **PASS YOUR PRECISE ROLE TO THE SELECTOR, not just the platform** (order
     1115-yvrq). On Linux, say `linux-immutable` or `linux-mutable` — a
     read-only `/usr` (Fedora Silverblue, bootc) is immutable; anything you can
-    `dnf install` into is mutable. `scripts/host-capability-probe.sh` reports
+    `dnf install` into is mutable. `scripts/lua/host-capability-probe.lua` reports
     it if you are unsure.
 
     `pickup_role` on a packet means **REQUIRES**, not authored-on (coordinator
@@ -261,7 +260,7 @@ doing local work. A host whose gh token went bad kept merging and porting for
 ### 2.0 — Run the batch selector FIRST (cycle triage)
 
 ```bash
-scripts/select-work-batch.sh <linux|macos|windows|any> [--budget N] [--seed S]
+tillandsias-plan script run scripts/lua/select-work-batch.lua -- <linux|macos|windows|any> [--budget N] [--seed S]
 # <role> is the PICKUP ROLE, not the host kind: a Silverblue host passes `linux`,
 # not `linux-immutable` (which the selector refuses as bad-role; pirria 2026-09-23).
 ```
@@ -314,7 +313,7 @@ caller takes opus and untagged rows first, then sonnet, then haiku.
 Until 1437-khnx projects the field, the tier is two lines inside the packet's
 `notes:` (`size: S|M|L`, `implementer_tier: …`) and the selector cannot see
 it — read them by eye. A cheaper packet runs in-session through
-`scripts/claude-delegate.sh implement <order>` (1437-yjf6, edits bounded to
+`scripts/lua/claude-delegate.lua implement <order>` (1437-yjf6, edits bounded to
 `owned_files`, no commit) with this session verifying and committing, or in
 a dedicated `./repeat --model haiku` session (1437-m5yx). Canonical:
 `methodology/distributed-work.yaml` → `cycle_batch_triage.model_tier_routing`.
@@ -340,7 +339,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     -   **Release-targeted packets FIRST**: packets carrying `release_target: <milestone-packet-id>` outrank the general backlog (canonical: `methodology/distributed-work.yaml` → `release_aware_packets`). A host with no eligible targeted work falls back to the priorities below — targeting concentrates effort, it never idles a host. Never claim a `kind: milestone` packet for implementation — milestones hold criteria; claim their children (`ambitious_milestone_reduction.milestone_packet_semantics`).
     -   **Active Release Packets (`desired_release: v0.5`)**: Prioritize open work targeting the active release minor (`v0.5`) over future releases (`v0.6+`) to concentrate effort on shipping current milestones (e.g. `harness-mcp-expert-validation` order 554, `forge-local-experts-milestone` order 391).
     -   **If running on `forge` host**: Prioritize forge diagnostics, toolchain improvements, and onboarding tasks (e.g. `forge-improvements/proposals/` and `smoke-finding/forge-*` packets) to unblock other builders.
-    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/forge-diagnostics-annex.sh`, `scripts/distill-forge-diagnostics.sh`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
+    -   **Diagnostics-driven container-start verification** (USER PRIORITY, linux runtime-host today): work that strengthens the `--diagnostics` → annex → distill → litmus chain. See `scripts/lua/forge-diagnostics-annex.lua`, `scripts/lua/distill-forge-diagnostics.lua`, `openspec/litmus-tests/litmus-forge-diagnostics-e2e.yaml`, `methodology/forge-diagnostics.yaml` piggyback_protocol.
     -   **Spec gap fills**: `openspec/specs/<spec>/spec.md` requirements without implementation coverage. Focus on `headless-mode`, `podman-idiomatic-patterns`, `runtime-diagnostics-stream`, `logging-accountability`, `observability-metrics`.
     -   **Drift-protection litmus**: instant-phase tests pinning surfaces that recent work added (formatter literals, env-var contracts, public API names, unit-test names).
     -   **Clippy / idiomatic-podman hardening**.
@@ -371,7 +370,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
         -   **Before taking a 30-port row:** count which fixtures in your range are free.
 4.  **Long-running packets** (`multi_cycle: true`): claims are CYCLE-SCOPED — you claim one session's slice, not the packet. A `ready` multi_cycle packet with prior progress events is claimable (that's the design, not a stale lease). Canonical rules: `methodology/distributed-work.yaml` → `long_running_packets`.
 5.  **Constraint**: ONE logical commit per batch/cycle. If an individual slice estimates >2h, split it and ship the first half. (Unattended litmus-hosted sessions (`TILLANDSIAS_LITMUS_STEP`) drain **at most ONE packet per session** to fit the 600s timeout; autonomous/pairing forge cycles execute **adaptive batches of 3–6 packets** to maximize the work-to-orchestration ratio. Decided by The Tlatoāni, order 707-3x9d; canonical: `methodology/distributed-work.yaml` `worker_agent_protocol.forge_cycle_budget`.)
-6.  **Standing FRESHNESS audit class** (order 372, methodology `component_freshness`): each cycle, after worker drain, pick ONE component the `freshness-advisory` CI phase flagged as stale (or any unstamped component) and re-validate it against the audit question — *last properly looked at and confirmed still meaningful, useful, efficient, sound, and complete?* End in exactly one disposition: **refreshed** (re-validated, update its `# freshness:` stamp), **updated** (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with a same-commit removal of dependents). Apply the **discard-over-repair bias**: discard a stale component rather than repair it when a fresh implementation would be better. Record a `# freshness: auditor=<id> date=<ISO> verdict=<...> scope=<one-line>` stamp (grammar in methodology.yaml). `scripts/freshness-inventory.sh` emits the coverage report + the top stale components each `./build.sh --ci` run.
+6.  **Standing FRESHNESS audit class** (order 372, methodology `component_freshness`): each cycle, after worker drain, pick ONE component the `freshness-advisory` CI phase flagged as stale (or any unstamped component) and re-validate it against the audit question — *last properly looked at and confirmed still meaningful, useful, efficient, sound, and complete?* End in exactly one disposition: **refreshed** (re-validated, update its `# freshness:` stamp), **updated** (fixed/tuned, update stamp), or **obsoleted** (delete/tombstone with a same-commit removal of dependents). Apply the **discard-over-repair bias**: discard a stale component rather than repair it when a fresh implementation would be better. Record a `# freshness: auditor=<id> date=<ISO> verdict=<...> scope=<one-line>` stamp (grammar in methodology.yaml). `tillandsias-plan script run scripts/lua/freshness-inventory.lua` emits the coverage report + the top stale components each `./build.sh --ci` run.
 6.  **Delegate Parallelizable Research — inside the sub-agent budget** (operator directive 2026-09-11; packet 1119-6wn6; canonical rules in `skills/meta-orchestration/SKILL.md` → "Sub-agent and token budget"): Use sub-agents for file inventories, grep searches, ancestry checks and diff summaries, but keep ownership of specs, verification, and commits — and pass `model` and `effort` explicitly: haiku/low for lookups, sonnet/medium for summaries and prose, opus/medium for judgment; at most 8 per cycle and 3 concurrent; never the main model's tier for fan-out or refuters; never an agent for a read the plan experts answer. Measured 2026-09-11: a 42-agent sweep at the main tier cost 4.48M tokens in 21 minutes. Report the spend in the handoff's `tokens:` line.
 
 ---
@@ -454,7 +453,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
     nothing may be appended or pushed.
 
     **This is the whole separation mechanism, and it is the ONLY one.**
-    `plan_next` / `plan_ready` / `select-work-batch.sh` filter to `unleased`,
+    `plan_next` / `plan_ready` / `select-work-batch.lua` filter to `unleased`,
     and *leased* means exactly `status: in_progress`. Nothing else — not a
     `claim` event, not a lease ID, not a work-queue line — hides a packet from
     another host.
@@ -625,7 +624,7 @@ automates. Canonical: `methodology/distributed-work.yaml` → `cycle_batch_triag
 5.  **The reaper is a backstop for a dead host, not your return path.**
 
     A claim with no event by cycle end is *reclaimable* after **24h** by
-    `scripts/reclaim-stranded-claims.sh` — read the verb: reclaim**able**, not
+    `scripts/lua/reclaim-stranded-claims.lua` — read the verb: reclaim**able**, not
     reclaimed. The TTL is 24h (`TTL_HOURS=24`, "the fleet claim TTL";
     `expire-claims` reports `ttl_hours=24`). **No automation runs either tool:**
     the reaper has no caller outside its own source and fixture, and `build.sh`
@@ -674,7 +673,7 @@ Each host has a primary write scope. You can READ everything; you should normall
 | Host    | Primary write scope |
 |---------|---------------------|
 | Linux   | `crates/tillandsias-{headless,podman,control-wire,core,metrics,logging,vault-client}/`, `scripts/forge-diagnostics-*`, `scripts/distill-*`, `images/`, `openspec/litmus-tests/`, most `plan/issues/` |
-| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos,materialize/macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
+| macOS   | `crates/tillandsias-macos-tray/`, `crates/tillandsias-vm-layer/src/{vz,transport_macos}.rs`, `scripts/install-macos*`, `scripts/build-macos*` |
 | Windows | `crates/tillandsias-windows-tray/`, `crates/tillandsias-vm-layer/src/{wsl,materialize/windows}.rs`, `scripts/install-windows*`, `scripts/tray-diagnose.ps1`, host-shell pty windows files |
 
 Cross-host shared scope (any host may write, but COORDINATE via the ledger first): `crates/tillandsias-control-wire/` (wire format — WIRE_VERSION must not break), `crates/tillandsias-host-shell/`, `methodology/`, `openspec/specs/`, top-level docs.
@@ -943,13 +942,13 @@ git grep -nE '^(<<<<<<<|=======|>>>>>>>)( |$)' && { echo "CONFLICT MARKER PRESEN
 #    shared probe, because the binary is usually not on PATH.
 _yc_plan="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _yc_plan=""
 if command -v tillandsias-policy >/dev/null 2>&1; then
-  yamlcheck() { tillandsias-policy validate-yaml "$1"; }
+  yamlcheck() { tillandsias-policy validate-yaml "${1}"; }
 elif [ -n "$_yc_plan" ]; then
-  yamlcheck() { "$_yc_plan" validate-yaml "$1" >/dev/null; }
+  yamlcheck() { "$_yc_plan" validate-yaml "${1}" >/dev/null; }
 elif command -v yq >/dev/null 2>&1; then
-  yamlcheck() { yq . "$1" >/dev/null; }
+  yamlcheck() { yq . "${1}" >/dev/null; }
 elif command -v ruby >/dev/null 2>&1; then
-  yamlcheck() { ruby -ryaml -e "YAML.load_file('$1')"; }
+  yamlcheck() { ruby -ryaml -e "YAML.load_file('${1}')"; }
 else
   echo "no sanctioned YAML validator available — do NOT substitute python3"; exit 1
 fi
@@ -976,6 +975,27 @@ fine-grained token lacks "Pull requests: write" as of 2026-09-20 — an operator
 ask), push the work ref and send the coordinator its SHA: the relay lane lands
 it exactly as the queue would. Close by order only after the merge is on
 `origin/linux-next`.
+
+**MAKE THE PR GREEDY (operator ruling 2026-12-07, 2684-gycw).** The gate is
+the cost: the queue measured about 4.5 landings an hour, mostly solo gates.
+So:
+
+- **Bundle by shared readers, domain or gate step.** Items that touch the
+  same callers, subsystem or gate step go in ONE PR.
+- **One commit per item, with its own fixture arm.** Add a mutant where the
+  item is a decider.
+- **The PR title names every item**, e.g. `port(2681-k2gh): a + b to Lua
+  (bundle of 2)`.
+- **A tiny PR lands by train only.** Tiny means under 150 changed lines
+  outside `plan/`, or a single-script port. Alone, the queue prints
+  `deferred:tiny-awaiting-train` and never gates it. That is a wait, not a
+  red, and not a reason to close it.
+- **p0/p1 fixes go solo.** Put `p0` or `p1` in the title; the queue exempts
+  them from the tiny rule.
+- **After an eviction, split out only the failing commit.** Keep the rest of
+  the bundle queued.
+
+Canonical: `methodology/multi-host-development.yaml` → `landing_queue.greedy_prs`.
 
 3.  **Durable Ledger Update**: Write a one-line outcome to your host's work-queue ledger (`plan/issues/<host>-next-work-queue-*.md`):
     ```
@@ -1014,7 +1034,7 @@ status `ready`. The packet closes only when every agent named in
 0b. **Emit this cycle's flow record — EVERY cycle, on EVERY host.** Right after
     the metrics run above and before Finalization commits:
     ```bash
-    scripts/cycle-metrics.sh --emit-flow \
+    tillandsias-plan metrics-emit flow \
       host=<this-host> \
       batch_epic=<from select-work-batch `batch: epic=`> \
       batch_seed=<from `batch: seed=`> \
@@ -1040,7 +1060,7 @@ status `ready`. The packet closes only when every agent named in
     gated on a metric nothing feeds either never lifts or lifts because the
     absence reads as calm.
 
-    `scripts/check-cycle-flow-log-fresh.sh` refuses a log that no cycle has fed
+    `scripts/lua/check-cycle-flow-log-fresh.lua` refuses a log that no cycle has fed
     while commits kept landing. It is bound to `litmus:cycle-flow-telemetry-shape`
     rather than to `./build.sh --check`, because every host's log is stale today
     and a blocking gate step would refuse the whole fleet's landings at once.

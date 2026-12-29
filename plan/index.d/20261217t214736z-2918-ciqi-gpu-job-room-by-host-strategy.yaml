@@ -1,0 +1,22 @@
+packets:
+  - packet_id: gpu-job-room-by-host-strategy
+    order: 2918-ciqi
+    status: ready
+    kind: feature
+    priority: p1
+    size: L
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: any
+    capability_tags: [local-experts, local-models, inference-policy-router, gpu]
+    related: [2918-wpqb, 2094-65yz]
+    title: "A GPU job gets room by host strategy: demote placement (more --n-cpu-moe) on discrete VRAM, pause (unload between turns) on unified memory, restore after; context never reduced; a busy fat model is waited for, never replaced"
+    context: |
+      Packet of openspec/changes/resource-aware-agents (design 2918-wpqb). Measure before code: the first task is the probe in tasks.md.
+    next_action: "CUDA demote/restore probe on macuahuitl (coordinator) and unified pause/reload probe on doris; router wait-never-swap with memo."
+    exit_criteria:
+      - "no load request carries a ctx_size below the param_set's, and a job starts only after resources_now shows the room"
+    verifiable_closure: "a broker test plan: a 6 GB job on a 2.1 GB-free discrete host demotes, starts after the read-back, restores"
+    unscoreable: "not yet built; closure is the red-first test named in exit_criteria"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:35Z", host: doris, summary: "packet of 2918-wpqb"}

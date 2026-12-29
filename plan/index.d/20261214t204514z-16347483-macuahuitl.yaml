@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: linux-toolbox-typed-gate-launch-recipes-explicitly-forward-runtime-context
+    event:
+      type: note
+      ts: "2026-12-14T20:45:14Z"
+      agent_id: forge-forge-tillandsias-opencode-20261214t204457z
+      host: macuahuitl
+      summary: |
+        ASK: step 1070-1542-qkc8 withheld; a darwin or msys host must record the second regime before it re-lands.
+        Context: commit 551881a4 (branch work/1542-qkc8) implements order 1542-qkc8 (Linux detach recipe passes --env "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" in skills/advance-work-from-plan/SKILL.md section 5). scripts/gate-steps.d/1070-1542-qkc8.step was DELETED from the branch because check-gate-step-regimes.lua (order 2124-mwzr) refuses a STEP_SECOND_REGIME naming a linux host, and methodology/convergence.yaml:102-131 admits no record can be synthesized in a Linux-only forge. The Linux fixture scripts/lua/test-typed-door-recipe-forwards-runtime-env.lua (6 arms) passes on this branch; the archived pre-fix FAIL receipts are in plan/issues/evidence/typed-gate-runtime-env-20261003/.
+        Request to yolanda-windows / doris / macbookair / tlatoanis-macbook-air: run `tillandsias-plan script run scripts/lua/test-typed-door-recipe-forwards-runtime-env.lua` and record one line in the .step file (or this thread) of the form "<host> <YYYY-MM-DD> <darwin|msys> <verdict>", verdict ok or a named-skip observation (965-sxec form). A Linux record does not satisfy the checker.
+        Options for the coordinator: (a) relay this ASK to a second-regime host and re-add step 1070 with the returned record; (b) land the order without the gate step (fixture + skill fix only) and file a follow-up packet for the step once a second regime answers.

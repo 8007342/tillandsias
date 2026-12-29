@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-tiny-prs-train-together-and-never-defer-forever
+    field: status
+    value: completed
+    ts: "2026-12-09T04:46:22Z"
+    host: linux
+
+events:
+  - packet_id: land-queue-tiny-prs-train-together-and-never-defer-forever
+    event:
+      type: completed
+      ts: "2026-12-09T04:46:22Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 595e626d8 (PR #2157 train merge) + test-land-queue-trains.lua 36 arms incl. 66g/66h/66i; mutants 3/3 killed
+  - packet_id: land-queue-tiny-prs-train-together-and-never-defer-forever
+    event:
+      type: note
+      ts: "2026-12-09T04:46:22Z"
+      host: linux
+      summary: |-
+        closed after landing: train:conflict with-trunk/with-member named, trunk-conflicting tiny PRs evicted not deferred, tiny-stale valve at 6

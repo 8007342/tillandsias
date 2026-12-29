@@ -1,8 +1,13 @@
 # @trace spec:vm-provisioning-lifecycle
+# @tombstone retired:host-shell-cargo-examples-never-existed
+# Never runnable (2357-42x9). The macOS quit drain is pinned by
+# every_quit_route_reaches_the_shared_drain in
+# crates/tillandsias-macos-tray/src/action_host.rs (2737-n8n7).
 name: litmus:vm-shutdown-drains-forges
 spec: vm-provisioning-lifecycle, vm-idiomatic-layer
 # RETIRED (2357-42x9, 2026-11-25): its commands are cargo examples of tillandsias-host-shell, which has none; it ran in no phase.
 phase: retired
+status: retired
 description: >
   Start a forge container inside the VM, then signal shutdown via
   VmShutdownRequest. The forge must die cleanly within 10s, all per-container

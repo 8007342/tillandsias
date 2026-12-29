@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: unreferenced-slow-fixtures-runs-a-deleted-shell-script
+    field: status
+    value: in_progress
+    ts: "2026-12-09T15:54:01Z"
+    host: memo
+events:
+  - packet_id: unreferenced-slow-fixtures-runs-a-deleted-shell-script
+    event: {type: note, ts: "2026-12-09T15:54:01Z", host: memo, summary: "claimed by memo on work/2731-rt75; repoint step 3 at the Lua port and add a missing-script-path arm. Lands after the cut."}

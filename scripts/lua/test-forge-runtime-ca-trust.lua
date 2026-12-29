@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME XDG_RUNTIME_DIR TILLANDSIAS_FORGE_IMAGE
 -- @trace spec:transparent-https-caching, order:1495-p7ek, order:2368-efqj
 --
@@ -16,7 +17,7 @@ local T = fixture.new("forge-runtime-ca-trust")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
 local IMAGE = forge.pick(T)
-if not IMAGE then T:refuse("no-forge-image", "no tillandsias-forge image available (need one build first)") end
+if not IMAGE then T:skip("could-not-run:no-forge-image") end  -- a precondition, not a failed property (2731-sgiu)
 for _, c in ipairs{ "openssl", "gcc", "git", "curl", "ss" } do if not fixture.which(c) then T:refuse("host-command-absent", c) end end
 local W = T:scratch()
 local D = W.abs

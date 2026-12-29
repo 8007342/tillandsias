@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: fifteen-cheatsheets-cite-files-under-the-removed-src-tauri-folder
+    order: 2990-hzcs
+    status: ready
+    kind: documentation
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [docs]
+    related: [2989-qqbi]
+    owned_files: [cheatsheets/, docs/cheatsheets/]
+    title: "Fifteen cheatsheets cite source files under src-tauri, a folder that is no longer in the repo"
+    context: |
+      Counted on trunk by doris, 2026-12-20: five sheets under cheatsheets/ and ten under docs/cheatsheets/ cite files such
+      as src-tauri/src/handlers.rs, init.rs and launch.rs. The folder is gone, so a reader cannot follow them, and some
+      sheets describe behaviour that went with it. Most cites are in logging-levels, trace-enforcement,
+      init-incremental-builds, opencode-web and tray-state-machine.
+      mitm-proxy-design.md is marked retired and may keep its history.
+      windows-tray-dev.md names src-tauri only to say it is gone.
+    next_action: "for each sheet find where the behaviour lives now; correct the cite and the claim, or mark the sheet retired when nothing replaced it"
+    exit_criteria:
+      - "no sheet marked current cites a file under src-tauri as if it exists"
+      - "each replaced cite names a file that exists and holds the behaviour described"
+      - "a sheet whose subject is gone says so at the top"
+    verifiable_closure: "git grep src-tauri over both cheatsheet folders, and git cat-file on each cited path"
+    unscoreable: "documentation only"
+    notes: |
+      size: M
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T04:46:58Z", host: doris, summary: "found while correcting 2989-qqbi"}

@@ -1,0 +1,31 @@
+packets:
+  - packet_id: native-linux-amd-igpu-without-rocminfo-gets-tier-cpu
+    order: 3026-fpsa
+    title: "on native Linux an AMD iGPU with no rocminfo on the host is tier cpu, so /dev/dri is never delivered and every llama.cpp model runs on the CPU"
+    status: ready
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [793-zumy, 3007-avci, 917-zkge]
+    owned_files:
+      - crates/tillandsias-headless/src/main.rs
+    verifiable_closure: "litmus:inference-amd-igpu-vulkan-tier (with a readable /dev/dri render node of an amdgpu device and no rocminfo, the inference run args deliver the render node and the tier is gpu-vulkan; red on today's code)"
+    context: |
+      Measured on yoga 2026-12-21 (Radeon 840M gfx1152, Silverblue, no rocminfo on the host; /dev/kfd and
+      /dev/dri/renderD128 crw-rw-rw-). tillandsias-inference (v56.12.18.1, created 2026-12-20T18:42Z) runs with
+      TILLANDSIAS_INFERENCE_TIER=cpu, has /dev/accel/accel0 but no /dev/dri, and Lemonade refuses
+      llamacpp_backend=vulkan: "'llamacpp.backend' must be one of: auto, cpu"; a load reports device cpu.
+      Cause (source): detect_inference_tier() (main.rs) answers gpu-cuda (nvidia-smi), gpu-rocm (rocminfo) or cpu;
+      the only gpu-vulkan path is wsl2_vulkan_opt_in_tier, which requires /dev/dxg. A host must not need ROCm
+      userspace to use the Vulkan lane (917-zkge ships vulkan in the image; SLOT-4 says Vulkan needs no vendor stack).
+      Cost, measured (Qwen3-1.7B, 4.1k-token prompt, 128 decode, no other load): CPU Q4_0 TTFT 22.2-23.8 s,
+      decode 24.0-24.8 tok/s; NPU (FLM) TTFT 3.5-3.7 s, decode 35.4-35.7 tok/s.
+      Decide in the row whether gpu-vulkan on native AMD is detected or opt-in: on WSL2 small models decoded
+      slower on the iGPU (793-a8e7), so measure a small and a mid model before making it the default.
+    exit_criteria:
+      - "on today's code an amdgpu render node with no rocminfo yields tier cpu and no /dev/dri in the run args (the test is red)"
+      - "after the fix it yields the Vulkan lane with the render node delivered, and Lemonade accepts llamacpp_backend=vulkan on yoga"
+      - "Qwen3-1.7B and one mid model measured on yoga's iGPU vs CPU in the regime above, recorded on the row"
+    events:
+    - {type: filed, ts: "2026-12-21T05:55:02Z", host: yoga, summary: "found while measuring NPU vs iGPU for macuahuitl-fedora"}

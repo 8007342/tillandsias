@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-installer-calls-wsl-in-a-form-powershell-5-1-aborts-on-any-stderr-line
+    field: next_action
+    value: |-
+      send the five calls through cmd /c as the installer's other calls do, or through one helper that relaxes the preference; keep each exit code
+
+      MEASURED by doris, 2026-12-19, WSL 3.0.5.0: wsl.exe wrote 0 bytes to stderr for --status, --list --quiet, --list --running --quiet, --version, an unknown option and a missing distro; its errors go to stdout. So the fault is latent there. --install, --unregister and --shutdown were not run. All five calls go through cmd.exe on work/2982-kvdj. Close it once that lands.
+    ts: "2026-12-19T20:52:30Z"
+    host: doris

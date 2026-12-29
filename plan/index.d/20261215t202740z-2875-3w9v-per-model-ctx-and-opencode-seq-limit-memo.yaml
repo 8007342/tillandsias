@@ -1,0 +1,28 @@
+packets:
+  - packet_id: linux-cuda-per-model-ctx-and-opencode-per-sequence-limit
+    order: 2875-3w9v
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [inference, lemonade, opencode, router, linux]
+    related: [2657-2i7f, 2765-6kud, 2722-eyvg]
+    title: "linux-cuda: Qwen4 at 131072 and Qwen3-4B at 32768 made durable; OpenCode limit.context per model = what one sequence of a --kv-unified -np pool gets"
+    context: |
+      operator-requested 2026-12-15; coordinator-measured. On macuahuitl (A5000, 24.5 GB) via lemond /api/v1/load:
+      Qwen4-35B-A3B q8 KV --kv-unified --parallel 4 ctx 65536 -> 131072 cost ~+1.25 GB; 196608 took 12.1 GB and
+      evicted the embedder, so 131072 is the ceiling. Resident: Qwen4 131072, Qwen3-4B 32768 (was 65536, ~2.6 GB
+      freed), Embed-4B 8192; 22.3 of 24.5 GB. The tray's role preload re-loaded the 4B at the profile default 65536
+      after an eviction, and every lemonade-router model advertises a flat 65536 to OpenCode whatever the server holds.
+    next_action: "Per-model ctx in roles param_sets honoured by lane, tray preload and router; per-sequence limit.context in /v1/limits and the static fallback; check-lane-param-sets per-model arms; router seq-limit fixtures."
+    exit_criteria:
+      - "local-models-roles.json linux-cuda and lemonade-lane.sh agree: Qwen4 131072, Qwen3-4B 32768, Embed-4B 8192 (check-lane-param-sets green, with a mismatch negative control)"
+      - "the host role preload loads each chat model at its own param_set ctx_size, not the profile chat_ctx_size"
+      - "opencode.json limit.context per model is the per-sequence share (fixtures: unified vs not, np 1/2/4, missing ctx falls back; flat 65536 caught)"
+      - "live on macuahuitl: opencode.json limits per model; the 4B stays at 32768 across an eviction and reconcile"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus router-seq-limit (scripts/lua/test-router-seq-limit.lua) lands in the fix commit; litmus:router-decision-span already scores the lane/roles agreement"
+    events:
+    - {type: filed, ts: "2026-12-15T20:27:40Z", host: memo, summary: "operator-requested 2026-12-15; coordinator-measured"}
+    - {type: claim, ts: "2026-12-15T20:27:40Z", host: memo, summary: "claimed by memo at filing (over-wip: operator-requested)"}

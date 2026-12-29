@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-decision-span-and-param-set-trace
+    field: status
+    value: completed
+    ts: "2026-12-09T13:36:37Z"
+    host: linux
+
+events:
+  - packet_id: router-decision-span-and-param-set-trace
+    event:
+      type: completed
+      ts: "2026-12-09T13:36:37Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: PR #2178 merged at 2bfc9bb04d0b9bdeca19a6bc506f540d1d418354. Router emits router.decision per turn (A1), curated schema refuses prompt/unknown fields (A2), param_set ids + check-lane-param-sets.lua catch role-map/lane drift (A3). /v1/delegate spans follow up in 2724-v2qd.

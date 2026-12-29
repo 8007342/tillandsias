@@ -1,8 +1,7 @@
 //! materialize-cli — CI-friendly front-end for `tillandsias-vm-layer::
 //! materialize::Materializer`. Drives the recipe-publish workflow:
-//! recipe + manifest + arch → rootfs `.tar`. Per-OS converters
-//! (`materialize::macos::tar_to_vfr_img`, `materialize::wsl::
-//! tar_to_wsl_import`) wrap the `.tar` separately.
+//! recipe + manifest + arch → rootfs `.tar`. The WSL converter
+//! (`materialize::wsl::tar_to_wsl_import`) wraps the `.tar` separately.
 //!
 //! Usage:
 //!

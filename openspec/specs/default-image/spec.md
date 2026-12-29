@@ -793,12 +793,13 @@ theater without weakening security.
 ### Requirement: Forge validation profile is non-destructive and machine-readable
 <!-- req-id: 8b784ea7 -->
 
-The repository SHALL provide `scripts/forge-validate.sh` as the maximal safe
+The repository SHALL provide `scripts/lua/forge-validate.lua` as the maximal safe
 validation profile for agents running inside a forge. It SHALL check the push
 credential prerequisites, a client-to-origin dry-run push route, the workspace build,
 the complete headless forge test target, forge service health, and local-build
 e2e eligibility without performing a destructive reset. Each check SHALL emit
-exactly one stable `PASS`, `SKIP`, or `FAIL` row, followed by a `SUMMARY` row.
+exactly one stable `PASS`, `SKIP`, or `FAIL` row, followed by a `SUMMARY` row
+and the runner's verdict line.
 The command SHALL exit non-zero if and only if at least one check fails. Service
 health SHALL cover the enclave proxy, Git mirror, inference service, Vault, and
 outbound HTTPS when executed in a forge; non-forge hosts SHALL report that check

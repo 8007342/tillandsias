@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: local-models-lane-accepts-a-first-prompt
+    event:
+      type: verified
+      ts: "2026-12-12T19:20:50Z"
+      agent_id: windows-yolanda-claude-20261212t192051z
+      host: windows
+      summary: |-
+        Exit criterion 2 confirmed by doris on a live Local Models forge: the 35B model was in_use during the --prompt run (relayed by macuahuitl-fedora). Closes the gap recorded in the completion evidence; row stays completed.

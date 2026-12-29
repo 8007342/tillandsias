@@ -1,0 +1,35 @@
+# @trace spec:forge-environment-discoverability
+# @trace order:2886-v3eh
+#
+# Operator 2026-12-16 (Local Experts everywhere), targeted queries: "exactly
+# this one, full detail". macuahuitl's trial got 8 hits and ~6000 chars where
+# the first hit was exact. Red on linux-next before 2886-v3eh (3/3 arms failed;
+# the old binary even exited 0 on --mode fuzzy, folding the flag into the
+# question).
+name: litmus:experts-retrieve-exact-mode
+spec: forge-environment-discoverability
+phase: pre-build
+description: experts_retrieve advertises mode=exact|survey, max_results 1..8 and expand=section|chunk with a description telling agents when to use exact; bad values are typed unsupported refusals over MCP and exit 2 on the CLI; the binary reports the experts-retrieve-exact capability. Selection (one section in full, ambiguous with at most 3 names, below-floor ignored) is pinned by the pipeline.rs exact_* unit tests.
+severity: medium
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) built from this tree; bash; no index or embedder needed
+
+critical_path:
+  - step: "the targeted-query surfaces are advertised, validated and reported"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-experts-retrieve-exact-mode.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:experts-retrieve-exact-mode:3 arms"
+
+observability:
+  traces:
+    - "@trace spec:forge-environment-discoverability"
+  expected_log: "three arms: SCHEMA, REFUSE, CLI"
+  log_fields:
+    spec: "forge-environment-discoverability"
+    test: "experts-retrieve-exact-mode"
+
+rollback:
+  on_failure: "read the FAIL lines; the MCP side is experts_retrieve_envelope and the experts_retrieve schema in images/default/config-overlay/mcp/forge-plan.sh, the CLI is experts-retrieve in crates/tillandsias-plan/src/main.rs, selection is exact_pick/exact_text in pipeline.rs"
+  command: "grep -n 'experts-retrieve-exact\\|2886-v3eh' images/default/config-overlay/mcp/forge-plan.sh crates/tillandsias-plan/src/main.rs crates/tillandsias-plan/capabilities.txt"

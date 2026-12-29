@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_INFERENCE_ENDPOINT TILLANDSIAS_INFERENCE_MODEL HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy
 -- @trace order:1584-ik5v
 --
@@ -20,9 +21,9 @@
 -- variables curl honours are forwarded explicitly; without them a forge whose
 -- endpoint is reached through its proxy would answer differently from the .sh.
 
-local ENDPOINT = env.get("TILLANDSIAS_INFERENCE_ENDPOINT") or "http://127.0.0.1:11434"
+local ENDPOINT = env.get("TILLANDSIAS_INFERENCE_ENDPOINT") or "http://localhost:11434"
 local MODEL = env.get("TILLANDSIAS_INFERENCE_MODEL") or "qwen2.5:0.5b"
-if ENDPOINT == "" then ENDPOINT = "http://127.0.0.1:11434" end
+if ENDPOINT == "" then ENDPOINT = "http://localhost:11434" end
 if MODEL == "" then MODEL = "qwen2.5:0.5b" end
 
 local PROXY = {}

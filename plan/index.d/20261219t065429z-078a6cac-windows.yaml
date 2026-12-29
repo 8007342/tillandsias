@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: batch-file-arguments-always-take-the-batch-escaping
+    field: status
+    value: completed
+    ts: "2026-12-19T06:54:29Z"
+    host: windows
+
+events:
+  - packet_id: batch-file-arguments-always-take-the-batch-escaping
+    event:
+      type: completed
+      ts: "2026-12-19T06:54:29Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 10f9d4f71 a_batch_file_gets_hostile_arguments_whole_or_not_at_all ok
+  - packet_id: batch-file-arguments-always-take-the-batch-escaping
+    event:
+      type: note
+      ts: "2026-12-19T06:54:29Z"
+      host: windows
+      summary: |-
+        On doris the test ran a planted command before the fix and none after it.

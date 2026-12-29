@@ -1,0 +1,32 @@
+# @trace order:3100-imgw (web-studio-lanes change, not yet archived; rebind to web-studio-lane when archived)
+# Podman gives an empty volume's root to the user of each container that mounts
+# it, so a studio (uid 1001) that started beside a running forge (uid 1000)
+# took the scratch root from it. A new root is mode 0777 and not empty.
+name: litmus:lane-scratch-volume-is-writable-by-the-forge
+spec: local-web-preview
+phase: pre-build
+description: "a new imagegen or audio scratch volume is opened to every container of its lane and holds a mark, so podman leaves its owner and mode alone when a studio mounts it"
+severity: high
+size: quick
+
+preconditions:
+  - cargo can build the tillandsias bin with --features tray,listen-vsock
+
+critical_path:
+  - step: "the scratch root gets mode 0777 and a mark file, once, and a failed inspect does not stop the lane"
+    command: "out=$(cargo test -q --bin tillandsias --features tray,listen-vsock -- a_new_lane_volume_is_open_to_the_forge_and_the_studio 2>&1); grep -E 'test result' <<<\"$out\""
+    timeout_ms: 900000
+    expected_behavior: "test result: ok. 1 passed"
+
+observability:
+  traces:
+    - "@trace order:3100-imgw"
+  expected_log: "test result: ok. 1 passed"
+  log_fields:
+    spec: "local-web-preview"
+    test: "lane-scratch-volume-is-writable-by-the-forge"
+    artifact: "crates/tillandsias-headless/src/imagegen_tool.rs + audio_studio.rs"
+
+rollback:
+  on_failure: "read imagegen_tool::open_lane_volume; check the volume's root with podman unshare stat"
+  command: "grep -n open_lane_volume crates/tillandsias-headless/src/imagegen_tool.rs crates/tillandsias-headless/src/audio_studio.rs"

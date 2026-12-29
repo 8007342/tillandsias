@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: freshness-inventory-counts-lua
+    field: status
+    value: implemented
+    ts: "2026-12-17T04:52:58Z"
+    host: yoga
+
+events:
+  - packet_id: freshness-inventory-counts-lua
+    event:
+      type: progress
+      ts: "2026-12-17T04:52:58Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2498 head 7e4c04b73, 1327 Lua files counted, 53 stamps kept, coverage 2.7 to 1.6 percent reported as denominator_delta, fixture 32 arms

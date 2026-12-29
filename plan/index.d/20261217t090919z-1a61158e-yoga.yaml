@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: port-claim-ledger-node-to-lua
+    field: status
+    value: implemented
+    ts: "2026-12-17T09:09:19Z"
+    host: yoga
+
+events:
+  - packet_id: port-claim-ledger-node-to-lua
+    event:
+      type: progress
+      ts: "2026-12-17T09:09:19Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2506 head d230c9998, 16 bound litmuses green, preflight refused=0

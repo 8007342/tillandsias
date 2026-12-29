@@ -15,14 +15,14 @@
 //!   2. binds a unix socket under /run/tillandsias/lemonade/<forge>/ (tmpfs,
 //!      0700), which only this process accepts on;
 //!   3. starts `tillandsias-lemonade-fwd-<forge>` with `--network
-//!      container:<forge>`: socat on 127.0.0.1:13305 INSIDE the forge's own
+//!      container:<forge>`: socat on localhost:13305 INSIDE the forge's own
 //!      network namespace, relaying to that socket, which is mounted into this
 //!      forwarder only.
 //!
 //! A sibling forge has its own loopback and never sees the socket, so it
 //! cannot reach another forge's listener. The credential is held by neither
 //! the forge nor the forwarder: this process attaches it at pairing time.
-//! Forges address the relay as `http://127.0.0.1:13305` (already NO_PROXY).
+//! Forges address the relay as `http://localhost:13305` (already NO_PROXY).
 //!
 //! DORMANT until a tray has dialed: [`armed`] turns true on the first tray
 //! connection that passes the handshake, which only a tray started with
@@ -50,6 +50,11 @@ pub(crate) const LANE_ROOT: &str = "/run/tillandsias/lemonade";
 const FORWARDER_MOUNT: &str = "/relay";
 /// The port forges connect to, on their own loopback.
 pub(crate) const FORGE_LOOPBACK_PORT: u16 = 13305;
+/// The name forges use for the relay, and the name the forwarder binds. The
+/// forwarder shares the forge's netns, so this is the forge's own loopback.
+/// The listener is IPv4 (`TCP4-LISTEN`); a client that tries `::1` first is
+/// refused and falls back to the IPv4 address. Names, never a numeric literal.
+pub(crate) const FORGE_LOOPBACK_HOST: &str = "localhost";
 
 static ARMED: AtomicBool = AtomicBool::new(false);
 
@@ -112,9 +117,67 @@ pub(crate) const ENCLAVE_LEMONADE_URL: &str = "http://inference:13305/api/v1";
 /// one: Local Experts then refuses with a named cause instead of probing it.
 pub(crate) fn forge_lemonade_url() -> Option<&'static str> {
     forge_lemonade_url_for(
-        armed() || relay_announced(),
+        armed() || relay_announced() || host_relay_live(),
         crate::local_inference_disabled(),
     )
+}
+
+/// ORDER 2609-kncz (task 2.3): the Linux host relay serves this host's
+/// Lemonade (host mode: the opt-in plus a loopback `/health` answer). Always
+/// false off Linux and on a VM guest, which use the tray's relay instead.
+pub(crate) fn host_relay_live() -> bool {
+    // 2697-2ysz: a test drives the real forge-arg builders in host mode (or
+    // out of it) on this thread without a live Lemonade.
+    #[cfg(test)]
+    if let Some(on) = TEST_HOST_RELAY.with(std::cell::Cell::get) {
+        return on;
+    }
+    #[cfg(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    ))]
+    {
+        matches!(
+            crate::lemonade_host::cached_host_mode(),
+            crate::lemonade_host::HostMode::On(_)
+        )
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        feature = "host-services",
+        not(feature = "listen-vsock")
+    )))]
+    {
+        false
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_HOST_RELAY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// 2697-2ysz: forces [`host_relay_live`] on this thread until the guard drops.
+#[cfg(test)]
+pub(crate) struct HostRelayForTest(Option<bool>);
+
+#[cfg(test)]
+pub(crate) fn force_host_relay_for_test(on: bool) -> HostRelayForTest {
+    HostRelayForTest(TEST_HOST_RELAY.with(|c| c.replace(Some(on))))
+}
+
+#[cfg(test)]
+impl Drop for HostRelayForTest {
+    fn drop(&mut self) {
+        TEST_HOST_RELAY.with(|c| c.set(self.0));
+    }
+}
+
+/// Whether a forge launched now gets the relay env: a tray armed the guest's
+/// relay, or this Linux host is in host mode (2609-kncz 2.3).
+pub(crate) fn relay_env_live() -> bool {
+    armed() || host_relay_live()
 }
 
 pub(crate) fn forge_lemonade_url_for(
@@ -137,10 +200,70 @@ pub(crate) fn lemonade_relay_forge_env(armed: bool) -> Vec<(&'static str, String
     vec![
         (
             "TILLANDSIAS_LEMONADE_URL",
-            format!("http://127.0.0.1:{FORGE_LOOPBACK_PORT}/api/v1"),
+            format!("http://{FORGE_LOOPBACK_HOST}:{FORGE_LOOPBACK_PORT}/api/v1"),
         ),
         ("TILLANDSIAS_LEMONADE_TRANSPORT", "relay".to_string()),
     ]
+}
+
+/// ORDER 2764-kezp: the variable that tells a forge WHY it has no Lemonade,
+/// read by images/default/lib-embed-endpoint.sh. Typed, for agents.
+pub(crate) const LEMONADE_UNAVAILABLE_ENV: &str = "TILLANDSIAS_LEMONADE_UNAVAILABLE";
+
+/// ORDER 2764-kezp: the whole Lemonade env a forge gets. With the relay live,
+/// the relay env (2562-lxwr). Without it, on a VM guest (macOS, Windows), the
+/// typed reason `relay-off`: the guest has no local inference of its own, so
+/// an un-armed relay is the whole story, and the forge's embed refusal must
+/// say so instead of naming an ollama service that does not exist there. A
+/// Linux host (no guest marker) gets nothing new.
+pub(crate) fn forge_lemonade_env_for(
+    relay_live: bool,
+    vm_guest: bool,
+    host_reason: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    if relay_live {
+        return lemonade_relay_forge_env(true);
+    }
+    if vm_guest {
+        // The tray's word on its host (LemonadeHostState), else relay-off:
+        // with no relay armed, that much is known without asking.
+        let reason = host_reason.unwrap_or("relay-off");
+        return vec![(LEMONADE_UNAVAILABLE_ENV, reason.to_string())];
+    }
+    Vec::new()
+}
+
+/// The reasons a tray may report (2764-kezp); lib-embed-endpoint.sh maps each
+/// to a remedy. Anything else is ignored, so a forge never carries free text
+/// from the wire.
+pub(crate) const HOST_REASONS: [&str; 3] = [
+    "relay-off",
+    "lemonade-not-running",
+    "lemonade-not-installed",
+];
+
+static HOST_REASON: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Record the tray's `LemonadeHostState` reason; an unknown value is ignored.
+pub(crate) fn note_host_reason(reason: &str) {
+    if let Some(known) = HOST_REASONS.iter().find(|r| **r == reason) {
+        *HOST_REASON.lock().unwrap_or_else(|e| e.into_inner()) = Some(known);
+    } else {
+        eprintln!("[tillandsias] lemonade host state: ignored unknown reason {reason:?}");
+    }
+}
+
+fn host_reason() -> Option<&'static str> {
+    *HOST_REASON.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// [`forge_lemonade_env_for`] over this process's state.
+pub(crate) fn forge_lemonade_env() -> Vec<(&'static str, String)> {
+    forge_lemonade_env_for(
+        relay_env_live(),
+        marker_present(std::path::Path::new(STATE_DIR), VM_GUEST_MARKER),
+        host_reason(),
+    )
 }
 
 static ANNOUNCED: AtomicBool = AtomicBool::new(false);
@@ -249,7 +372,7 @@ pub(crate) fn lane_dir(forge: &str) -> std::path::PathBuf {
 /// `podman run` args for one forge's forwarder.
 ///
 /// `--network container:<forge>` puts the listener in the forge's own netns,
-/// bound to 127.0.0.1, so no other container can reach it. No alias, no
+/// bound to its loopback by name ([`FORGE_LOOPBACK_HOST`]), so no other container can reach it. No alias, no
 /// published port, no vsock (so no custom seccomp: the default profile and
 /// the full hardening envelope apply).
 pub(crate) fn build_forwarder_args(image: &str, forge: &str, dir: &std::path::Path) -> Vec<String> {
@@ -273,7 +396,7 @@ pub(crate) fn build_forwarder_args(image: &str, forge: &str, dir: &std::path::Pa
         "--entrypoint".into(),
         "socat".into(),
         image.into(),
-        format!("TCP-LISTEN:{FORGE_LOOPBACK_PORT},bind=127.0.0.1,fork,reuseaddr"),
+        format!("TCP4-LISTEN:{FORGE_LOOPBACK_PORT},bind={FORGE_LOOPBACK_HOST},fork,reuseaddr"),
         format!("UNIX-CONNECT:{FORWARDER_MOUNT}/relay.sock"),
     ]
 }
@@ -362,28 +485,49 @@ impl<S> Claim<S> {
     }
 }
 
+/// Consecutive queue timeouts on one lane (2760-ehdr): each one advises a
+/// longer wait (10, 20, 40, then 60 s); a paired request resets it.
+pub(crate) type Strikes = std::sync::Arc<std::sync::atomic::AtomicU32>;
+
+/// The 503 a queue-timed-out forge request receives. The token stays the
+/// body's first line (lib-local-models.sh globs it); the wait advice and a
+/// `Retry-After` follow it (2755-8jmx), so an agent backs off instead of
+/// retrying every few seconds.
+pub(crate) fn queue_timeout_response(asked: u32) -> String {
+    let wait_s = tillandsias_browser_mcp::server::preparing_retry_after_s(asked);
+    let advice = tillandsias_browser_mcp::server::wait_advice(wait_s, "the local model");
+    let body = format!("{QUEUE_TIMEOUT_REFUSAL}\n{advice}\n");
+    format!(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n\
+         Retry-After: {wait_s}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 /// Answer `claim` with the named 503 if nobody has taken it after `after`.
 pub(crate) fn arm_queue_timeout<S>(
     claim: Claim<S>,
     after: std::time::Duration,
     lane: String,
+    strikes: Strikes,
 ) -> tokio::task::JoinHandle<()>
 where
     S: AsyncWrite + Unpin + Send + 'static,
 {
+    use std::sync::atomic::Ordering;
     tokio::spawn(async move {
         tokio::time::sleep(after).await;
         let Some(mut stream) = claim.take().await else {
+            strikes.store(0, Ordering::Relaxed);
             return;
         };
         use tokio::io::AsyncWriteExt;
-        eprintln!("[tillandsias] lemonade lane {lane}: {QUEUE_TIMEOUT_REFUSAL} after {after:?}");
-        let body = format!("{QUEUE_TIMEOUT_REFUSAL}\n");
-        let resp = format!(
-            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
+        let asked = strikes.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "[tillandsias] lemonade lane {lane}: {QUEUE_TIMEOUT_REFUSAL} after {after:?} (timeout {})",
+            asked + 1
         );
+        let resp = queue_timeout_response(asked);
         let _ = stream.write_all(resp.as_bytes()).await;
         let _ = stream.shutdown().await;
     })
@@ -533,10 +677,11 @@ mod runtime {
             }
         };
         let lane = forge.to_string();
+        let strikes = Strikes::default();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let claim = Claim::new(stream);
-                arm_queue_timeout(claim.clone(), QUEUE_TIMEOUT, lane.clone());
+                arm_queue_timeout(claim.clone(), QUEUE_TIMEOUT, lane.clone(), strikes.clone());
                 let _ = queue()
                     .0
                     .send(Pending {
@@ -558,7 +703,7 @@ mod runtime {
             .await
         {
             Ok(_) => eprintln!(
-                "[tillandsias] lemonade lane armed for {forge}: 127.0.0.1:{FORGE_LOOPBACK_PORT} \
+                "[tillandsias] lemonade lane armed for {forge}: {FORGE_LOOPBACK_HOST}:{FORGE_LOOPBACK_PORT} \
                  in its own netns, credential minted"
             ),
             Err(e) => eprintln!("[tillandsias] lemonade forwarder for {forge} failed: {e}"),
@@ -669,7 +814,7 @@ mod tests {
         assert_eq!(args[net + 1], "container:tillandsias-p-forge");
         assert!(!args.iter().any(|a| a == "--network-alias"), "{args:?}");
         assert!(!args.iter().any(|a| a.starts_with("-p") || a == "--publish"));
-        assert!(args.contains(&"TCP-LISTEN:13305,bind=127.0.0.1,fork,reuseaddr".to_string()));
+        assert!(args.contains(&"TCP4-LISTEN:13305,bind=localhost,fork,reuseaddr".to_string()));
         assert!(args.contains(&"UNIX-CONNECT:/relay/relay.sock".to_string()));
         // No credential anywhere in the forwarder's argv or env.
         assert!(
@@ -755,6 +900,43 @@ mod tests {
         assert_eq!(classify_event("start", &exact, true), LaneEvent::Arm);
     }
 
+    /// 2764-kezp: a VM guest with no armed relay tells its forge why; a live
+    /// relay gives the relay env and no reason; a Linux host is unchanged.
+    #[test]
+    fn a_vm_guest_without_the_relay_tells_its_forge_relay_off() {
+        assert_eq!(
+            forge_lemonade_env_for(false, true, None),
+            vec![(LEMONADE_UNAVAILABLE_ENV, "relay-off".to_string())]
+        );
+        let live = forge_lemonade_env_for(true, true, Some("lemonade-not-running"));
+        assert_eq!(live, lemonade_relay_forge_env(true));
+        assert!(live.iter().all(|(k, _)| *k != LEMONADE_UNAVAILABLE_ENV));
+        assert!(
+            forge_lemonade_env_for(false, false, Some("lemonade-not-running")).is_empty(),
+            "a Linux host's forge env is unchanged"
+        );
+    }
+
+    /// 2764-kezp: the tray's reported reason reaches the forge; an unknown
+    /// value from the wire is ignored and never reaches a forge's env.
+    #[test]
+    fn the_trays_host_reason_reaches_the_forge_and_free_text_does_not() {
+        for r in HOST_REASONS {
+            assert_eq!(
+                forge_lemonade_env_for(false, true, Some(r)),
+                vec![(LEMONADE_UNAVAILABLE_ENV, r.to_string())]
+            );
+        }
+        note_host_reason("lemonade-not-installed");
+        assert_eq!(host_reason(), Some("lemonade-not-installed"));
+        note_host_reason("$(rm -rf /)");
+        assert_eq!(
+            host_reason(),
+            Some("lemonade-not-installed"),
+            "an unknown value changes nothing"
+        );
+    }
+
     /// 2456-lrly round 3: a forge request nobody pairs within the queue
     /// timeout gets a named 503, never an unbounded wait.
     #[tokio::test]
@@ -766,6 +948,7 @@ mod tests {
             claim.clone(),
             std::time::Duration::from_millis(50),
             "tillandsias-p-forge".into(),
+            Strikes::default(),
         );
         let mut got = Vec::new();
         tokio::time::timeout(
@@ -777,15 +960,78 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(got).unwrap();
         assert!(text.starts_with("HTTP/1.1 503 "), "{text}");
+        let body = text.split("\r\n\r\n").nth(1).unwrap();
         assert!(
-            text.ends_with("refused:lemonade-relay:queue-timeout\n"),
-            "{text}"
+            body.starts_with("refused:lemonade-relay:queue-timeout\n"),
+            "the token stays the first line: {text}"
         );
+        assert!(text.contains("\r\nRetry-After: 10\r\n"), "{text}");
+        assert!(body.contains("wait at least 10 s"), "{text}");
         timer.await.unwrap();
         assert!(
             claim.take().await.is_none(),
             "a timed-out request is never paired"
         );
+    }
+
+    /// 2760-ehdr: repeated timeouts on one lane advise a growing wait,
+    /// capped at 60 s, and a paired request resets it. An agent that obeys
+    /// the advice through a 10-minute cold start makes at most 13 calls; one
+    /// that retried every 2 s would make 300.
+    #[tokio::test]
+    async fn repeated_queue_timeouts_advise_a_growing_wait_and_pairing_resets_it() {
+        let strikes = Strikes::default();
+        let mut waits = Vec::new();
+        for _ in 0..5 {
+            let (mut forge, relay_side) = tokio::io::duplex(4096);
+            let claim = Claim::new(relay_side);
+            arm_queue_timeout(
+                claim,
+                std::time::Duration::from_millis(1),
+                "l".into(),
+                strikes.clone(),
+            )
+            .await
+            .unwrap();
+            let mut got = Vec::new();
+            forge.read_to_end(&mut got).await.unwrap();
+            let text = String::from_utf8(got).unwrap();
+            let w: u64 = text
+                .split("Retry-After: ")
+                .nth(1)
+                .unwrap()
+                .split('\r')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(text.contains(&format!("wait at least {w} s")), "{text}");
+            waits.push(w);
+        }
+        assert_eq!(waits, vec![10, 20, 40, 60, 60]);
+        let (mut calls, mut t, mut asked) = (0u32, 0u64, 0u32);
+        while t < 600 {
+            calls += 1;
+            t += 60 + tillandsias_browser_mcp::server::preparing_retry_after_s(asked);
+            asked += 1;
+        }
+        assert!(calls <= 13, "{calls} calls in a 10-minute cold start");
+        let (_forge, relay_side) = tokio::io::duplex(4096);
+        let claim = Claim::new(relay_side);
+        let timer = arm_queue_timeout(
+            claim.clone(),
+            std::time::Duration::from_millis(50),
+            "l".into(),
+            strikes.clone(),
+        );
+        let _paired = claim.take().await.unwrap();
+        timer.await.unwrap();
+        assert_eq!(
+            strikes.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "pairing resets the wait"
+        );
+        assert!(queue_timeout_response(0).contains("Retry-After: 10\r\n"));
     }
 
     /// The pairing claims first: the timer then writes nothing.
@@ -797,6 +1043,7 @@ mod tests {
             claim.clone(),
             std::time::Duration::from_millis(50),
             "tillandsias-p-forge".into(),
+            Strikes::default(),
         );
         let paired = claim.take().await.expect("pairing takes it first");
         timer.await.unwrap();
@@ -892,8 +1139,38 @@ mod tests {
         let env = lemonade_relay_forge_env(true);
         assert!(env.contains(&(
             "TILLANDSIAS_LEMONADE_URL",
-            "http://127.0.0.1:13305/api/v1".to_string()
+            "http://localhost:13305/api/v1".to_string()
         )));
         assert!(env.contains(&("TILLANDSIAS_LEMONADE_TRANSPORT", "relay".to_string())));
+    }
+
+    /// 2718-nexe: the forge env names its relay host and never carries a
+    /// numeric loopback literal, and that name is the one the forwarder binds
+    /// (the forwarder shares the forge's netns, so the forge's `localhost` is
+    /// the forwarder's listener).
+    #[test]
+    fn forge_relay_url_names_the_host_the_forwarder_binds() {
+        let env = lemonade_relay_forge_env(true);
+        let url = &env
+            .iter()
+            .find(|(k, _)| *k == "TILLANDSIAS_LEMONADE_URL")
+            .expect("armed env carries the relay URL")
+            .1;
+        assert!(
+            !url.contains("127.0.0.1") && !url.contains("[::1]"),
+            "{url}"
+        );
+        let host = url
+            .strip_prefix("http://")
+            .and_then(|r| r.split(':').next())
+            .expect("http://<host>:<port>");
+        assert_eq!(host, FORGE_LOOPBACK_HOST);
+        let args = build_forwarder_args("img:v1", "f", std::path::Path::new("/x"));
+        let listen = args
+            .iter()
+            .find(|a| a.contains("-LISTEN:"))
+            .expect("socat listen address");
+        assert!(listen.contains(&format!("bind={host},")), "{listen}");
+        assert!(!listen.contains("127.0.0.1"), "{listen}");
     }
 }

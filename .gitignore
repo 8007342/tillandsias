@@ -66,6 +66,7 @@ images/router/.sidecar.stamp
 # its evaluation stamp. Build artifacts of the same class.
 images/default/policy-bin/tillandsias-plan
 images/default/policy-bin/.stamp
+images/default/policy-bin/source-commit
 
 # cheatsheet-sources: TOMBSTONED by cheatsheets-license-tiered (replaced by
 # image-baked /opt/cheatsheet-sources/ + per-project pull cache). The whole

@@ -1,0 +1,34 @@
+# @trace spec:inference-policy-router
+# @trace order:2765-6kud
+#
+# Operator live session 2026-12-10: a 42,999-token prompt was estimated at
+# ~70,216 (ceil(chars/3)+2048) and refused against a 65536 context, and OpenCode
+# carried no limit for any lemonade model, so it never compacted. Red on
+# linux-next 7bdf71907: 12 of 14 arms fail (the two controls pass).
+name: litmus:router-turn-count
+spec: inference-policy-router
+phase: pre-build
+description: "The router counts a turn by the server's /tokenize, else chars per token from this session's last usage.prompt_tokens, else ceil(chars/3), and never refuses on the bare estimate: an uncertain turn goes to the widest capable model and the server judges. An over-limit turn (exact count, or a server overflow including a shared --kv-unified pool's 'Context size has been exceeded.') is HTTP 400 with error.code context_length_exceeded advising /compact. opencode_router_limits writes limit.context and limit.output on every lemonade and lemonade-router model, live from the router's /v1/limits, else static from the role map."
+severity: high
+size: instant
+
+preconditions:
+  - node on PATH (every arm is live); the plan binary (resolve_plan_binary) and bash; a stub Lemonade reached by name on localhost, no network
+
+critical_path:
+  - step: "count, never refuse on an estimate, typed 400 overflow, OpenCode limits"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-turn-count.lua 2>&1"
+    timeout_ms: 240000
+    expected_behavior: "ok:router-turn-count:"
+
+observability:
+  traces:
+    - "@trace spec:inference-policy-router"
+  expected_log: "arms ROUTES, OVER (a, b), DENSE (a, b), COMPACT, LIMITS (live, static), POOL, COMPACT-AT (a-c, control d), CONTROL"
+  log_fields:
+    spec: "inference-policy-router"
+    test: "router-turn-count"
+
+rollback:
+  on_failure: "read the FAIL lines; the code is countTurn(), overflowReply() and limits() in images/default/opencode-router.mjs and opencode_router_limits in images/default/lib-local-models.sh"
+  command: "grep -nE 'countTurn|overflowReply|OVERFLOW|async function limits' images/default/opencode-router.mjs"

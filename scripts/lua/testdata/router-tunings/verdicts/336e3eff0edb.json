@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "exp": "np4-kvu-fixture",
+  "verdict": "promote",
+  "reason": "ci-excludes-zero",
+  "scope": "host",
+  "control_param_set": "ps-ctrl0001",
+  "treatment_param_set": "ps-treat001",
+  "diff": -12.25,
+  "ci_lo": -20.5,
+  "ci_hi": -4.0,
+  "n_control": 31,
+  "n_treatment": 33,
+  "seed": 0,
+  "expires_at": "2099-01-01T00:00:00Z",
+  "verdict_id": "336e3eff0edb"
+}

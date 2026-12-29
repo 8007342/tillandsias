@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by lenovinha at the coordinator's direction (macuahuitl-fedora 2026-12-09T03:53:48Z, review of #2158). Not taken.
+packets:
+  - packet_id: plan-lane-paths-file-absent-fails-closed-and-the-hook-drops-its-built-in-set
+    order: "2716-dqxz"
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [gate, plan-ledger, fixtures]
+    estimated_hours: 3
+    depends_on: [pre-push-hook-reads-the-plan-lane-path-set-file]
+    title: "Fixtures that copy the pre-push hook copy scripts/plan-lane-paths.txt too, and a hook without the file fails closed"
+    context: |
+      2715-4i3k (#2158) made the hook read scripts/plan-lane-paths.txt, but with no file it falls back to its
+      built-in case arms (printing note:plan-lane:paths-file-absent once), because fixtures copy the hook into a
+      scratch repo without the file. Measured 2026-12-09: 13 fixtures copy the hook alone, test-gate-stamp-scope,
+      test-land-queue-trains, test-lane-instrument-vs-ledger, test-plan-binary-freshness,
+      test-plan-binary-remedy-names-only-a-runnable-binary, test-plan-binary-runnability-precondition,
+      test-pre-push-deletion-only, test-pre-push-honours-a-live-freeze, test-pre-push-issue-capture-lane,
+      test-pre-push-plan-lane-after-merge, test-pre-push-refuses-carried-silent, and the shell fixtures
+      test-claims-fleet-visible.sh and test-plan-only-lane-structural.sh. Five of them (issue-capture-lane,
+      plan-lane-after-merge, fails-closed-without-binary, lane-instrument-vs-ledger, plan-binary-freshness)
+      went red when absence failed closed.
+    exit_criteria:
+      - "Every fixture that copies scripts/hooks/pre-push-local-gate.sh into a scratch repo copies scripts/plan-lane-paths.txt beside it."
+      - "With no file the hook's plan-only lane admits nothing (refused, named); litmus:plan-lane-paths-shared arm 7 becomes that control."
+      - "Every one of the 13 fixtures above stays green."
+    unscoreable: "pinned-elsewhere: litmus:plan-lane-paths-shared arm 7 and the 13 fixtures named above."
+    next_action: "Unclaimed."
+    provenance: "macuahuitl-fedora 2026-12-09T03:53:48Z, review of #2158."
+    events:
+      - type: filed
+        ts: "2026-12-09T03:53:48Z"
+        host: lenovinha
+        summary: "filed ready"

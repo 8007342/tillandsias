@@ -299,6 +299,132 @@ impl Citation {
 pub struct Freshness {
     source_commit: String,
     indexed_at: String,
+    /// ORDER 2870-3339 — how far this answer's index trails the forge's
+    /// HEAD. ALWAYS serialized: where it was not computed, or HEAD or the
+    /// commit is unknown, each field carries a typed `unknown:*` token rather
+    /// than going missing (an absent age reads as "current").
+    #[serde(default)]
+    age: Age,
+}
+
+/// ORDER 2870-3339 — the line every CITED expert answer carries. Wording
+/// approved by the operator 2026-12-14; verbatim, one place.
+pub const VERIFY_ANSWER_LINE: &str = "Before you edit, claim or decide on this, open each cited path:line span (read_file) and confirm it says this; retrieved by a small model, may be stale.";
+
+/// ORDER 2870-3339 — the line every refusal (`unsupported:` / no-citation
+/// answer) carries instead. Wording approved by the operator 2026-12-14.
+pub const VERIFY_REFUSAL_LINE: &str = "No answer from Local Experts. Do not guess: find the source with grep_code or find_files, then read it with read_file.";
+
+/// The line for an answer of this confidence: the refusal line for
+/// `unsupported`, the answer line otherwise. Never both.
+pub fn verify_line_for(confidence: Confidence) -> &'static str {
+    if confidence == Confidence::Unsupported {
+        VERIFY_REFUSAL_LINE
+    } else {
+        VERIFY_ANSWER_LINE
+    }
+}
+
+/// A count that is either known or a typed `unknown:*` token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AgeCount {
+    Known(u64),
+    Unknown(String),
+}
+
+impl AgeCount {
+    fn unknown(token: &str) -> Self {
+        AgeCount::Unknown(token.to_string())
+    }
+}
+
+/// Typed tokens for an age that cannot be computed.
+pub const AGE_NOT_COMPUTED: &str = "unknown:age-not-computed";
+pub const AGE_HEAD_UNRESOLVED: &str = "unknown:head-unresolved";
+pub const AGE_SOURCE_COMMIT_UNKNOWN: &str = "unknown:source-commit-unknown";
+pub const AGE_SOURCE_NOT_IN_HISTORY: &str = "unknown:source-commit-not-in-history";
+
+/// ORDER 2870-3339 — the index's age against the forge's current HEAD.
+/// `days_behind` is HEAD's committer date minus the source commit's
+/// committer date, in whole days; `commits_behind` is
+/// `git rev-list --count <source>..HEAD`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Age {
+    head_commit: String,
+    days_behind: AgeCount,
+    commits_behind: AgeCount,
+}
+
+impl Default for Age {
+    fn default() -> Self {
+        Self::all_unknown(AGE_NOT_COMPUTED, AGE_NOT_COMPUTED)
+    }
+}
+
+impl Age {
+    fn all_unknown(head: &str, token: &str) -> Self {
+        Self {
+            head_commit: head.to_string(),
+            days_behind: AgeCount::unknown(token),
+            commits_behind: AgeCount::unknown(token),
+        }
+    }
+
+    /// The index was built from HEAD itself: zero behind, no git call.
+    pub fn at_head(head: &str) -> Self {
+        Self {
+            head_commit: head.to_string(),
+            days_behind: AgeCount::Known(0),
+            commits_behind: AgeCount::Known(0),
+        }
+    }
+
+    /// Compute against the checkout at `root`. Fail-soft: every hole is a
+    /// typed token. Cost: rev-parse, rev-list --count, two log -1.
+    pub fn against(root: &Path, source_commit: &str) -> Self {
+        let view = GitView::new(root);
+        let Some(head) = view.head() else {
+            return Self::all_unknown(AGE_HEAD_UNRESOLVED, AGE_HEAD_UNRESOLVED);
+        };
+        if !gitref::looks_like_sha(source_commit) {
+            return Self::all_unknown(&head, AGE_SOURCE_COMMIT_UNKNOWN);
+        }
+        if source_commit == head {
+            return Self::at_head(&head);
+        }
+        if !view.has_commit(source_commit) {
+            return Self::all_unknown(&head, AGE_SOURCE_NOT_IN_HISTORY);
+        }
+        let commits_behind = view
+            .count_missing(source_commit, &head, ".")
+            .map(AgeCount::Known)
+            .unwrap_or_else(|| AgeCount::unknown(AGE_SOURCE_NOT_IN_HISTORY));
+        let date = |rev: &str| {
+            view.commit_date(rev)
+                .and_then(|d| chrono::DateTime::parse_from_rfc3339(&d).ok())
+                .map(|d| d.timestamp())
+        };
+        let days_behind = match (date(source_commit), date(&head)) {
+            (Some(s), Some(h)) => AgeCount::Known((h - s).max(0) as u64 / 86_400),
+            _ => AgeCount::unknown(AGE_SOURCE_NOT_IN_HISTORY),
+        };
+        Self {
+            head_commit: head,
+            days_behind,
+            commits_behind,
+        }
+    }
+
+    pub fn head_commit(&self) -> &str {
+        &self.head_commit
+    }
+    pub fn days_behind(&self) -> &AgeCount {
+        &self.days_behind
+    }
+    pub fn commits_behind(&self) -> &AgeCount {
+        &self.commits_behind
+    }
 }
 
 impl Freshness {
@@ -306,7 +432,25 @@ impl Freshness {
         Self {
             source_commit,
             indexed_at,
+            age: Age::default(),
         }
+    }
+
+    /// ORDER 2870-3339 — stamp this frame's age against the checkout at
+    /// `root` (the forge's current HEAD).
+    pub fn aged_against(mut self, root: &Path) -> Self {
+        self.age = Age::against(root, &self.source_commit);
+        self
+    }
+
+    pub fn age(&self) -> &Age {
+        &self.age
+    }
+
+    /// The JSON block every non-envelope writer (retrieve) emits, so the
+    /// shape is defined once.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
     }
 
     /// Best-effort, dependency-free: the commit is read straight out of
@@ -331,9 +475,17 @@ impl Freshness {
             .max()
             .map(epoch_to_iso8601)
             .unwrap_or_else(|| "unknown".to_string());
+        let head = git_head_sha(source);
+        // An L0 corpus is read at query time from the checkout itself, so
+        // its frame IS HEAD: zero behind, no extra git call (2870-3339).
+        let age = match &head {
+            Some(h) => Age::at_head(h),
+            None => Age::all_unknown(AGE_HEAD_UNRESOLVED, AGE_HEAD_UNRESOLVED),
+        };
         Self {
-            source_commit: git_head_sha(source).unwrap_or_else(|| "unknown".to_string()),
+            source_commit: head.unwrap_or_else(|| "unknown".to_string()),
             indexed_at,
+            age,
         }
     }
 
@@ -683,6 +835,167 @@ pub struct Envelope {
     /// Absent when the ledger is current or no trunk ref is fetched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stale_ledger: Option<StaleLedger>,
+    /// ORDER 2768-hdq8 — why this answer is NOT the complete synthesis the
+    /// pipeline set out to produce (local-experts-router-pipeline R11). A
+    /// degraded answer is still a cited, verifiable answer, so `confidence`
+    /// is left alone; the field exists so a cache keys on a type, never on
+    /// the digest's prose. Absent on a complete answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    degraded: Option<Degraded>,
+    /// ORDER 2778-rds6 (R12) — which stage, rung and model produced this
+    /// answer. Ids, counts and enums only, never prompt or answer text.
+    /// Absent on answers that no grounded pipeline produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answered_by: Option<AnsweredBy>,
+    /// ORDER 2870-3339 — [`VERIFY_ANSWER_LINE`] or [`VERIFY_REFUSAL_LINE`]
+    /// by confidence, on every envelope (see [`verify_line_for`]).
+    #[serde(default)]
+    verify: String,
+}
+
+/// ORDER 2768-hdq8 — the typed reason an answer is a fallback. Any value
+/// means "do not cache": a repeat must re-attempt synthesis (R11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Degraded {
+    /// Synthesis missed the tier budget; the cited retrieval-only digest
+    /// was served instead.
+    SynthesisTimedOut,
+    /// The synthesis endpoint failed; retrieval-only digest served.
+    SynthesisUnavailable,
+    /// The model answered but cited none of the retrieved keys; its prose
+    /// was discarded for the retrieval-only digest. Superseded by
+    /// `VerificationFailed` since the model is no longer asked to cite
+    /// (2778-rds6); kept so stored envelopes still deserialize.
+    ProseUncited,
+    /// ORDER 2778-rds6 (R10/R11): every explanation the ladder produced
+    /// failed the code verifier; the cited excerpts were served instead.
+    VerificationFailed,
+    /// ORDER 2778-rds6 (R11): the explainer said the excerpts do not hold
+    /// the answer; "don't know" with the scored excerpts, not escalated.
+    ModelRefused,
+}
+
+/// ORDER 2778-rds6 (R12) — the stage that produced an Experts answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerStage {
+    /// The small explainer's explanation passed the verifier.
+    Explainer,
+    /// The explanation came from the next larger rung after two failures.
+    Escalated,
+    /// Cited retrieval-only excerpts, no prose.
+    Excerpts,
+    /// Typed "don't know": nothing cleared the floor, or the model refused.
+    DontKnow,
+}
+
+/// ORDER 2778-rds6 (R12) — where the explainer ran. `Unknown` until the
+/// router reports placement (other rows of local-experts-router-pipeline).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerDevice {
+    Cpu,
+    Gpu,
+    #[default]
+    Unknown,
+}
+
+/// ORDER 2778-rds6 (R12) — the serving engine. `Unknown` until reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerEngine {
+    Ollama,
+    LlamaCpp,
+    #[default]
+    Unknown,
+}
+
+/// ORDER 2778-rds6 (R11/R12) — why a stage was not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SkipReason {
+    /// No larger rung is configured at all.
+    NoLargerRung,
+    /// A larger rung exists but loading it would evict the main lane's model.
+    WouldEvictMain,
+    /// A larger rung exists but does not fit the free memory.
+    DoesNotFit,
+    /// The remaining tier budget cannot cover another attempt.
+    BudgetSpent,
+    /// The model refused; a correct refusal is not escalated.
+    ModelRefused,
+    /// The explainer endpoint failed.
+    ExplainerUnavailable,
+    /// The explainer missed the tier budget.
+    ExplainerTimedOut,
+    /// Retrieval found nothing above the floor, so no explainer ran.
+    BelowFloor,
+    /// ORDER 2778-zczq — the Local Router refused the Experts call because
+    /// it was busy (an Experts call never waits in the busy back-off).
+    RouterBusy,
+}
+
+/// ORDER 2778-zczq — which way expert-serve's own model calls went. The
+/// router on localhost:13306 is the default; direct is the typed fallback
+/// when no router answers `/health`, and the loop guard keeps a
+/// `tillandsias-experts/*` model from going back through the router.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModelRoute {
+    /// Through the Local Router, tagged lane=expert.
+    Router,
+    /// No router answered `/health`: straight to the configured endpoint.
+    DirectNoRouter,
+    /// The configured model is a `tillandsias-experts/*` model, which the
+    /// router hands back to expert-serve: routing it would loop.
+    DirectLoopGuard,
+}
+
+/// ORDER 2778-rds6 (R12) — one stage not taken, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedStage {
+    pub stage: AnswerStage,
+    pub reason: SkipReason,
+}
+
+/// ORDER 2778-rds6 (R12) — `answered_by`. `rung` and `model` are ids
+/// (`explain-small`, a model tag); `None` when no model answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredBy {
+    pub stage: AnswerStage,
+    pub rung: Option<String>,
+    pub model: Option<String>,
+    pub device: AnswerDevice,
+    pub engine: AnswerEngine,
+    /// Explainer calls made (0 when none ran).
+    pub attempts: u8,
+    /// True only when the returned prose passed the code verifier.
+    pub verified: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedStage>,
+    /// Why each rejected explanation failed the verifier, in attempt order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejections: Vec<Rejection>,
+    /// ORDER 2778-zczq — the route the model calls took; `None` when the
+    /// caller did not resolve one (CLI paths, tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ModelRoute>,
+}
+
+/// ORDER 2778-rds6 (R10) — why the code verifier rejected an explanation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rejection {
+    /// A number, identifier, path or quoted string occurs in no excerpt.
+    InventedToken,
+    /// A MUST / MUST NOT / never / at most (or a Yes/No) is inverted
+    /// against the supporting span.
+    InvertedModal,
+    /// No checkable token, and the excerpts lack the question's key terms.
+    Ungrounded,
+    /// No sentence could be attached to any excerpt.
+    NoSupport,
 }
 
 /// ORDER 1947-pnst — how far the served ledger lags the fetched trunk.
@@ -748,10 +1061,13 @@ impl Envelope {
             citations,
             freshness,
             confidence,
+            verify: verify_line_for(confidence).to_string(),
             citation_root: None,
             skipped_sources: Vec::new(),
             caller_relation: None,
             stale_ledger: None,
+            degraded: None,
+            answered_by: None,
         }
     }
 
@@ -764,10 +1080,13 @@ impl Envelope {
             citations: Vec::new(),
             freshness,
             confidence: Confidence::Unsupported,
+            verify: VERIFY_REFUSAL_LINE.to_string(),
             citation_root: None,
             skipped_sources: Vec::new(),
             caller_relation: None,
             stale_ledger: None,
+            degraded: None,
+            answered_by: None,
         }
     }
 
@@ -813,6 +1132,16 @@ impl Envelope {
     pub fn freshness(&self) -> &Freshness {
         &self.freshness
     }
+    /// Derived from `confidence`, so a deserialized envelope cannot carry
+    /// the wrong line for its kind.
+    pub fn verify_line(&self) -> &'static str {
+        verify_line_for(self.confidence)
+    }
+    /// ORDER 2870-3339 — stamp the age against the forge's HEAD at `root`.
+    pub fn with_age_against(mut self, root: &Path) -> Self {
+        self.freshness = self.freshness.aged_against(root);
+        self
+    }
     pub fn confidence(&self) -> Confidence {
         self.confidence
     }
@@ -840,6 +1169,28 @@ impl Envelope {
             }
         }
         self
+    }
+
+    /// ORDER 2768-hdq8 — mark this answer as a fallback (R11: never cached).
+    pub fn with_degraded(mut self, reason: Degraded) -> Self {
+        self.degraded = Some(reason);
+        self
+    }
+
+    /// `Some` when this answer is a fallback rather than a complete synthesis.
+    pub fn degraded(&self) -> Option<Degraded> {
+        self.degraded
+    }
+
+    /// ORDER 2778-rds6 (R12) — stamp who answered.
+    pub fn with_answered_by(mut self, by: AnsweredBy) -> Self {
+        self.answered_by = Some(by);
+        self
+    }
+
+    /// ORDER 2778-rds6 (R12) — who answered, when a pipeline produced it.
+    pub fn answered_by(&self) -> Option<&AnsweredBy> {
+        self.answered_by.as_ref()
     }
 
     /// ORDER 1947-pnst — mark an answer computed from a ledger that lags
@@ -1989,7 +2340,7 @@ pub enum OwnershipScope {
 ///
 /// ONE COMPUTATION, TWO READERS, on purpose. [`answer_next`] built this fold
 /// inline and consumed only the KEY SET; the arrival-routing check (order
-/// 831-ezea, `scripts/check-arrival-routing.sh`) needs the same fold plus the
+/// 831-ezea, `scripts/lua/check-arrival-routing.lua`) needs the same fold plus the
 /// owner names, and re-deriving "who owns this file" beside the selector is
 /// exactly how an invariant with two implementations acquires two answers.
 /// 831-ezea's own design note claims a second copy already exists at
@@ -3042,7 +3393,7 @@ events:
     /// difference is load-bearing: the selector excludes ACTIVE CLAIMS, the
     /// arrival rule reads every OPEN row. A regression that collapsed
     /// `OpenRows` onto `ActiveClaims` would leave
-    /// `scripts/check-arrival-routing.sh` reporting green over an almost-empty
+    /// `scripts/lua/check-arrival-routing.lua` reporting green over an almost-empty
     /// set on any ledger where nothing happens to be in flight — the exact
     /// green-over-nothing failure 831-ezea was filed against.
     #[test]
@@ -3104,7 +3455,10 @@ events:
         let obj = v.as_object().expect("envelope is a JSON object");
         let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
         keys.sort();
-        assert_eq!(keys, vec!["answer", "citations", "confidence", "freshness"]);
+        assert_eq!(
+            keys,
+            vec!["answer", "citations", "confidence", "freshness", "verify"]
+        );
         assert_eq!(obj["confidence"], serde_json::json!("exact"));
         assert!(obj["freshness"]["source_commit"].is_string());
         assert!(obj["freshness"]["indexed_at"].is_string());
@@ -4074,5 +4428,119 @@ events:
         );
         // No fetched trunk: nothing is claimed.
         assert_eq!(stale_ledger(r.path(), "refs/remotes/origin/absent"), None);
+    }
+}
+
+/// ORDER 2870-3339 — every answer states its index's age against HEAD and
+/// carries the verify line; unknowns are typed tokens, never omissions.
+#[cfg(test)]
+mod age_2870 {
+    use super::*;
+    use crate::gitref::testrepo;
+
+    fn env_with(commit: &str) -> Envelope {
+        Envelope::unsupported(
+            "fixture",
+            Freshness::new(commit.to_string(), "2026-12-14T00:00:00Z".to_string()),
+        )
+    }
+
+    #[test]
+    fn an_index_two_commits_behind_reports_two_and_the_verify_line() {
+        let r = testrepo::repo("age-behind");
+        r.write("a.txt", "a");
+        let src = r.commit("index built here");
+        r.write("a.txt", "b");
+        r.commit("one");
+        r.write("a.txt", "c");
+        let head = r.commit("two");
+        let v = serde_json::to_value(env_with(&src).with_age_against(r.path())).unwrap();
+        assert_eq!(v["freshness"]["source_commit"], src.as_str());
+        assert_eq!(v["freshness"]["indexed_at"], "2026-12-14T00:00:00Z");
+        assert_eq!(v["freshness"]["age"]["head_commit"], head.as_str());
+        assert_eq!(v["freshness"]["age"]["commits_behind"], 2);
+        assert_eq!(v["freshness"]["age"]["days_behind"], 0);
+        assert_eq!(v["verify"], VERIFY_REFUSAL_LINE);
+    }
+
+    /// Byte-exact lines by answer kind; negative control: a cited answer
+    /// never carries the refusal line, a refusal never the answer line.
+    #[test]
+    fn each_answer_kind_carries_its_exact_line_and_never_the_other() {
+        let f = || Freshness::new("abc".into(), "t".into());
+        let cite = Citation::new(
+            "plan/index.yaml".into(),
+            1,
+            1,
+            CitationKind::Plan,
+            Default::default(),
+        );
+        let cited = Envelope::supported("x", vec![cite], Confidence::Exact, f());
+        let refused = Envelope::unsupported("y", f());
+        let downgraded = Envelope::supported("x", vec![], Confidence::Exact, f());
+        let line = |e: &Envelope| serde_json::to_value(e).unwrap()["verify"].clone();
+        assert_eq!(line(&cited), VERIFY_ANSWER_LINE);
+        assert_ne!(line(&cited), VERIFY_REFUSAL_LINE);
+        assert_eq!(line(&refused), VERIFY_REFUSAL_LINE);
+        assert_ne!(line(&refused), VERIFY_ANSWER_LINE);
+        assert_eq!(line(&downgraded), VERIFY_REFUSAL_LINE);
+        assert_eq!(
+            VERIFY_ANSWER_LINE,
+            "Before you edit, claim or decide on this, open each cited path:line span (read_file) and confirm it says this; retrieved by a small model, may be stale."
+        );
+        assert_eq!(
+            VERIFY_REFUSAL_LINE,
+            "No answer from Local Experts. Do not guess: find the source with grep_code or find_files, then read it with read_file."
+        );
+    }
+
+    #[test]
+    fn negative_control_an_index_at_head_is_zero_behind() {
+        let r = testrepo::repo("age-at-head");
+        r.write("a.txt", "a");
+        let head = r.commit("only");
+        let v = serde_json::to_value(env_with(&head).with_age_against(r.path())).unwrap();
+        assert_eq!(v["freshness"]["age"]["commits_behind"], 0);
+        assert_eq!(v["freshness"]["age"]["days_behind"], 0);
+    }
+
+    #[test]
+    fn an_unknown_head_or_commit_is_a_typed_token_never_omitted() {
+        let not_repo = crate::test_scratch::path(format!("age-2870-norepo-{}", std::process::id()));
+        std::fs::create_dir_all(&not_repo).unwrap();
+        let v = serde_json::to_value(env_with("deadbeef").with_age_against(&not_repo)).unwrap();
+        assert_eq!(v["freshness"]["age"]["head_commit"], AGE_HEAD_UNRESOLVED);
+        assert_eq!(v["freshness"]["age"]["commits_behind"], AGE_HEAD_UNRESOLVED);
+        let _ = std::fs::remove_dir_all(&not_repo);
+
+        let r = testrepo::repo("age-unknown-src");
+        r.write("a.txt", "a");
+        r.commit("only");
+        let v = serde_json::to_value(env_with("unknown").with_age_against(r.path())).unwrap();
+        assert_eq!(
+            v["freshness"]["age"]["days_behind"],
+            AGE_SOURCE_COMMIT_UNKNOWN
+        );
+        let gone = "0123456789abcdef0123456789abcdef01234567";
+        let v = serde_json::to_value(env_with(gone).with_age_against(r.path())).unwrap();
+        assert_eq!(
+            v["freshness"]["age"]["commits_behind"],
+            AGE_SOURCE_NOT_IN_HISTORY
+        );
+        // Never aged at all: still present, typed.
+        let v = serde_json::to_value(env_with(gone)).unwrap();
+        assert_eq!(v["freshness"]["age"]["days_behind"], AGE_NOT_COMPUTED);
+    }
+
+    #[test]
+    fn an_envelope_from_outside_without_the_new_fields_still_carries_them() {
+        let raw = r#"{"answer":"unsupported: x","citations":[],"confidence":"unsupported",
+            "freshness":{"source_commit":"abc","indexed_at":"t"}}"#;
+        let e: Envelope = serde_json::from_str(raw).unwrap();
+        assert_eq!(e.verify_line(), VERIFY_REFUSAL_LINE);
+        assert_eq!(
+            e.freshness().age().days_behind(),
+            &AgeCount::Unknown(AGE_NOT_COMPUTED.into())
+        );
     }
 }

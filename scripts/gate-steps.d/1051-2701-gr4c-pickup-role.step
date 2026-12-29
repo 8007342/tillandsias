@@ -1,0 +1,9 @@
+# Gate step 2701-gr4c — pickup_role prose drift: a lane named only as a
+# follower is counted as a mis-route, two genuine owners are not, an empty or
+# missing input is refused, and the live path reads the folded ledger.
+STEP_DESC="Checking the pickup_role grammar checker (2701-gr4c)"
+STEP_LUA="scripts/lua/test-check-pickup-role-grammar.lua"
+STEP_ERROR="scripts/lua/check-pickup-role-grammar.lua no longer separates follower lanes from owners (2701-gr4c) — see the FAIL lines above"
+STEP_OK="pickup_role grammar fixture passed"
+STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-08 darwin ok:check-pickup-role-grammar:10 arms"
+STEP_READS="scripts/lua/test-check-pickup-role-grammar.lua scripts/lua/check-pickup-role-grammar.lua"

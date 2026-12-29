@@ -18,7 +18,7 @@ preconditions:
   - workspace contains scripts/lua/check-opsx-generated-dirt.lua
   - workspace contains scripts/lua/test-check-opsx-generated-dirt.lua
   - workspace contains scripts/lua/test-meta-orchestration-opsx-sync-merge.lua
-  - workspace contains scripts/meta-orchestration-worktree-guard.sh
+  - workspace contains scripts/lua/worktree-boundary-guard.lua
   - workspace contains scripts/lua/test-meta-orchestration-dirty-tree-safety.lua
 
 critical_path:

@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: worktree-gate-locks-the-borrowed-plan-binary
+    field: next_action
+    value: |-
+      take a shared lock on the borrowed binary for the length of the gate
+      Doris, 2026-12-19: decide the approach before doing that; this is larger than S. A lock does not meet the criterion, because a plain cargo build in the main clone takes no lock of ours. One private copy of the borrowed binary, held for the whole gate, would. But build.sh and the hooks resolve the binary separately at dozens of places, most of them without handing it on. So the gate needs one place that resolves it once, copies it when it is borrowed, and passes that path down.
+    ts: "2026-12-19T14:41:54Z"
+    host: doris
+
+events:
+  - packet_id: worktree-gate-locks-the-borrowed-plan-binary
+    event:
+      type: note
+      ts: "2026-12-19T14:41:54Z"
+      host: doris
+      summary: |-
+        Read every resolve site on trunk while doing 2971-qb88.

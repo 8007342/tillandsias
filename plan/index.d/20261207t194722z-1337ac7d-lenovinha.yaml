@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: an-opencode-web-cold-start-waits-for-the-app-while-its-forge-is-alive-instead-of-giving-up-after-30-seconds
+    field: status
+    value: obsoleted
+    ts: "2026-12-07T19:47:22Z"
+    host: lenovinha
+
+events:
+  - packet_id: an-opencode-web-cold-start-waits-for-the-app-while-its-forge-is-alive-instead-of-giving-up-after-30-seconds
+    event:
+      type: completed
+      ts: "2026-12-07T19:47:22Z"
+      host: lenovinha
+      summary: |-
+        status 'obsoleted' with evidence_refs: superseded by c011a2b7c fix(1989-owrd): wait_for_opencode_web_route and wait_for_authenticated_opencode_web run under OPENCODE_WEB_BUDGET while the forge is alive and stop when it exits; test an_opencode_web_wait_outlasts_a_cold_forge_and_fails_fast_when_it_stops pins both and forbids the old fixed 30s
+  - packet_id: an-opencode-web-cold-start-waits-for-the-app-while-its-forge-is-alive-instead-of-giving-up-after-30-seconds
+    event:
+      type: note
+      ts: "2026-12-07T19:47:22Z"
+      host: lenovinha
+      summary: |-
+        1802-axsp's cold-start app wait (80917bd51, 7dbe2206f on work/1802-9xix) is already on trunk via 1989-owrd; nothing to re-land

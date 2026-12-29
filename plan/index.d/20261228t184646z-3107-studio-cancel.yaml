@@ -1,0 +1,10 @@
+events:
+  - packet_id: studio-runtime-busy-names-what-is-reserved
+    event:
+      type: note
+      ts: "2026-12-28T18:46:46Z"
+      host: macuahuitl
+      summary: >-
+        lean-forge: a waiting job from studio.queue_workflow cannot be cancelled, because queue.cancel
+        answers unknown-ticket for a studio ticket. Dropping an unneeded repeat cost about 1.5 min of
+        GPU. queue.cancel should accept waiting studio tickets, in the same studio_jobs admission path.

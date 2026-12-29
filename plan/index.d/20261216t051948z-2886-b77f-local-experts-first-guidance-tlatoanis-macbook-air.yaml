@@ -1,0 +1,26 @@
+packets:
+  - packet_id: local-experts-first-guidance-all-lanes
+    order: 2886-b77f
+    status: in_progress
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [local-experts, forge, guidance, metrics]
+    title: "All lanes: agents and sub-agents ask the Local Experts first; parents say 'ask the Local Experts for <X>' instead of passing context; expert-queries-per-turn metric"
+    context: |
+      Operator direction 2026-12-16 (Local Experts everywhere), row 2 via macuahuitl. The Experts are the fastest way
+      to build context. The line goes in the forge guidance every harness loads (forge-agent-guidance.md), the forge
+      quick intros, the in-forge-delegation methodology and every opencode agent prompt; the metric reads the MCP
+      usage log and the router decision file. Builds on 2886-j7yf (the guidance's Local Experts section).
+    next_action: "work/2886-b77f: the delegation line on every surface, scripts/lua/expert-queries-per-turn.lua, fixture red on today's tree."
+    exit_criteria:
+      - "every surface named above carries the 'ask the Local Experts for <X>' line"
+      - "expert-queries-per-turn.lua reports queries per turn from a lane's logs, could-not-run when it cannot measure"
+      - "the fixture fails on the tree before this change"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-local-experts-first-guidance.lua"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus-local-experts-first-guidance.yaml lands with the change on work/2886-b77f"
+    events:
+    - {type: filed, ts: "2026-12-16T05:19:48Z", host: tlatoanis-macbook-air, summary: "operator row 2 via macuahuitl 2026-12-16"}
+    - {type: claim, ts: "2026-12-16T05:19:48Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}

@@ -1,0 +1,20 @@
+packets:
+  - packet_id: litmus-decide-never-caches-an-environment-failure-as-a-tree-verdict
+    order: 2704-4iuv
+    status: ready
+    kind: defect
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, gate]
+    estimated_hours: 1
+    observed_by: yoga
+    verifiable_closure: "litmus:unreferenced-lane-fixtures-run"
+    owned_files: [scripts/lua/litmus-decide.lua, scripts/lua/test-litmus-decide.lua]
+    title: |
+      litmus-decide's cargo-test family caches a host's "error: linker `cc` not found" under the TREE's key, judges it a compile error, and replays it inside the builder toolbox where cc exists (yoga reported it as 2700-32xt, which is not on trunk); an environment failure is could-not-run:<name>:environment, never cached, and a cached copy of one is discarded
+    context: |
+      Coordinator request 2026-12-08 (macuahuitl-fedora), bundled with 2704-s7k5 in one PR. Closure is test-litmus-decide.lua arm 10.
+    exit_criteria:
+      - a missing linker is could-not-run:<name>:environment:linker-missing:cc (exit 3), not refused:compile-error
+      - the same call runs the producer again (nothing cached), and once the toolchain is there the same tree is judged fresh (cache=miss)

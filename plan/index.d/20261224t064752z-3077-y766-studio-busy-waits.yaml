@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: studio-busy-ticket-waits-and-retries
+    order: 3077-y766
+    title: "a studio ticket refused runtime_busy is written failed and never retried; it should wait and be admitted again with backoff"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3042-ramx, 3030-wjgj]
+    unscoreable: false
+    verifiable_closure: "Two studio tickets back to back: the second goes waiting, then runs; an error without retry_after_s still fails."
+    context: >-
+      Task 1 of the local-resource-arbiter proposal (draft #2782, design section 15),
+      on the operator's ruling that builds retry with backoff and agents get
+      retry_after. studio_jobs::queue_with wrote every runner error as failed, so a
+      second ticket refused runtime_busy (21.5 GiB asked, 46.3 GiB available,
+      retry_after_s=60) was never retried and lean-forge polled with sleeps for hours
+      (macuahuitl, 2026-12-23). The refusal passes one_shot_fits's MemAvailable test;
+      the other test, reserved ceilings plus need within 3/4 of total, refused it.
+    exit_criteria:
+      - "Two tickets back to back: the second goes waiting and then runs (unit test; fails against a mutant that never waits)."
+      - "Backoff starts at retry_after_s, doubles, caps at 300 s."
+    events:
+      - type: filed
+        ts: "2026-12-24T06:47:52Z"
+        host: yoga
+        summary: "Filed from the coordinator's assignment (arbiter proposal task 1)."

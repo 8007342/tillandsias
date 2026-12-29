@@ -1,0 +1,40 @@
+# @trace spec:inference-container, order:2681-apqb
+name: litmus:npu-vendor-tier-line
+spec: inference-container
+phase: pre-build
+description: >
+  Order 2681-apqb, hybrid lane Y3 (NPU half). The tier line keeps tier:<class>
+  first and names the NPU: npu=<none|xdna|intel-npu>:<engine-ready|engine-absent>.
+  The vendor is the kernel driver bound to /sys/class/accel/accel* (amdxdna,
+  intel_vpu); the engine is an executable that serves that NPU (flm for XDNA,
+  ovms for an Intel NPU), because a loaded driver runs no model. Yoga (AMD
+  XDNA, amdxdna bound, no FLM) is the live arm: tier:cpu npu=xdna:engine-absent.
+  An Intel-shaped sysfs fixture is the second vendor.
+severity: medium
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/inference-tier-probe.lua
+  - workspace contains scripts/lua/test-npu-vendor-tier-line.lua
+
+critical_path:
+  - step: "grammar, stubbed-GPU degradation, Intel and AMD vendors, engine ready/absent, unknown and absent devices, and the live host"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-npu-vendor-tier-line.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:npu-vendor-tier-line:"
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "ok:npu-vendor-tier-line:8 arms"
+  log_fields:
+    spec: "inference-container"
+    test: "npu-vendor-tier-line"
+    artifact: "scripts/lua/inference-tier-probe.lua"
+
+rollback:
+  on_failure: >
+    A vendor arm failing means the driver-to-vendor map lost an entry; an
+    engine arm failing means the engine check stopped reading PATH. Mutants
+    watched red on yoga 2026-12-07 for both.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-npu-vendor-tier-line.lua 2>&1"

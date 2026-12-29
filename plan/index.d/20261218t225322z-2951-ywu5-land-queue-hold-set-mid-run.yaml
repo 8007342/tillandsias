@@ -1,0 +1,21 @@
+packets:
+  - packet_id: land-queue-rereads-hold-before-push
+    order: 2951-ywu5
+    title: "land-queue re-reads land:hold and draft state just before each push; a PR held mid-gate is skipped, not landed"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - scripts/land-queue.sh
+      - scripts/lua/test-land-queue-hold-set-mid-run.lua
+      - openspec/litmus-tests/litmus-land-queue-hold-set-mid-run.yaml
+      - openspec/litmus-bindings.yaml
+    verifiable_closure: "litmus:land-queue-hold-set-mid-run"
+    context: |
+      Coordinator request. read_queue reads holds once at batch start; #2548 landed at 22:08Z with a hold set at
+      21:57Z (2026-12-18), and #2543 landed before its hold the same way.
+    exit_criteria:
+      - "a hold or draft set while a single gates stops its push with skipped:<hold|draft>-set-mid-run:#N and no eviction comment; the test is red on the old code"
+      - "a train whose member is held or drafted mid-gate pushes nothing and sends members one at a time"

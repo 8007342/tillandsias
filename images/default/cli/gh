@@ -1,0 +1,8 @@
+#!/usr/bin/env lua
+-- gh — forge shim (order 2865-vqbj). Forges hold no GitHub token by design, so
+-- the real gh can only hang on a network call or start an auth prompt. This
+-- shim sits ahead of /usr/bin/gh on PATH, names the push lane, and exits 1.
+-- It reads no stdin and makes no network call, whatever the arguments.
+io.stderr:write("no gh needed here: commit, then "
+    .. "`git push origin HEAD:work/<order>`; the coordinator opens the PR\n")
+os.exit(1)

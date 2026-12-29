@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: plan-crate-tests-red-on-windows
+    field: status
+    value: completed
+    ts: "2026-12-19T09:48:27Z"
+    host: doris
+
+events:
+  - packet_id: plan-crate-tests-red-on-windows
+    event:
+      type: completed
+      ts: "2026-12-19T09:48:27Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 98afa31ae cargo test -p tillandsias-plan and test-claims-fleet-visible.lua on native Windows ok
+  - packet_id: plan-crate-tests-red-on-windows
+    event:
+      type: note
+      ts: "2026-12-19T09:48:27Z"
+      host: doris
+      summary: |-
+        Unknown liveness off unix is decided by the age of the progress file; the fixtures use paths and a bash that native Windows resolves.

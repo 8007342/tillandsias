@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yolanda on the coordinator's ask, 2026-12-08: follow-on to B-W1 (2691-pmru).
+packets:
+- packet_id: router-meter-dump-opt-in-first-turn
+  order: 2694-na4q
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: windows
+  capability_tags: [forge, router, context-budget, privacy]
+  related: [2691-pmru, 2685-8mn5]
+  title: "router writes the first turn's metered body to OPENCODE_ROUTER_METER_DUMP (opt-in, 0600)"
+  context: |
+    Coordinator 2026-12-08: when OPENCODE_ROUTER_METER_DUMP is set, the router writes the first
+    turn's {chars, schema_chars, model, body} there, and the forge's router env passes the
+    variable through. The body holds prompt text, so the dump is opt-in only (unset = nothing
+    written), mode 0600, never sent through events or metrics. Repo captures use a fixed
+    synthetic prompt. memo and yoga capture once a release or linux-next install carries it.
+  next_action: >-
+    Write <dir>/<ts>-<sha8>.json once per router process on the first local turn, from meter();
+    pass the variable through opencode_router_start; fixture arms for written, 0600 (where the
+    filesystem has modes), the fields, first-turn-only, and absent when unset.
+  exit_criteria:
+    - "litmus:router-meter-dump fails before the change and passes after."
+    - "An arm proves nothing is written when OPENCODE_ROUTER_METER_DUMP is unset."
+  verifiable_closure: "litmus:router-meter-dump on trunk."
+  unscoreable: "unpinnable-until-the-guard-exists (future litmus: litmus-router-meter-dump.yaml)"
+  notes: |
+    size: S
+  events:
+  - {type: filed, ts: "2026-12-08T03:54:46Z", host: yolanda, summary: 'follow-on to B-W1, minted on the coordinator ask'}

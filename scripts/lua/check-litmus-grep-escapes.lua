@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:901-jtvi, order:1637-5765
 --
 -- check-litmus-grep-escapes.lua — refuse regex escapes GNU grep does not
@@ -100,10 +101,11 @@ end
 
 local files = fs.walk(DIR, { suffix = ".yaml" })
 table.sort(files)
+local SRC = require("common.listed_read").read_all("litmus-grep-escapes", files)
 local hits = {}
 for _, file in ipairs(files) do
-    local ok, body = pcall(fs.read, file)
-    if ok and body then
+    local body = SRC[file]
+    if body then
         local n = 0
         for l in body:gmatch("([^\n]*)\n?") do
             n = n + 1

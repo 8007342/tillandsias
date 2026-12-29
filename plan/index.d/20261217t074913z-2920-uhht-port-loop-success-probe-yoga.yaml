@@ -1,0 +1,32 @@
+packets:
+  - packet_id: port-loop-success-probe-to-lua
+    order: 2920-uhht
+    title: "Port scripts/loop-success-probe.sh to Lua and judge the latest launch only"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/loop-success-probe.sh
+      - scripts/lua/loop-success-probe.lua
+      - scripts/lua/test-loop-success-probe.lua
+      - scripts/lua/test-tool-materialize.lua
+      - openspec/litmus-tests/litmus-tool-materialization.yaml
+      - scripts/gate-steps.d/414-1269-gfdi.step
+    unscoreable: "fixture-scored"
+    context: |
+      scripts/loop-success-probe.sh reads the OpenCode Web event log and says whether
+      the stack came up. Read against crates/tillandsias-headless/src/main.rs it has
+      two wrong answers. The tray appends to the log and never truncates it, so a
+      second launch is judged on the first one's events. And it requires an
+      "inference started" event, which the tray does not write when local inference is
+      disabled or the host lane takes it, so such a stack always reports a timeout.
+      The only caller is the pilot arm of scripts/lua/test-tool-materialize.lua, which
+      uses it as a script that runs jq in a loop. That arm gets its own small loop.
+      After this port no script outside the fixtures sources
+      scripts/lib/tool-materialize.sh; retiring it is a separate decision.
+    exit_criteria:
+      - "scripts/lua/loop-success-probe.lua replaces the .sh, and its fixture covers ok, failed, timeout, no log, a rerun and a stack without inference"
+      - "litmus:tool-materialization and gate step 414 stay green without the .sh"

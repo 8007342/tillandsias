@@ -287,11 +287,15 @@ CHECK_LOG_DIR="$SIGNATURE_DIR/check-logs"
 # target/ wholesale, failure history included, while the sweep's verdict named
 # bytes and a marker date and never the file. The one path rule — the override
 # above, else <checkout>/.cache/convergence/check-logs.jsonl, with a legacy
-# target/ index adopted once by copy — is scripts/convergence-log-path.sh, and
+# target/ index adopted once by copy — is scripts/lua/convergence-log-path.lua, and
 # every writer and reader asks it so none can disagree about where the record
 # is. No fallback here: answering the old path would silently resume writing
 # into the directory the sweep empties.
-CHECK_LOG_INDEX="$("$REPO_ROOT/scripts/convergence-log-path.sh")" || { echo "could-not-run:local-ci:scripts/convergence-log-path.sh did not answer" >&2; exit 3; }
+# 2741-u47a: the rule is scripts/lua/convergence-log-path.lua.
+_cli_plan="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _cli_plan=""
+[ -n "$_cli_plan" ] || { echo "could-not-run:local-ci:no plan binary to resolve the check-log index" >&2; exit 3; }
+CHECK_LOG_INDEX="$("$_cli_plan" script run "$REPO_ROOT/scripts/lua/convergence-log-path.lua" -- --root "$REPO_ROOT")" || { echo "could-not-run:local-ci:scripts/lua/convergence-log-path.lua did not answer" >&2; exit 3; }
+CHECK_LOG_INDEX="${CHECK_LOG_INDEX#ok:check-log-index:}"
 VERSION_VALUE="$(cat VERSION 2>/dev/null || echo "0.0.0.0")"
 SOURCE_COMMIT="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
 # ORDER 1185-9qx6 — THE RUN ID IS THE CORRELATION KEY, SO IT MUST BE SHAREABLE.
@@ -958,7 +962,7 @@ archive_check_log() {
     # would only flatten the rolling averages — not emitted). Best-effort by
     # timing_emit's own contract; the ~15ms spawn is noise on a minutes-long
     # phase (the microseconds bound applies to the 8s --check gate, whose
-    # phases batch through --emit-timing-batch instead).
+    # phases batch through metrics-emit timing-batch instead, 2804-rvnj).
     if [[ "$status" != "skipped" && "$_acl_dur" -gt 0 ]]; then
         local _acl_rc=0
         [[ "$status" == "fail" ]] && _acl_rc=1
@@ -978,9 +982,11 @@ log_info "CI phase: ${CI_PHASE}"
 # source for /meta-orchestration and /advance-work-from-plan — not a gate.
 # Gating requires explicit The Tlatoāni approval (bar_raise_governance).
 
-if [[ -x "scripts/freshness-inventory.sh" ]]; then
+if [[ -f "scripts/lua/freshness-inventory.lua" ]]; then
     log_section "FRESHNESS advisory flagging (non-gating)"
-    _fresh_report="$(scripts/freshness-inventory.sh 2>/dev/null || true)"
+    # Lua since 2899-pgj3. A report with no coverage line is a run that gave no
+    # verdict: archived could-not-run, never as "no stale components".
+    _fresh_report="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && plan_lua_run scripts/lua/freshness-inventory.lua 2>/dev/null || true)"
     _fresh_total="$(printf '%s\n' "$_fresh_report" | grep -E '^freshness-inventory:' | grep -oE '[0-9]+ components' | grep -oE '[0-9]+')"
     _fresh_stamped="$(printf '%s\n' "$_fresh_report" | grep -E '^freshness-inventory:' | grep -oE '[0-9]+ stamped' | grep -oE '[0-9]+')"
     _fresh_cov="$(printf '%s\n' "$_fresh_report" | grep -E '^freshness-coverage:' | grep -oE '[0-9]+(\.[0-9]+)?%')"
@@ -1003,9 +1009,14 @@ if [[ -x "scripts/freshness-inventory.sh" ]]; then
         done <<< "$_fresh_flagged"
         log_info "Disposition via /meta-orchestration freshness-audit class: refreshed|updated|obsoleted (discard-over-repair bias)."
     else
-        log_info "No stale components flagged (all stamped components are fresh)."
+        [[ -z "$_fresh_cov" ]] || log_info "No stale components flagged (all stamped components are fresh)."
     fi
-    archive_check_log "freshness-advisory" "pass" /dev/null
+    if [[ -n "$_fresh_cov" ]]; then
+        archive_check_log "freshness-advisory" "pass" /dev/null
+    else
+        log_info "FRESHNESS inventory gave no report: $(printf '%s\n' "$_fresh_report" | tail -1) (advisory, archived could-not-run)"
+        archive_check_log "freshness-advisory" "could-not-run" /dev/null
+    fi
 else
     log_skip "FRESHNESS inventory script not found (advisory step skipped)"
     archive_check_log "freshness-advisory" "skipped"
@@ -1014,7 +1025,7 @@ fi
 # ============================================================================
 # CHECK 0b: DEAD ENV BRANCHES advisory (order 829-dkuc, wired 865-j3kd)
 # ============================================================================
-# Advisory ONLY, and the distinction matters. check-dead-env-branches.sh names
+# Advisory ONLY, and the distinction matters. check-dead-env-branches.lua names
 # TILLANDSIAS_* variables that live code READS and nothing ASSIGNS or DOCUMENTS
 # — a branch guarded by a variable nothing sets is unreachable code wearing a
 # feature flag's costume. It currently reports dead=14, which is a BURNDOWN
@@ -1031,17 +1042,22 @@ fi
 #
 # Gating it would trade one release blocker for another, which is why this is
 # advisory until 829-dkuc burns the list down.
-if [[ -x "scripts/check-dead-env-branches.sh" ]]; then
+if [[ -f "scripts/lua/check-dead-env-branches.lua" ]]; then
     log_section "DEAD ENV BRANCH advisory (non-gating)"
-    _dead_report="$(scripts/check-dead-env-branches.sh 2>/dev/null || true)"
+    # Lua since 2712-rx5c. 2770-4fk6 (pilot of plan_lua_run): a runner that
+    # never ran is could-not-run, not "advisory-clean". This block used to
+    # archive "pass" whether or not the detector produced a verdict.
+    _dead_report="$(cd "$REPO_ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && plan_lua_run scripts/lua/check-dead-env-branches.lua 2>/dev/null)"
     _dead_verdict="$(printf '%s\n' "$_dead_report" | grep -E '^dead-env-branches:' | tail -1)"
+    _dead_host="$(printf '%s\n' "$_dead_report" | grep -E '^could-not-run:lua-host:' | tail -1)"
     if [[ -n "$_dead_verdict" ]]; then
         log_info "${_dead_verdict}"
         log_info "Advisory: a variable nothing sets makes its branch unreachable (829-dkuc). Burndown, not a gate."
+        archive_check_log "dead-env-branches-advisory" "pass" /dev/null
     else
-        log_info "dead-env-branch detector produced no verdict line (treated as advisory-clean)."
+        log_info "dead-env-branch detector gave no verdict: ${_dead_host:-it ran and printed no dead-env-branches: line} (advisory, archived could-not-run)"
+        archive_check_log "dead-env-branches-advisory" "could-not-run" /dev/null
     fi
-    archive_check_log "dead-env-branches-advisory" "pass" /dev/null
 else
     log_skip "dead-env-branch detector not found (advisory step skipped)"
     archive_check_log "dead-env-branches-advisory" "skipped"
@@ -1851,7 +1867,7 @@ fi
 # ============================================================================
 
 log_section "CentiColon Dashboard Generation"
-if [[ -f "scripts/update-convergence-dashboard.sh" ]]; then
+if [[ -f "scripts/lua/update-convergence-dashboard.lua" ]]; then
     # Order 495 (preflight-evidence-dirties-forge-gate): route the generated
     # dashboards under target/ (gitignored) so this gate never dirties the
     # tracked checkout that the post-build forge gate's dirty-start guard
@@ -1860,10 +1876,11 @@ if [[ -f "scripts/update-convergence-dashboard.sh" ]]; then
     # still wins. No dashboard is committed (2066-obsv retired
     # docs/convergence/centicolon-dashboard.*), so the renderer's own default
     # is target/ too; the explicit redirect stays for callers that set none.
+    . scripts/plan-binary-probe.sh
     if MD_OUT="${MD_OUT:-$REPO_ROOT/target/convergence/centicolon-dashboard.md}" \
         JSON_OUT="${JSON_OUT:-$REPO_ROOT/target/convergence/centicolon-dashboard.json}" \
         SUMMARY_OUT="${SUMMARY_OUT:-$REPO_ROOT/target/convergence/summary.md}" \
-        bash scripts/update-convergence-dashboard.sh 2>&1 | tee /tmp/convergence-dashboard.log; then
+        plan_lua_run scripts/lua/update-convergence-dashboard.lua 2>&1 | tee /tmp/convergence-dashboard.log; then
         log_pass "CentiColon dashboard regenerated"
         archive_check_log "convergence-dashboard" "pass" /tmp/convergence-dashboard.log
     else

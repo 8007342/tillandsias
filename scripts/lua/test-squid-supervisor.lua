@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:767-es4w, order:2385-psbb
 -- @env PATH HOME
 --
@@ -29,7 +30,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("squid-supervisor")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
+local ROOT, SH = fixture.repo_root(), fixture.direct_shell()
 local SUP_REL = "images/proxy/squid-supervisor.sh"
 if not fs.exists(SUP_REL) then T:refuse("subject-missing", SUP_REL) end
 local SUP = ROOT .. "/" .. SUP_REL

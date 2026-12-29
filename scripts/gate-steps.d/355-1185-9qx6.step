@@ -19,9 +19,9 @@ STEP_OK="release-tier freshness writer/reader contract check passed"
 # Exit 3 means the guard, the recorder or jq is absent — nothing was examined,
 # and the fixture says so by name rather than passing.
 STEP_SKIP_EXIT=3
-STEP_SKIP_DESC="scripts/lua/check-release-tier-freshness.lua, scripts/record-ci-phase-result.sh, jq or the plan binary is absent, so the contract could not be exercised"
+STEP_SKIP_DESC="scripts/lua/check-release-tier-freshness.lua, scripts/lua/record-ci-phase-result.lua or the plan binary is absent, so the contract could not be exercised"
 STEP_SECOND_REGIME="yolanda 2026-11-26 msys ok:release-tier-ci-full:8"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/lua/check-release-tier-freshness.lua scripts/convergence-log-path.sh scripts/local-ci.sh scripts/record-ci-phase-result.sh scripts/lua/test-release-tier-freshness-reads-ci-full.lua build.sh"
+STEP_READS="scripts/lua/check-release-tier-freshness.lua scripts/lua/convergence-log-path.lua scripts/local-ci.sh scripts/lua/record-ci-phase-result.lua scripts/lua/test-release-tier-freshness-reads-ci-full.lua build.sh"

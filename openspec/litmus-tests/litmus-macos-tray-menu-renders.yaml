@@ -1,8 +1,15 @@
 # @trace spec:macos-native-tray
+# @tombstone superseded:crates/tillandsias-macos-tray/src/menu_disabled_v2.rs
+# Never runnable: its osascript probes (scripts/litmus/mac-probe-*.scpt) and the
+# tillandsias-policy assert-menu-items subcommand do not exist (2357-42x9), and it
+# needed Accessibility-granted GUI scripting, which the fleet forbids. The
+# disabled-with-v2-reason property is pinned by the 9 unit tests in
+# menu_disabled_v2.rs; portable menu shape by litmus:tray-menu-lifecycle (2737-n8n7).
 name: litmus:macos-tray-menu-renders
 spec: macos-native-tray, host-shell-architecture
 # RETIRED (2357-42x9, 2026-11-25): its probes (scripts/litmus/*) do not exist; it ran in no phase.
 phase: retired
+status: retired
 description: >
   On a macOS 14+ host, launch tillandsias-tray.app. Assert NSStatusItem
   exists in the menu bar, menu items match the parity contract, and the

@@ -275,7 +275,7 @@ pub fn forge_opencode_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -305,7 +305,7 @@ pub fn forge_claude_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -337,7 +337,7 @@ pub fn forge_opencode_web_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
     }
 }
@@ -364,7 +364,7 @@ pub fn terminal_profile() -> ContainerProfile {
         tmpfs_mounts: vec![
             "/tmp:size=256m,mode=1777",
             "/run/user/1000:size=64m,mode=0700",
-            "/opt/cheatsheets:size=8m,mode=0755",
+            "/opt/cheatsheets:size=8m,mode=0755,U",
         ],
         env_vars: vec![
             ProfileEnvVar {
@@ -400,7 +400,7 @@ pub fn terminal_profile() -> ContainerProfile {
                 name: "OLLAMA_HOST",
                 value: EnvValue::Literal("http://inference:11434"),
             },
-            // @trace spec:proxy-container, spec:enclave-network
+            // @trace spec:proxy-container, spec:enclave-network, spec:squid-proxy-integration
             ProfileEnvVar {
                 name: "HTTP_PROXY",
                 value: EnvValue::Literal("http://proxy:3128"),
@@ -679,7 +679,7 @@ fn common_forge_env() -> Vec<ProfileEnvVar> {
             name: "OLLAMA_HOST",
             value: EnvValue::Literal("http://inference:11434"),
         },
-        // @trace spec:proxy-container, spec:enclave-network
+        // @trace spec:proxy-container, spec:enclave-network, spec:squid-proxy-integration
         // Uppercase — standard for curl, wget, apt, pip, npm, cargo, etc.
         ProfileEnvVar {
             name: "HTTP_PROXY",

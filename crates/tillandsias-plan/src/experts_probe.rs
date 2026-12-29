@@ -269,12 +269,11 @@ fn first_advice(view: &ContractView, l1: &TierState, l2: &TierState) -> Option<S
         );
     }
     if matches!(l1, TierState::NoIndex) {
-        return Some(
+        return Some(format!(
             "no-spec-index: the embeddings endpoint answers but no usable index is published \
-             (needs vectors.jsonl) — build it with scripts/spec-index-ensure.sh; L1 retrieval \
-             needs BOTH an endpoint and an index"
-                .to_string(),
-        );
+             (needs vectors.jsonl); L1 retrieval needs BOTH an endpoint and an index — {}",
+            crate::spec_index::no_index_remedy()
+        ));
     }
     if !l1.is_ready()
         && let Some(raw) = view.embed_raw.as_deref()

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_WORKER_SKILL TILLANDSIAS_COORD_SKILL
 -- @read-env TILLANDSIAS_WORKER_SKILL TILLANDSIAS_COORD_SKILL
 -- @trace spec:methodology-accountability

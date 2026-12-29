@@ -1,0 +1,26 @@
+packets:
+  - packet_id: port-bench-accel-lane-and-bench-inference-floor-to-lua
+    order: 2918-h7xz
+    status: claimed
+    kind: refactor
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [shell-to-lua, bench]
+    related: [914-ahsy, 1375-2x4e, jq-loop-callers-need-restructuring-not-dispatch-conversion]
+    title: "port bench-accel-lane.sh and bench-inference-floor.sh to Lua (shell-to-lua backlog)"
+    context: |
+      Filed by doris with the coordinator's OK (macuahuitl, 2026-12-17). History: 914-ahsy (held jq-quoting conversion) and 1375-2x4e (which absorbed it). origin/work/914-ahsy is left alone. spec-index-ensure.sh waits for memo.
+      NOTE: bench-*.sh is outside the shell-to-lua counter population (methodology/convergence.yaml), so that counter cannot move for this row; the ratchets that do move are the jq call-site floor (-23) and the pipe-site floor (-34).
+    next_action: "Record a fixture of each script's output, then port red-first."
+    exit_criteria:
+      - "same outputs on a recorded fixture"
+      - "both .sh retired or reduced to a toolbox shim"
+      - "the shell-to-lua ratchet count drops by 2"
+    verifiable_closure: "scripts/lua/test-bench-accel-lane.lua and scripts/lua/test-bench-prompt-uniqueness.lua, each red before its port"
+    unscoreable: "fixture-scored"
+    events:
+    - {type: filed, ts: "2026-12-17T23:18:46Z", host: doris, summary: "filed with the coordinator's OK"}
+    - {type: claimed, ts: "2026-12-17T23:18:46Z", host: doris, summary: "claimed by doris"}

@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga for the hourly fleet pass's shell-to-lua debt item (macuahuitl-fedora). Deletes dead shell rather than porting it.
+packets:
+  - packet_id: retire-check-enclave-ca-consistency-sh-and-its-dead-callers
+    order: 2660-mw2c
+    status: in_progress
+    kind: cleanup
+    priority: p3
+    desired_release: v0.6
+    pickup_role: any
+    capability_tags: [shell-to-lua, enclave]
+    size: S
+    title: |
+      Retire scripts/check-enclave-ca-consistency.sh and the blocks that read it: since 2609-gt7x it only ever prints skip:proxy-holds-no-enclave-ca
+    context: |
+      Operator ruling 2026-12-05 (2609-gt7x): the proxy holds no enclave CA material, so there is no certificate
+      and key pair to disagree. The script was kept as a fixed skip, and its callers now read only that skip:
+      cycle-preflight.sh's ca_report block; check-enclave-service-health.sh's secret-refresh block, whose own comment
+      says THIS BLOCK NO LONGER FIRES and is kept "until the acting-arm fixture (arm 20 ...) is retired with it";
+      arm 20 of test-enclave-service-health.lua; litmus-ca-ephemeral's step that asserts the skip; and its row in
+      scripts/portability/shell-decider-floor.txt. Standing rule: delete dead code rather than port it.
+    exit_criteria:
+      - 'The script and every block that reads it are gone; a grep for check-enclave-ca-consistency and TILLANDSIAS_CA_CONSISTENCY_CHECK under scripts/, openspec/ and crates/ finds nothing live.'
+      - 'test-enclave-service-health.lua still passes without arm 20, and litmus-ca-ephemeral still passes without the removed step.'
+    unscoreable: 'a deletion; the remaining fixtures are the proof'
+    related: [2609-gt7x, 975-rsgm, 2375-ch7i]
+    next_action: Delete on the work ref, run the two fixtures, land it.

@@ -27,12 +27,12 @@ architecture decisions, spec convergence calls, release decisions, or final comm
 
 ## Wrapper
 
-Use `scripts/claude-delegate.sh`:
+Use `scripts/lua/claude-delegate.lua`:
 
 ```bash
-scripts/claude-delegate.sh audit "Find stale Tauri references in scripts only. Return path:line and recommended action."
-scripts/claude-delegate.sh patch-draft "Draft a minimal patch for build.sh help text replacing AppImage wording with native binary wording."
-scripts/claude-delegate.sh json "Summarize /tmp/litmus-check.log into top failure classes."
+tillandsias-plan script run scripts/lua/claude-delegate.lua -- audit "Find stale Tauri references in scripts only. Return path:line and recommended action."
+tillandsias-plan script run scripts/lua/claude-delegate.lua -- patch-draft "Draft a minimal patch for build.sh help text replacing AppImage wording with native binary wording."
+tillandsias-plan script run scripts/lua/claude-delegate.lua -- json "Summarize /tmp/litmus-check.log into top failure classes."
 ```
 
 Modes:

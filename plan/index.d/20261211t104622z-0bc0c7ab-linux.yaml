@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: bound-litmus-does-not-fan-out-on-the-plan-binary-launcher-idiom
+    field: status
+    value: completed
+    ts: "2026-12-11T10:46:22Z"
+    host: linux
+
+events:
+  - packet_id: bound-litmus-does-not-fan-out-on-the-plan-binary-launcher-idiom
+    event:
+      type: completed
+      ts: "2026-12-11T10:46:22Z"
+      host: linux
+      summary: |-
+        status 'completed' with evidence_refs: 31daf31a8 (land-train #1626,#2310 into linux-next) + ok:check-bound-prebuild-litmus:16 arms
+  - packet_id: bound-litmus-does-not-fan-out-on-the-plan-binary-launcher-idiom
+    event:
+      type: note
+      ts: "2026-12-11T10:46:22Z"
+      host: linux
+      summary: |-
+        closed after land: launcher-only command matches no longer select when the probe is proven equivalent; #2286 range 404 -> 86 selected

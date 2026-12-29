@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: preview-admits-launched-outside-project-test-flakes-under-the-full-host-services-suite
+    field: status
+    value: in_progress
+    ts: "2026-12-08T05:06:05Z"
+    host: memo
+
+events:
+  - packet_id: preview-admits-launched-outside-project-test-flakes-under-the-full-host-services-suite
+    event:
+      type: note
+      ts: "2026-12-08T05:06:05Z"
+      host: memo
+      summary: |-
+        claimed by memo; fix in #2114. set-field accepts memo once 2698-ie7a adds it to packet_discipline.fleet_hosts (coordinator ruling 2026-12-08: memo is in the Qwen4+Local Experts lane per the operator, 2026-12-07)

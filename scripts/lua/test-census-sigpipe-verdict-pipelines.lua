@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, plan 1354-uv4e, order:2118-knjy
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -22,11 +23,12 @@ local function run(argv, opts)
 end
 local ROOT = text.trim(run({ "git", "rev-parse", "--show-toplevel" }).stdout or "")
 if ROOT == "" then verdict.could_not_run("census-sigpipe-verdict-fixture", "not inside a git checkout") end
-local DECIDER = ROOT .. "/scripts/check-sigpipe-verdict-pipelines-added.sh"
-if not fs.read("scripts/check-sigpipe-verdict-pipelines-added.sh") then
+local DECIDER = ROOT .. "/scripts/lua/check-sigpipe-verdict-pipelines-added.lua" -- the .sh until 2701-gr4c
+if not fs.read("scripts/lua/check-sigpipe-verdict-pipelines-added.lua") then
     verdict.could_not_run("census-sigpipe-verdict-fixture", "decider absent")
 end
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or "tillandsias-plan"
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then verdict.could_not_run("census-sigpipe-verdict-fixture", "no plan binary: set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local REL = "target/plan-scratch/knjy-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local W = ROOT .. "/" .. REL
 
@@ -57,7 +59,7 @@ local function check(name, cond, why)
     else failed = failed + 1; out.line("FAIL: " .. name .. " — " .. why) end
 end
 local function decide(root)
-    local r = run({ "bash", DECIDER }, { env = { PATH = env.get("PATH"), HOME = env.get("HOME"),
+    local r = run({ PLAN, "script", "run", DECIDER }, { env = { PATH = env.get("PATH"), HOME = env.get("HOME"),
         TILLANDSIAS_SIGPIPE_ROOT = root, TILLANDSIAS_SIGPIPE_BASE = EMPTY } })
     return text.lines((r.stdout or "") .. "\n" .. (r.stderr or ""))
 end

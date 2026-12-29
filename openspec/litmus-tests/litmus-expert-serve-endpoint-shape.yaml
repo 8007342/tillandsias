@@ -28,7 +28,7 @@ description: >
   finish_reason stop, rag_source_commit equal to the served entry's .commit
   (not HEAD), the ratified envelope riding along and verify-answer clean,
   SSE chunks ending 'data: [DONE]', GET /v1/models listing exactly the five
-  domain ids, 404 JSON otherwise, and immediate exit on stdin EOF.
+  domain ids plus the retrieve-only id (2677-iicq), 404 JSON otherwise, and immediate exit on stdin EOF.
 severity: high
 size: instant
 
@@ -49,10 +49,12 @@ critical_path:
     timeout_ms: 300000
     expected_behavior: "ok: server-ready"
 
-  - step: "BEHAVIOURAL: GET /v1/models lists exactly the five domain ids"
-    command: "curl -s http://127.0.0.1:21436/v1/models > /tmp/.litmus-920e/models.json && test \"$(jq -r '.data[].id' /tmp/.litmus-920e/models.json | paste -sd , -)\" = 'all,spec,code,methodology,cheatsheet' && jq -e '.object == \"list\"' /tmp/.litmus-920e/models.json >/dev/null && echo 'ok: five-domain-models'"
+  - step: "BEHAVIOURAL: GET /v1/models lists exactly the five domain ids plus retrieve"
+    # 2677-iicq (cf6d44424) added the retrieve-only model id (cited excerpts,
+    # zero chat calls) to MODEL_IDS; the listing stays exact and ordered.
+    command: "curl -s http://127.0.0.1:21436/v1/models > /tmp/.litmus-920e/models.json && test \"$(jq -r '.data[].id' /tmp/.litmus-920e/models.json | paste -sd , -)\" = 'all,spec,code,methodology,cheatsheet,retrieve' && jq -e '.object == \"list\"' /tmp/.litmus-920e/models.json >/dev/null && echo 'ok: five-domain-plus-retrieve-models'"
     timeout_ms: 30000
-    expected_behavior: "ok: five-domain-models"
+    expected_behavior: "ok: five-domain-plus-retrieve-models"
 
   - step: "BEHAVIOURAL: a completion is OpenAI-shaped, the refusal rides VERBATIM in content at HTTP 200 with finish_reason stop, and rag_source_commit is the ENTRY's .commit — not this checkout's HEAD"
     command: "H=$(curl -s -o /tmp/.litmus-920e/resp.json -w '%{http_code}' http://127.0.0.1:21436/v1/chat/completions -H 'Content-Type: application/json' -d '{\"model\":\"spec\",\"messages\":[{\"role\":\"user\",\"content\":\"what governs the forge?\"}]}'); test \"$H\" = 200 && jq -e '.object == \"chat.completion\" and .choices[0].message.role == \"assistant\" and .choices[0].finish_reason == \"stop\" and (.choices[0].message.content | startswith(\"unsupported: \")) and .rag_source_commit == \"1234567890abcdef1234567890abcdef12345678\"' /tmp/.litmus-920e/resp.json >/dev/null && test \"$(jq -r '.rag_source_commit' /tmp/.litmus-920e/resp.json)\" != \"$(git rev-parse HEAD)\" && echo 'ok: completion-shape-and-entry-frame'"
@@ -91,7 +93,7 @@ observability:
   traces:
     - "@trace spec:expert-serve-grounded-pipeline"
     - "@trace order:920-pxg6"
-  expected_log: "OpenAI completion + SSE shapes pinned against the real server; refusals verbatim at HTTP 200; rag_source_commit is the served entry's frame, not HEAD; five-domain model listing; 404 JSON; stdin-EOF immediate exit"
+  expected_log: "OpenAI completion + SSE shapes pinned against the real server; refusals verbatim at HTTP 200; rag_source_commit is the served entry's frame, not HEAD; five-domain + retrieve model listing; 404 JSON; stdin-EOF immediate exit"
   log_fields:
     spec: "expert-serve-grounded-pipeline"
     test: "expert-serve-endpoint-shape"

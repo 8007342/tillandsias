@@ -1,0 +1,21 @@
+packets:
+  - packet_id: startup-context-litmus-repoint-for-cut
+    order: 2723-q4mw
+    status: in_progress
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [litmus, release-tier, startup-context]
+    estimated_hours: 1
+    observed_by: yoga
+    unscoreable: "a litmus repoint; the closure is the named release-tier litmus passing on the cut"
+    owned_files: [openspec/litmus-tests/litmus-startup-context-addendum-shape.yaml, openspec/litmus-tests/litmus-forge-tool-affordances.yaml, openspec/litmus-tests/litmus-forge-ledger-freshness-shape.yaml, openspec/litmus-tests/litmus-forge-plan-expert-build-shape.yaml, openspec/litmus-tests/litmus-project-engine-capability-verdict-grammar.yaml, openspec/litmus-tests/litmus-expert-capability-skew-honesty.yaml, openspec/litmus-tests/litmus-forge-findings-persistence-shape.yaml, openspec/litmus-tests/litmus-forge-lib-copies.yaml, openspec/litmus-tests/litmus-meta-orchestration-dirty-tree-safety.yaml, scripts/lua/test-tillandsias-doctor.lua]
+    title: |
+      Repoint the release-tier pre-build litmus that grepped lib-common.sh for the startup-context text 2710-q7tg moved to images/default/lua/startup-context.md.tmpl (red on the v56.12.9.1 cut)
+    context: |
+      Coordinator macuahuitl-fedora 2026-12-09: the v56.12.9.1 cut is red, 16 pre-build litmus failing at the release tier, which the land gate never
+      runs; about 8 from 2710-q7tg. Running them on yoga found two more of the same cause (forge-lib-copies negative control, tillandsias-doctor
+      arm 7) and one from 2708-itkj (full-install-prep now reports 12 arms).
+    exit_criteria:
+      - every litmus named in owned_files passes at the pre-build phase

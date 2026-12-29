@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: services-receive-enclave-endpoints-as-ip-urls
+    field: status
+    value: implemented
+    ts: "2026-12-22T17:25:52Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261222t172551z
+
+events:
+  - packet_id: services-receive-enclave-endpoints-as-ip-urls
+    event:
+      type: progress
+      ts: "2026-12-22T17:25:52Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261222t172551z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 6513a6940
+  - packet_id: services-receive-enclave-endpoints-as-ip-urls
+    event:
+      type: note
+      ts: "2026-12-22T17:25:52Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261222t172551z
+      summary: |-
+        #2745 landed: services get TILLANDSIAS_INFERENCE_URL and TILLANDSIAS_PROXY_URL as host-resolved IP URLs

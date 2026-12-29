@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1505-hedu, order:1247-amcu, order:2197-h5kv
 --
 -- test-release-preflight-affordances.lua — PORTED from
@@ -37,7 +38,9 @@ end
 local function oneline(s) return (s or ""):gsub("\n", "|") end
 
 -- ── ARM 1 ────────────────────────────────────────────────────────────────
-local audit = proc.run{ argv = { "bash", "scripts/check-refusal-affordance-added.sh", "--audit" },
+-- 2754-yygq: the audit is scripts/lua/check-refusal-affordance-added.lua since its port.
+local audit = proc.run{ argv = { require("common.fixture").plan_binary(), "script", "run",
+    "scripts/lua/check-refusal-affordance-added.lua", "--", "--audit" },
     timeout_ms = 120000 }.stdout or ""
 local bare = count_prefix(audit, "bare " .. RP .. ":")
 local covered = count_prefix(audit, "covered " .. RP .. ":")
@@ -93,7 +96,7 @@ run({ "git", "-C", R, "add", "-A" })
 run({ "git", "-C", R, "commit", "-qm", "base" })
 
 local function pre()
-    local r = run({ "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR",
+    local r = run({ "env", "-u", "TILLANDSIAS_PLAN_BIN", "-u", "CARGO_TARGET_DIR", "-u", "TILLANDSIAS_SCRIPT_RUNNER_BIN",
         "bash", "scripts/release-preflight.sh" }, R)
     return r.code, r.stdout or "", r.stderr or ""
 end

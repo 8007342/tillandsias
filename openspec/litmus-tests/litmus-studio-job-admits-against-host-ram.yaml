@@ -1,0 +1,36 @@
+# @trace spec:local-web-preview, order:3042-ramx
+#
+# lenovinha 2026-12-21 (v56.12.21.1, 13.5 GB RAM, 8 GB card): the first SDXL + ControlNet union + IP-Adapter
+# + ViT-H studio job had tillandsias-lean-studio killed by the kernel OOM killer mid-job. Admission checked only
+# VRAM, and the studio container had Memory=0. Now a job whose weights beyond free VRAM plus the studio's own
+# 2 GiB exceed MemAvailable (and the lean one-shot reservations, one shared rule) is refused runtime_busy with
+# retry_after_s before any prompt is queued, and a host under 24 GB caps the studio at 75% of MemTotal
+# (operator 2026-12-22, amending forge-uncapped-resources; larger hosts stay uncapped).
+# Red on linux-next before 3042-ramx (the job was admitted; no --memory on any host).
+name: litmus:studio-job-admits-against-host-ram
+spec: local-web-preview
+phase: pre-build
+description: "studio.run_workflow refuses runtime_busy with retry_after_s when the job does not fit host RAM and runs when it does; a host under 24 GB caps the studio, a larger one does not"
+severity: high
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless
+  - cargo is available in PATH
+
+critical_path:
+  - step: "a job beyond MemAvailable waits runtime_busy with nothing queued; one that fits runs; a low-RAM host caps the studio and a large one does not"
+    command: "cargo test -p tillandsias-headless --features host-services --bin tillandsias -- studio_tool::tests::a_studio_job_that_does_not_fit_host_ram_waits_runtime_busy imagegen_studio::tests::a_low_ram_host_caps_the_studio_and_a_large_one_does_not"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:local-web-preview"
+  expected_log: "test result: ok. 2 passed"
+  log_fields:
+    spec: "local-web-preview"
+    test: "studio-job-admits-against-host-ram"
+
+rollback:
+  on_failure: "inspect the RAM admission after the VRAM pass in studio_tool.rs and StudioBudget::podman_args in imagegen_studio.rs"
+  command: "grep -n 'studio_ram_need\\|admit_one_shot_at\\|ceiling_mib' crates/tillandsias-headless/src/studio_tool.rs crates/tillandsias-headless/src/imagegen_studio.rs"

@@ -1,0 +1,24 @@
+packets:
+  - packet_id: two-flaky-tests-evict-landing-trains-router-unknown-residency-and-lock-run-second-holder
+    order: 2794-gana
+    status: in_progress
+    kind: bug
+    priority: p1
+    pickup_role: linux
+    owner_host: linux
+    claimed_by: memo
+    desired_release: v0.5
+    ts: '2026-12-11T13:48:51Z'
+    related: [2778-zczq, 2778-47r5]
+    title: |
+      Two flaky tests evict landing trains: test-router-unknown-residency.lua (red once in
+      yoga's preflight) and lock_run::tests::a_second_holder_times_out_while_the_first_holds_the_lease
+      (red once in ./build.sh --check). Find each root cause and fix it; no retries, no longer sleeps.
+    owned_files:
+      - scripts/lua/test-router-unknown-residency.lua
+      - crates/tillandsias-plan/src/lock_run.rs
+    verifiable_closure: "litmus:router-unknown-residency"
+    exit_criteria:
+      - 'Each root cause named with evidence (a reproduction or a cited race)'
+      - 'The litmus passes 30x serially and under parallel/CPU load after the fix; failure rates before and after recorded'
+      - 'The lock_run test passes repeated loops at several --test-threads under load; before/after recorded'

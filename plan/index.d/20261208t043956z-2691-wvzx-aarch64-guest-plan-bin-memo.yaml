@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: aarch64-macos-guest-embed-stages-an-aarch64-tillandsias-plan
+    order: 2691-wvzx
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.6
+    pickup_role: macos-or-cross-aarch64
+    capability_tags: [macos, cross-aarch64, forge-image, build]
+    size: S
+    related: [2690-3msj, 2690-ac8s]
+    title: |
+      The aarch64 macOS guest embed stages an aarch64 tillandsias-plan (build-forge-plan-bin.sh stages the host arch only)
+    context: |
+      2690-3msj made a forge image or a linux-target tillandsias-embed build refuse
+      refused:forge-image:no-plan-binary without images/default/policy-bin/tillandsias-plan. But
+      scripts/build-forge-plan-bin.sh stages only the host arch's static musl binary, so an aarch64 guest
+      headless (the macOS VM) would embed an x86_64 plan binary, or refuse. Stage per target arch, or have the
+      embed pick the matching arch, under the same contract.
+    exit_criteria:
+      - 'An aarch64 guest bundle embeds an aarch64 static tillandsias-plan (`file` says aarch64), and the forge image in the macOS VM answers `tillandsias-plan --version`.'
+    verifiable_closure: 'litmus:forge-image-ships-plan-bin run inside the macOS guest forge image'
+    next_action: macbookair verifies once an aarch64 guest bundle exists; do not pick up on an x86_64-only host.
+events:
+  - packet_id: aarch64-macos-guest-embed-stages-an-aarch64-tillandsias-plan
+    event: {type: note, ts: "2026-12-08T04:39:56Z", host: memo, summary: "filed from the 2690-3msj review; pickup macos-or-cross-aarch64 per the coordinator"}

@@ -1,0 +1,22 @@
+packets:
+  - packet_id: retire-callerless-macos-enclave-diagnose
+    order: 2758-8dkc
+    status: ready
+    kind: debt
+    priority: p3
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [shell-to-lua, macos, debt]
+    estimated_hours: 0.5
+    observed_by: tlatoanis-macbook-air
+    verifiable_closure: "test ! -e scripts/diagnose-macos-enclave.sh"
+    unscoreable: |
+      a deletion: no litmus can pin the absence of a caller-less script beyond the verifiable_closure file test
+    title: |
+      Retire the caller-less scripts/diagnose-macos-enclave.sh
+    context: |
+      Shell-to-Lua census row (vm-guest, 146 lines). The script has no executing caller: no build.sh step, litmus, fixture, skill or Rust reference; only a path-case comment in promote-stable.sh and an unread inputs: entry in test-promote-stable-evidence-gate.lua, both dropped here. It predates the tray's own --provision / --diagnose / --status-once surfaces, which the smoke skills drive instead, and it polls a log file once a second for up to 120 s, which the no-polling rule forbids. Retired under the caller-less rule (precedent 91474682a, diagnose-proxy.sh) rather than ported.
+    exit_criteria:
+      - the script deleted
+      - no tracked reader outside plan prose names its path
+      - diagnose-macos-provision.sh is kept: fixtures pin it as a shipped diagnostic (litmus:shipped-diagnostic-tool-dispatch), so it needs a port, not a retirement

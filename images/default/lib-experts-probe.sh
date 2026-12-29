@@ -54,6 +54,7 @@ tillandsias_experts_probe() {
     TILLANDSIAS_EXPERTS_ADVICE="-"
 
     if [ -z "$_tep_bin" ]; then
+        { printf 'refused:no-plan-binary:tillandsias_experts_probe — %s is not on PATH, so this helper did nothing (2690-3msj; the forge image must ship /usr/local/bin/tillandsias-plan)\n' "tillandsias-plan" >&2; printf '[lifecycle] tillandsias_experts_probe | refused:no-plan-binary:tillandsias_experts_probe — %s is not on PATH (2690-3msj)\n' "tillandsias-plan" >>"${TILLANDSIAS_LIFECYCLE_LOG:-/tmp/forge-lifecycle.log}" 2>/dev/null || true; }
         TILLANDSIAS_EXPERTS_ADVICE="probe-binary-missing: tillandsias-plan is not on PATH, so tier liveness is UNKNOWN rather than absent"
         TILLANDSIAS_EXPERTS_LINE="experts_probe: l0=ready l1=unknown l2=unknown embed=? synth=? advice=${TILLANDSIAS_EXPERTS_ADVICE}"
         return 0

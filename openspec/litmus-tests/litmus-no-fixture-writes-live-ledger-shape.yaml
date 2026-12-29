@@ -20,6 +20,7 @@ preconditions:
 
 critical_path:
   - step: "fixture parses and is executable"
+    # missing-path-ok: scripts/test-no-fixture-writes-live-ledger.sh absence assertion: ! test -e proves the Lua port retired the shell fixture
     command: "test -f scripts/lua/test-no-fixture-writes-live-ledger.lua && ! test -e scripts/test-no-fixture-writes-live-ledger.sh && echo 'ok: parse'"
     timeout_ms: 2000
     expected_behavior: "ok: parse"

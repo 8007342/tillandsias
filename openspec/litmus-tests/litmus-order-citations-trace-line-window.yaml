@@ -1,0 +1,33 @@
+# @trace spec:spec-traceability
+# @trace order:1234-zade, order:2720-xw65
+#
+# check-order-citations-resolve sees EVERY order on an @trace line, not only those
+# within 60 characters of @trace: #2160 cited an unfiled order eighth on such a
+# line and passed. The fixture's arm 10 is red against the pre-fix guard.
+name: litmus:order-citations-trace-line-window
+spec: spec-traceability
+phase: pre-build
+description: an unfiled order at the end of a long @trace line is refused, the same line passes once filed, and a quoted @trace still claims nothing
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary); grep; find; scratch trees under target/plan-scratch; no network, no podman
+
+critical_path:
+  - step: "every order on an @trace line is resolved, with the quoted-@trace control"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-order-citations-resolve.lua 2>&1"
+    timeout_ms: 300000
+    expected_behavior: "ok:order-citations-resolve-fixture:12 arms"
+
+observability:
+  traces:
+    - "@trace spec:spec-traceability"
+  expected_log: "twelve arms"
+  log_fields:
+    spec: "spec-traceability"
+    test: "order-citations-trace-line-window"
+
+rollback:
+  on_failure: "read the FAIL lines; the citation pattern is CITE in scripts/lua/check-order-citations-resolve.lua"
+  command: "grep -n 'local CITE' scripts/lua/check-order-citations-resolve.lua"

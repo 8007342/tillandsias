@@ -84,12 +84,128 @@ pub fn refusal_floor() -> f32 {
     std::env::var("TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0.62)
+        .unwrap_or(DEFAULT_REFUSAL_FLOOR)
+}
+
+/// The refusal floor when no table row and no override applies.
+pub const DEFAULT_REFUSAL_FLOOR: f32 = 0.62;
+
+/// @trace order:2685-ggf3. One row of the per-embedder refusal-floor table.
+/// A cosine floor is a property of the EMBEDDER (each model spreads scores
+/// differently), so synthesis uses the floor measured for the index's own
+/// embedder. Every row cites its measurement; an embedder with no row gets
+/// [`DEFAULT_REFUSAL_FLOOR`] and is reported as unmeasured, never as calibrated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmbedderFloor {
+    /// Matched case-insensitively as a substring of the index's model id, so
+    /// `nomic-embed-text`, `nomic-embed-text:v1.5` and a GGUF file name match.
+    pub model: &'static str,
+    pub refusal: f32,
+    /// ORDER 2693-masq. The per-hit relevance floor (`above_floor`) measured
+    /// for this embedder; `None` keeps [`retrieve_min_score`]. An explicit
+    /// TILLANDSIAS_RETRIEVE_MIN_SCORE still wins.
+    pub min_score: Option<f32>,
+    pub measured: &'static str,
+}
+
+pub const EMBEDDER_FLOORS: &[EmbedderFloor] = &[
+    EmbedderFloor {
+        model: "nomic-embed-text",
+        refusal: 0.62,
+        min_score: None,
+        measured: "darwin 2026-08-29 n=30: covered best 0.65-0.87, off-topic 0.48-0.60; \
+                   macuahuitl 2026-10-23 relabelled-561 (scripts/refusal-calibration): \
+                   in answered 450/458, near refused 4/33, far refused 59/70",
+    },
+    // ORDER 2693-masq. Qwen3-Embedding queries carry the instruction
+    // (spec_index::query_prefix_for), which separates on- from off-topic
+    // but sits lower than nomic: 0.62 refused on-topic answers at 0.505-0.60,
+    // while the 0.45 per-hit floor marked doris's off-topic 0.46 relevant.
+    // First set at 0.48 on n=16; on the larger n=52 set (two corpora, near
+    // misses) 0.48 accepted 8/26 off-topic questions, so it moved to 0.55
+    // (coordinator ruling b). PROVISIONAL: 0.55 was chosen on the same data
+    // it is scored on and needs a held-out set to confirm it. Data:
+    // openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl (n=16)
+    // and floor-calibration-qwen3-embedding-0.6b-n52.jsonl (n=52).
+    EmbedderFloor {
+        model: "qwen3-embedding-0.6b",
+        refusal: 0.55,
+        min_score: Some(0.55),
+        measured: "PROVISIONAL (chosen on the scored set; needs a held-out set). memo CPU \
+                   2026-12-10 Qwen3-Embedding-0.6B Q8_0, with instruction. n=16 (qr-project-docs \
+                   + doris's row numbers + doris live off-topic 0.46): on-topic best 0.46-0.78, \
+                   off-topic 0.29-0.46; at 0.55 on accepted 10/12, off refused 9/9 (0.48 gave \
+                   11/12, 9/9). n=52 (qr-project-docs + 6 tillandsias specs, near misses): on \
+                   best 0.31-0.78, off 0.26-0.57, overlap 0.46-0.58; 0.48: on 24/26 off refused \
+                   18/26; 0.55: 23/26, 25/26; 0.58: 22/26, 26/26",
+    },
+    // ORDER 2757-29dd. Qwen3-Embedding-4B sits higher than 0.6B: its
+    // off-topic near misses reach 0.51 (a Kubernetes question against the
+    // proxy spec), so 0.48 (the first 0.6b value) would accept four of them. 0.52 refuses every
+    // off-topic row and keeps 24/26 on-topic; the overlap is 0.50-0.51 (an
+    // on-topic preview-deploy answer at 0.5008 under the 0.5093 near miss).
+    // Distinct from 0.6b: neither id is a substring of the other. Data:
+    // openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl.
+    // PROVISIONAL like the 0.6b row: chosen on the set it is scored on.
+    EmbedderFloor {
+        model: "qwen3-embedding-4b",
+        refusal: 0.52,
+        min_score: Some(0.52),
+        measured: "memo CPU 2026-12-10 Qwen3-Embedding-4B Q8_0, with instruction, n=52 over \
+                   qr-project-docs + 6 tillandsias specs: on-topic best 0.32, 0.50, then \
+                   0.57-0.78 (26); off-topic best 0.26-0.51 (26); doris live off-topic 0.46. \
+                   At 0.52: on accepted 24/26 (refused: preview-deploy 0.5008, jq cheatsheet \
+                   not returned 0.32), off refused 27/27. PROVISIONAL: 0.52 was chosen on the \
+                   same set it is scored on; a held-out set must confirm it",
+    },
+];
+
+/// Where a refusal floor came from: an override, a measured table row, or
+/// the unmeasured default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FloorSource {
+    Env,
+    Table(&'static EmbedderFloor),
+    Unmeasured,
+}
+
+impl FloorSource {
+    pub fn label(&self) -> String {
+        match self {
+            FloorSource::Env => "env:TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR".to_string(),
+            FloorSource::Table(row) => format!("table:{}", row.model),
+            FloorSource::Unmeasured => "default-unmeasured".to_string(),
+        }
+    }
+}
+
+/// The refusal floor for an index built with `embed_model`: an explicit
+/// TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR wins, then the measured table row, then
+/// the default (labelled unmeasured).
+pub fn refusal_floor_for(embed_model: &str) -> (f32, FloorSource) {
+    if let Some(v) = std::env::var("TILLANDSIAS_RETRIEVE_REFUSAL_FLOOR")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        return (v, FloorSource::Env);
+    }
+    floor_from_table(embed_model)
+}
+
+/// The table half of [`refusal_floor_for`], without the env override.
+pub fn floor_from_table(embed_model: &str) -> (f32, FloorSource) {
+    // `qwen3-embedding:0.6b` (an ollama tag) matches the same row as
+    // `Qwen3-Embedding-0.6B-GGUF`.
+    let m = embed_model.to_ascii_lowercase().replace(':', "-");
+    match EMBEDDER_FLOORS.iter().find(|r| m.contains(r.model)) {
+        Some(row) => (row.refusal, FloorSource::Table(row)),
+        None => (DEFAULT_REFUSAL_FLOOR, FloorSource::Unmeasured),
+    }
 }
 
 // ── ORDER 1820-m2kq: margin + lexical-overlap refusal, calibrated ───────────
 //
-// CALIBRATION (scripts/refusal-calibration/measure-margin-bands.sh, macuahuitl
+// CALIBRATION (scripts/lua/measure-margin-bands.lua, then .sh; macuahuitl
 // 2026-10-23, nomic-embed-text no prefix, live index generation at commit
 // 2c19c076 — 32,251 chunks, k=8, relabelled-561 ground truth in=458 near=33
 // far=70). Band means: margin (best − median of top-8) in 0.042 / near 0.030 /
@@ -188,6 +304,31 @@ impl RefusalThresholds {
             lexical: retrieve_lexical_floor(),
             lexical_margin: retrieve_lexical_margin(),
         }
+    }
+
+    /// [`Self::from_env`] with the refusal floor of the index's embedder
+    /// (2685-ggf3), and where that floor came from.
+    pub fn for_embedder(embed_model: &str) -> (Self, FloorSource) {
+        let (refusal, source) = refusal_floor_for(embed_model);
+        let env = Self::from_env();
+        // 2693-masq: the per-hit floor follows the embedder's row too, unless
+        // TILLANDSIAS_RETRIEVE_MIN_SCORE names one explicitly.
+        let explicit_min = std::env::var("TILLANDSIAS_RETRIEVE_MIN_SCORE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .is_some();
+        let min_score = match floor_from_table(embed_model).1 {
+            FloorSource::Table(row) if !explicit_min => row.min_score.unwrap_or(env.min_score),
+            _ => env.min_score,
+        };
+        (
+            RefusalThresholds {
+                min_score,
+                refusal,
+                ..env
+            },
+            source,
+        )
     }
 
     /// The two absolute floors with the calibrated margin/lexical defaults.
@@ -480,7 +621,7 @@ fn hash_hex(s: &str) -> String {
     format!("{:016x}", h.finish())
 }
 
-fn citation_kind_of(kind: &str) -> CitationKind {
+pub(crate) fn citation_kind_of(kind: &str) -> CitationKind {
     match kind {
         "methodology" => CitationKind::Methodology,
         "cheatsheet" => CitationKind::Cheatsheet,
@@ -619,13 +760,6 @@ pub const CORPUS_DECLINED: &[(&str, &str)] = &[
          retrieve strings no tray renders.",
     ),
     (
-        "json",
-        "configs and test fixtures — .mcp.json, litmus payloads. Structured \
-         data with almost no natural-language content to embed; a question \
-         about MCP registration is answered by the overlay script that WRITES \
-         the json, which is already indexed.",
-    ),
-    (
         "txt",
         "registries, one entry per line: capabilities.txt, the brew allowlist, \
          test-known-red.txt. Embedding a list produces a vector that means \
@@ -745,7 +879,375 @@ pub fn chunk_corpus(root: &Path) -> Vec<Chunk> {
             }
         }
     }
+    // ORDER 2889-w34i: the forge's config DATA under images/ (json, tsv),
+    // chunked by key path / row so "which file sets X" finds the file that
+    // holds X (macuahuitl 2026-12-16: local-models-roles.json, where
+    // first_turn_tokens lives, was invisible).
+    for file in config_data_files(root) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let rel = to_repo_relative(root, &file);
+        if is_pruned(&rel) {
+            continue;
+        }
+        let file_chunks = if rel.ends_with(".tsv") {
+            chunk_tsv(&rel, "code", &text)
+        } else {
+            chunk_json(&rel, "code", &text)
+        };
+        for mut c in file_chunks {
+            c.id = next_id;
+            next_id += 1;
+            chunks.push(c);
+        }
+    }
+    for file in project_doc_files(root) {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let rel = to_repo_relative(root, &file);
+        if is_pruned(&rel) {
+            continue;
+        }
+        for mut c in chunk_markdown(&rel, PROJECT_KIND, &text) {
+            c.id = next_id;
+            next_id += 1;
+            chunks.push(c);
+        }
+    }
     chunks
+}
+
+/// ORDER 2889-w34i. Config data files the corpus indexes: `*.json` and
+/// `*.tsv` under `images/`, sorted. Dependency manifests (`package.json`,
+/// `package-lock.json`) are left out for the reason `toml` is declined, and
+/// any file over [`CONFIG_DATA_MAX_BYTES`] is left out as generated data
+/// (a seccomp profile, a lockfile), not configuration a person wrote.
+pub fn config_data_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("images");
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let mut out: Vec<PathBuf> = walk_files(&dir, &["json", "tsv"], &[])
+        .into_iter()
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name != "package.json" && name != "package-lock.json"
+        })
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= CONFIG_DATA_MAX_BYTES))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Bytes above which a json/tsv file under images/ is treated as generated.
+pub const CONFIG_DATA_MAX_BYTES: u64 = 64 * 1024;
+
+/// A JSON value (or member) this big, pretty or not, is split into its
+/// members instead of embedded whole.
+const JSON_CHUNK_MAX_CHARS: usize = 1500;
+
+fn json_skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && (b[i] as char).is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+/// End (exclusive) of the string starting at the quote `b[i]`.
+fn json_string_end(b: &[u8], mut i: usize) -> Option<usize> {
+    i += 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// End (exclusive) of the value starting at `b[i]`.
+fn json_value_end(b: &[u8], i: usize) -> Option<usize> {
+    match *b.get(i)? {
+        b'"' => json_string_end(b, i),
+        b'{' | b'[' => {
+            let mut depth = 0i32;
+            let mut j = i;
+            while j < b.len() {
+                match b[j] {
+                    b'"' => {
+                        j = json_string_end(b, j)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(j + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            None
+        }
+        _ => {
+            let mut j = i;
+            while j < b.len()
+                && !matches!(b[j], b',' | b'}' | b']')
+                && !(b[j] as char).is_ascii_whitespace()
+            {
+                j += 1;
+            }
+            Some(j)
+        }
+    }
+}
+
+/// The members of the object at `b[open]` == `{`: (key, value start, value end).
+fn json_members(text: &str, open: usize) -> Option<Vec<(String, usize, usize)>> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = json_skip_ws(b, open + 1);
+    while i < b.len() && b[i] != b'}' {
+        if b[i] == b',' {
+            i = json_skip_ws(b, i + 1);
+            continue;
+        }
+        if b[i] != b'"' {
+            return None;
+        }
+        let ke = json_string_end(b, i)?;
+        let key: String = serde_json::from_str(&text[i..ke]).ok()?;
+        i = json_skip_ws(b, ke);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        let vs = json_skip_ws(b, i + 1);
+        let ve = json_value_end(b, vs)?;
+        out.push((key, vs, ve));
+        i = json_skip_ws(b, ve);
+    }
+    Some(out)
+}
+
+/// The elements of the array at `b[open]` == `[`: (value start, value end).
+fn json_elements(text: &str, open: usize) -> Option<Vec<(usize, usize)>> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = json_skip_ws(b, open + 1);
+    while i < b.len() && b[i] != b']' {
+        if b[i] == b',' {
+            i = json_skip_ws(b, i + 1);
+            continue;
+        }
+        let ve = json_value_end(b, i)?;
+        out.push((i, ve));
+        i = json_skip_ws(b, ve);
+    }
+    Some(out)
+}
+
+/// Receives each emitted span: (key path, value start, value end, folded doc).
+type JsonSpanSink<'a> = dyn FnMut(&str, usize, usize, Option<&str>) + 'a;
+
+/// ORDER 2889-w34i. A JSON file as one chunk per key path, keyed
+/// `a.b.c` (array elements `a[2]`), so a citation reads
+/// `images/default/local-models-roles.json#first_turn_tokens`. A value at most
+/// [`JSON_CHUNK_MAX_CHARS`] long is one chunk; a bigger object or array is
+/// split into its members. A sibling string `_<key>_doc` is the key's prose
+/// in this repo's config files, so it is folded into that key's chunk (and not
+/// chunked again). Each chunk's text starts with `<file>#<key path>`, which is
+/// what a question names. Line spans are the value's own lines. A file that
+/// does not parse is one chunk keyed by its file name, never dropped.
+pub fn chunk_json(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
+    let line_of = |off: usize| text[..off.min(text.len())].matches('\n').count() + 1;
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let push = |chunks: &mut Vec<Chunk>, key: &str, vs: usize, ve: usize, doc: Option<&str>| {
+        let mut body = format!("{rel_path}#{key}\n{}", &text[vs..ve]);
+        if let Some(d) = doc {
+            body.push('\n');
+            body.push_str(d);
+        }
+        chunks.push(Chunk {
+            id: 0,
+            path: rel_path.to_string(),
+            line_start: line_of(vs),
+            line_end: line_of(ve.saturating_sub(1)),
+            kind: kind.to_string(),
+            key: key.to_string(),
+            content_hash: hash_hex(&body),
+            text: body,
+        });
+    };
+    fn walk(
+        text: &str,
+        path: &str,
+        vs: usize,
+        ve: usize,
+        doc: Option<&str>,
+        out: &mut JsonSpanSink<'_>,
+    ) -> bool {
+        let b = text.as_bytes();
+        let small = ve - vs <= JSON_CHUNK_MAX_CHARS;
+        let join = |k: &str| {
+            if path.is_empty() {
+                k.to_string()
+            } else {
+                format!("{path}.{k}")
+            }
+        };
+        match b.get(vs) {
+            Some(b'{') if !small || path.is_empty() => {
+                let Some(m) = json_members(text, vs) else {
+                    return false;
+                };
+                for (k, s, e) in &m {
+                    if k.starts_with('_') && k.ends_with("_doc") && k.len() > 5 {
+                        let base = &k[1..k.len() - 4];
+                        if m.iter().any(|(o, _, _)| o == base) {
+                            continue;
+                        }
+                    }
+                    let doc_key = format!("_{k}_doc");
+                    let d = m
+                        .iter()
+                        .find(|(o, _, _)| *o == doc_key)
+                        .and_then(|(_, s2, e2)| {
+                            serde_json::from_str::<String>(&text[*s2..*e2]).ok()
+                        });
+                    if !walk(text, &join(k), *s, *e, d.as_deref(), out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Some(b'[') if !small => {
+                let Some(els) = json_elements(text, vs) else {
+                    return false;
+                };
+                for (n, (s, e)) in els.iter().enumerate() {
+                    if !walk(text, &format!("{path}[{n}]"), *s, *e, None, out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => {
+                out(if path.is_empty() { "(root)" } else { path }, vs, ve, doc);
+                true
+            }
+        }
+    }
+    let start = json_skip_ws(text.as_bytes(), 0);
+    if start < text.len() {
+        let mut spans: Vec<(String, usize, usize, Option<String>)> = Vec::new();
+        let ok = walk(text, "", start, text.len(), None, &mut |k, s, e, d| {
+            spans.push((k.to_string(), s, e, d.map(str::to_string)));
+        });
+        if ok {
+            for (k, s, e, d) in &spans {
+                push(&mut chunks, k, *s, *e, d.as_deref());
+            }
+            return chunks;
+        }
+    }
+    let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    push(&mut chunks, name, 0, text.len(), None);
+    chunks
+}
+
+/// ORDER 2889-w34i. A TSV registry as one chunk per row, keyed by its first
+/// column, each row rendered `header=value` so a question that names a
+/// column finds it. Leading `#` lines and the header row are kept as one
+/// `(header)` chunk: they say what the table is for.
+pub fn chunk_tsv(rel_path: &str, kind: &str, text: &str) -> Vec<Chunk> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut chunks = Vec::new();
+    let mut header: Option<(usize, Vec<&str>)> = None;
+    let mut head_end = 0usize;
+    for (i, l) in lines.iter().enumerate() {
+        if l.trim().is_empty() || l.starts_with('#') {
+            continue;
+        }
+        header = Some((i, l.split('\t').collect()));
+        head_end = i + 1;
+        break;
+    }
+    let mk = |key: String, a: usize, b: usize, body: String| Chunk {
+        id: 0,
+        path: rel_path.to_string(),
+        line_start: a,
+        line_end: b,
+        kind: kind.to_string(),
+        key,
+        content_hash: hash_hex(&body),
+        text: body,
+    };
+    if head_end > 0 {
+        let body = format!("{rel_path}#(header)\n{}", lines[..head_end].join("\n"));
+        chunks.push(mk("(header)".to_string(), 1, head_end, body));
+    }
+    let cols = header.map(|(_, h)| h).unwrap_or_default();
+    for (i, l) in lines.iter().enumerate().skip(head_end) {
+        if l.trim().is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let vals: Vec<&str> = l.split('\t').collect();
+        let key = vals.first().copied().unwrap_or("").trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        let pairs: Vec<String> = vals
+            .iter()
+            .enumerate()
+            .map(|(n, v)| match cols.get(n) {
+                Some(h) => format!("{}={v}", h.trim_start_matches('#').trim()),
+                None => (*v).to_string(),
+            })
+            .collect();
+        let body = format!("{rel_path}#{key}\n{}", pairs.join("\t"));
+        chunks.push(mk(key, i + 1, i + 1, body));
+    }
+    chunks
+}
+
+/// @trace order:2692-afz3. The kind of the project's OWN prose: the root's
+/// top-level `*.md` (README.md first among them) and `docs/**/*.md`. Without
+/// it a small project's index was its bundled cheatsheets plus a few specs.
+/// Measured on doris 2026-12-08 (tlatoani.net): 6 project chunks against 3,183
+/// cheatsheet chunks, and README.md, which held the answer, was never
+/// chunked at all.
+pub const PROJECT_KIND: &str = "project";
+
+/// The project's own markdown, outside every CORPUS_ROOTS root: top-level
+/// `*.md` (not recursive, so a vendored tree is never swept in) and
+/// `docs/**/*.md` except `docs/cheatsheets`, which is already the cheatsheet
+/// root (indexing it twice would seat duplicate chunks at every rank).
+/// Sorted, so chunk ids stay stable for a given tree.
+pub fn project_doc_files(root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_file() && p.extension().is_some_and(|x| x == "md") {
+                out.push(p);
+            }
+        }
+    }
+    let docs = root.join("docs");
+    if docs.is_dir() {
+        for p in walk_files(&docs, &["md"], &[]) {
+            if !p.starts_with(root.join("docs").join("cheatsheets")) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Walk the corpus under `root` and return only chunks whose domain matches
@@ -757,9 +1259,11 @@ pub fn chunk_corpus_filtered(root: &Path, domain: Option<&str>) -> Vec<Chunk> {
         Some(d) => all
             .into_iter()
             .filter(|c| {
-                CORPUS_DOMAINS
-                    .iter()
-                    .any(|(r, dom)| *dom == d && c.path.starts_with(r))
+                // project chunks live under no root, so they match by kind
+                (d == PROJECT_KIND && c.kind == PROJECT_KIND)
+                    || CORPUS_DOMAINS
+                        .iter()
+                        .any(|(r, dom)| *dom == d && c.path.starts_with(r))
             })
             .collect(),
     }
@@ -2172,6 +2676,23 @@ pub fn hybrid_top_k(
             chosen.push(*i);
         }
     }
+    // PROSE QUESTIONS KEEP THE DENSE HEAD IN DENSE ORDER (order 2698-yrdh).
+    // The head was protected in MEMBERSHIP only: re-sorting the chosen set
+    // by fused rank let BM25 push the dense #1 down. Measured on the
+    // qr-project-docs groundtruth (yoga 2026-12-08): "How long does the site
+    // keep visitor logs?" put docs/privacy.md at dense #1 on both nomic
+    // (0.627) and Qwen3-Embedding (0.597), and the fused re-sort dropped it
+    // to rank 4 (recall@3 4/5 with lexical on, 5/5 off). The re-sort exists
+    // so that an EXACT IDENTIFIER both channels agree on leads, which is
+    // what BM25 recovers and a small embedder blurs. So it applies to
+    // identifier questions only; a prose question shows the protected head
+    // as dense ranked it, then the lexical picks.
+    if !query_has_identifier(query_text) {
+        return chosen
+            .into_iter()
+            .map(|i| (i, cos.get(&i).copied().unwrap_or(0.0)))
+            .collect();
+    }
     // Present the chosen set in FUSED order, so an exact-identifier hit that
     // both channels agree on leads.
     let rank_of: HashMap<usize, usize> = fused
@@ -2491,7 +3012,8 @@ pub fn corpus_coverage(root: &Path) -> Vec<(String, usize, String)> {
     let indexed: std::collections::BTreeSet<&str> = CORPUS_CODE_EXTS
         .iter()
         .copied()
-        .chain(["yaml", "yml", "md"])
+        // 2889-w34i: json and tsv are indexed under images/ (config_data_files).
+        .chain(["yaml", "yml", "md", "json", "tsv"])
         .chain(CORPUS_CODE_FILENAMES.iter().copied())
         .collect();
     let mut out: Vec<(String, usize, String)> = seen
@@ -2524,6 +3046,111 @@ mod tests {
         PathBuf::from(
             std::env::var("CARGO_MANIFEST_DIR").expect("cargo test sets CARGO_MANIFEST_DIR"),
         )
+    }
+
+    // ── ORDER 2889-w34i: config data (json, tsv) under images/ ───────────
+
+    /// Key paths, the `_<key>_doc` fold, a big object split into members, and
+    /// line spans that point at the value.
+    #[test]
+    fn chunk_json_names_key_paths_and_folds_doc_siblings() {
+        let big = "x".repeat(JSON_CHUNK_MAX_CHARS);
+        let text = format!(
+            "{{\n  \"first_turn_tokens\": 46530,\n  \"_first_turn_tokens_doc\": \"the ONE place the first turn size lives\",\n  \"profiles\": {{\n    \"linux-cuda\": {{\"chat\": [\"a\"], \"pad\": \"{big}\"}},\n    \"macos\": {{\"chat\": [\"b\"]}}\n  }}\n}}\n"
+        );
+        let c = chunk_json("images/default/r.json", "code", &text);
+        let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "first_turn_tokens",
+                "profiles.linux-cuda.chat",
+                "profiles.linux-cuda.pad",
+                "profiles.macos"
+            ],
+            "{keys:?}"
+        );
+        let ftt = &c[0];
+        assert!(
+            ftt.text
+                .starts_with("images/default/r.json#first_turn_tokens\n46530"),
+            "{}",
+            ftt.text
+        );
+        assert!(
+            ftt.text.contains("the ONE place the first turn size lives"),
+            "doc folded: {}",
+            ftt.text
+        );
+        assert_eq!((ftt.line_start, ftt.line_end), (2, 2));
+        assert_eq!(c[3].line_start, 6, "{:?}", c[3]);
+    }
+
+    /// A file that does not parse is one chunk named for the file, never dropped.
+    #[test]
+    fn chunk_json_keeps_an_unparseable_file_as_one_chunk() {
+        let c = chunk_json("images/x/bad.json", "code", "{ \"a\": 1, oops }");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].key, "bad.json");
+    }
+
+    /// The real roles file: first_turn_tokens is its own chunk, with its doc.
+    #[test]
+    fn the_roles_file_has_a_first_turn_tokens_chunk() {
+        let root = manifest_dir().join("../..");
+        let text = std::fs::read_to_string(root.join("images/default/local-models-roles.json"))
+            .expect("roles file");
+        let c = chunk_json("images/default/local-models-roles.json", "code", &text);
+        let ftt = c
+            .iter()
+            .find(|c| c.key == "first_turn_tokens")
+            .expect("first_turn_tokens chunk");
+        assert!(ftt.text.contains("first-turn"), "{}", ftt.text);
+        assert!(
+            c.iter()
+                .all(|c| c.text.chars().count() <= JSON_CHUNK_MAX_CHARS + 4000),
+            "a chunk is oversized"
+        );
+    }
+
+    /// One chunk per row keyed by the first column, rendered header=value,
+    /// and the comment+header block as (header).
+    #[test]
+    fn chunk_tsv_is_one_row_per_chunk() {
+        let text = "# lemonade catalog\nid\tsize_gb\tlicence\nQwen3-4B\t2.5\tapache-2.0\n\nnomic\t0.3\tapache-2.0\n";
+        let c = chunk_tsv("images/models/cat.tsv", "code", text);
+        let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, vec!["(header)", "Qwen3-4B", "nomic"]);
+        assert!(
+            c[1].text.contains("size_gb=2.5\tlicence=apache-2.0"),
+            "{}",
+            c[1].text
+        );
+        assert_eq!((c[1].line_start, c[2].line_start), (3, 5));
+    }
+
+    /// Manifests, lockfiles and big generated files stay out; config stays in.
+    #[test]
+    fn config_data_files_skip_manifests_and_generated_files() {
+        let root = crate::test_scratch::path(format!("tilland-config-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let d = root.join("images/x");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("roles.json"), "{}").unwrap();
+        std::fs::write(d.join("cat.tsv"), "a\tb\n").unwrap();
+        std::fs::write(d.join("package.json"), "{}").unwrap();
+        std::fs::write(d.join("package-lock.json"), "{}").unwrap();
+        std::fs::write(
+            d.join("seccomp.json"),
+            "x".repeat(CONFIG_DATA_MAX_BYTES as usize + 1),
+        )
+        .unwrap();
+        let got: Vec<String> = config_data_files(&root)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(got, vec!["cat.tsv", "roles.json"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn floor_chunk(id: usize, score: f32) -> ScoredChunk {
@@ -2560,6 +3187,293 @@ mod tests {
                 panic!("a 0.80 best is covered, got OutOfCoverage {{ best: {best} }}")
             }
         }
+    }
+
+    /// 2692-afz3: a small project's own prose is in the corpus. README.md and
+    /// other top-level *.md, and docs/**/*.md, are chunked as `project`; a
+    /// nested tree outside docs/ is not swept in, and docs/cheatsheets stays
+    /// the cheatsheet root only (never indexed twice).
+    #[test]
+    fn chunk_corpus_indexes_the_projects_own_docs_as_project() {
+        let root = std::env::temp_dir().join(format!("tp-project-docs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let w = |rel: &str, body: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        w(
+            "README.md",
+            "# QR dialog\n\nThe QR dialog encodes the page URL.\n",
+        );
+        w("NOTES.md", "# Notes\n\nproject notes\n");
+        w("docs/guide.md", "# Guide\n\nhow to use it\n");
+        w("docs/cheatsheets/jq.md", "# jq\n\njq filters\n");
+        w("public/vendor/lib.md", "# vendored\n\nnot ours\n");
+        w("cheatsheets/utils/yq.md", "# yq\n\nyq filters\n");
+        let chunks = chunk_corpus(&root);
+        let kind_of = |p: &str| -> Vec<String> {
+            chunks
+                .iter()
+                .filter(|c| c.path == p)
+                .map(|c| c.kind.clone())
+                .collect()
+        };
+        assert!(
+            kind_of("README.md").iter().all(|k| k == PROJECT_KIND)
+                && !kind_of("README.md").is_empty()
+        );
+        assert!(!kind_of("NOTES.md").is_empty());
+        assert!(!kind_of("docs/guide.md").is_empty());
+        assert_eq!(
+            kind_of("docs/cheatsheets/jq.md"),
+            vec!["cheatsheet".to_string()],
+            "indexed once, as cheatsheet"
+        );
+        assert!(
+            kind_of("public/vendor/lib.md").is_empty(),
+            "nested trees are not swept in"
+        );
+        assert_eq!(
+            kind_of("cheatsheets/utils/yq.md"),
+            vec!["cheatsheet".to_string()]
+        );
+        let filtered = chunk_corpus_filtered(&root, Some(PROJECT_KIND));
+        assert!(
+            filtered.iter().any(|c| c.path == "README.md"),
+            "the project domain filter finds it"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ── 2685-ggf3: the per-embedder refusal-floor table ──────────────────
+
+    /// A measured embedder gets its table row whatever the id's spelling;
+    /// anything else gets the default, labelled unmeasured, never calibrated.
+    #[test]
+    fn embedder_floor_table_matches_its_row_and_labels_the_unmeasured() {
+        for id in [
+            "nomic-embed-text",
+            "nomic-embed-text:v1.5",
+            "Nomic-Embed-Text-v1.5.Q8_0.gguf",
+        ] {
+            let (floor, src) = floor_from_table(id);
+            assert_eq!(floor, 0.62, "{id}");
+            assert_eq!(src.label(), "table:nomic-embed-text", "{id}");
+        }
+        let (floor, src) = floor_from_table("bge-m3");
+        assert_eq!(floor, DEFAULT_REFUSAL_FLOOR);
+        assert_eq!(src, FloorSource::Unmeasured);
+        assert_eq!(src.label(), "default-unmeasured");
+    }
+
+    /// Every row cites a measurement; a floor with no measurement is the
+    /// default's job, not the table's.
+    #[test]
+    fn every_embedder_floor_row_cites_its_measurement() {
+        for row in EMBEDDER_FLOORS {
+            assert!(row.measured.len() > 20, "{} has no measurement", row.model);
+            assert!(row.refusal > 0.0 && row.refusal < 1.0, "{}", row.model);
+            assert_eq!(
+                row.model,
+                row.model.to_ascii_lowercase(),
+                "rows match lowercased ids"
+            );
+        }
+    }
+
+    /// ORDER 2693-masq. The Qwen3-Embedding floor is calibrated on the
+    /// labelled scores in openspec/groundtruth/local-experts/
+    /// floor-calibration-qwen3-embedding.jsonl (memo, CPU, with the query
+    /// instruction; doris's row numbers; doris's live case). Every row must
+    /// land where it is labelled: off-topic refused, on-topic accepted, and
+    /// the one recorded false refusal stays named in the data, not hidden.
+    /// The live case — a link-page spec hit at 0.46 answering a ComfyUI
+    /// question, marked above_floor under the old per-hit floor 0.45 — must
+    /// be refused by BOTH the coverage floor and the per-hit floor.
+    #[test]
+    fn qwen3_embedding_floor_refuses_the_live_off_topic_hit_and_keeps_recall() {
+        const MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
+        const ROWS: &str = include_str!(
+            "../../../openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding.jsonl"
+        );
+        let (floor, src) = floor_from_table(MODEL);
+        assert!(
+            matches!(src, FloorSource::Table(_)),
+            "{MODEL} must have a measured EMBEDDER_FLOORS row, got {}",
+            src.label()
+        );
+        let per_hit = RefusalThresholds::for_embedder(MODEL).0.min_score;
+        let (mut wrong, mut on, mut on_ok, mut off) = (Vec::new(), 0, 0, 0);
+        for line in ROWS.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).expect("calibration row");
+            let best = v["best"].as_f64().expect("best") as f32;
+            let accepted = best >= floor && best >= per_hit;
+            let want = v["expect"] == "accept";
+            if accepted != want {
+                wrong.push(format!(
+                    "{} best={best} floor={floor} per_hit={per_hit} expect={}",
+                    v["id"], v["expect"]
+                ));
+            }
+            match v["label"].as_str() {
+                Some("on") => {
+                    on += 1;
+                    on_ok += usize::from(accepted);
+                }
+                Some("off") => off += 1,
+                other => panic!("label {other:?}"),
+            }
+        }
+        assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
+        assert!(
+            on >= 12 && off >= 9,
+            "the labelled set shrank: on={on} off={off}"
+        );
+        // recall arm at the provisional 0.55: n=16 keeps 10/12 on-topic
+        // (0.46 and doris's 0.505 are the named refusals)
+        assert!(on_ok + 2 >= on, "on-topic accepted {on_ok}/{on}");
+        // the live case, by its number
+        assert!(
+            0.46 < per_hit,
+            "per-hit floor {per_hit} still marks 0.46 relevant"
+        );
+        assert!(0.46 < floor, "coverage floor {floor} still accepts 0.46");
+    }
+
+    /// ORDER 2693-masq (ruling b). The 0.6b floor on the larger n=52 set
+    /// (floor-calibration-qwen3-embedding-0.6b-n52.jsonl: two corpora, near
+    /// misses). PROVISIONAL: 0.55 was chosen on this same set. Every row lands
+    /// where it is labelled, including the named false refusals and the one
+    /// false accept; recall is 23/26 on-topic, off-topic refused 25/26, and the
+    /// old 0.48 is shown to accept 8 off-topic rows on this set.
+    #[test]
+    fn qwen3_embedding_06b_floor_on_the_n52_set() {
+        const MODEL: &str = "Qwen3-Embedding-0.6B-GGUF";
+        const ROWS: &str = include_str!(
+            "../../../openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-0.6b-n52.jsonl"
+        );
+        let (floor, src) = floor_from_table(MODEL);
+        assert_eq!(src.label(), "table:qwen3-embedding-0.6b");
+        let per_hit = RefusalThresholds::for_embedder(MODEL).0.min_score;
+        let (mut wrong, mut on, mut on_ok, mut off, mut off_ref, mut off_at_048) =
+            (Vec::new(), 0, 0, 0, 0, 0);
+        for line in ROWS.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).expect("calibration row");
+            let best = v["best"].as_f64().expect("best") as f32;
+            let accepted = best >= floor && best >= per_hit;
+            if accepted != (v["expect"] == "accept") {
+                wrong.push(format!("{} best={best} floor={floor}", v["id"]));
+            }
+            match v["label"].as_str() {
+                Some("on") => {
+                    on += 1;
+                    on_ok += usize::from(accepted);
+                }
+                Some("off") => {
+                    off += 1;
+                    off_ref += usize::from(!accepted);
+                    off_at_048 += usize::from(best >= 0.48);
+                }
+                other => panic!("label {other:?}"),
+            }
+        }
+        assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
+        assert_eq!((on, off), (26, 27), "the labelled set changed");
+        assert!(on_ok >= 23, "on-topic accepted {on_ok}/{on}");
+        assert!(off_ref >= 26, "off-topic refused {off_ref}/{off}");
+        assert_eq!(off_at_048, 8, "the old 0.48 accepted 8 off-topic rows here");
+        assert!(0.46 < floor && 0.46 < per_hit, "doris's 0.46 accepted");
+    }
+
+    /// Negative control for the pinned literals above: the nomic row and the
+    /// default per-hit floor are not moved by the Qwen3 calibration.
+    #[test]
+    fn qwen3_calibration_leaves_nomic_and_the_default_per_hit_floor_alone() {
+        assert_eq!(floor_from_table("nomic-embed-text").0, 0.62);
+        assert_eq!(
+            RefusalThresholds::for_embedder("nomic-embed-text")
+                .0
+                .min_score,
+            retrieve_min_score()
+        );
+        assert_eq!(
+            RefusalThresholds::for_embedder("bge-m3").0.min_score,
+            retrieve_min_score()
+        );
+    }
+
+    /// ORDER 2757-29dd. Qwen3-Embedding-4B has its own measured row, calibrated
+    /// on openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl
+    /// (memo, CPU, Q8_0, with the query instruction; 52 questions over two
+    /// corpora plus doris's live case). Every row must land where it is
+    /// labelled; the on-topic recall bound is 24 of 26 (the two named false
+    /// refusals stay in the data); doris's 0.46 is refused by both floors.
+    #[test]
+    fn qwen3_embedding_4b_floor() {
+        const MODEL: &str = "Qwen3-Embedding-4B-GGUF";
+        const ROWS: &str = include_str!(
+            "../../../openspec/groundtruth/local-experts/floor-calibration-qwen3-embedding-4b.jsonl"
+        );
+        let (floor, src) = floor_from_table(MODEL);
+        assert_eq!(src.label(), "table:qwen3-embedding-4b");
+        // the ollama tag names the same row
+        assert_eq!(
+            floor_from_table("qwen3-embedding:4b").1.label(),
+            "table:qwen3-embedding-4b"
+        );
+        let per_hit = RefusalThresholds::for_embedder(MODEL).0.min_score;
+        let (mut wrong, mut on, mut on_ok, mut off) = (Vec::new(), 0, 0, 0);
+        for line in ROWS.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).expect("calibration row");
+            let best = v["best"].as_f64().expect("best") as f32;
+            let accepted = best >= floor && best >= per_hit;
+            if accepted != (v["expect"] == "accept") {
+                wrong.push(format!("{} best={best} floor={floor}", v["id"]));
+            }
+            match v["label"].as_str() {
+                Some("on") => {
+                    on += 1;
+                    on_ok += usize::from(accepted);
+                }
+                Some("off") => {
+                    off += 1;
+                    assert!(!accepted, "off-topic {} accepted at {best}", v["id"]);
+                }
+                other => panic!("label {other:?}"),
+            }
+        }
+        assert!(wrong.is_empty(), "rows on the wrong side: {wrong:#?}");
+        assert!(
+            on >= 26 && off >= 27,
+            "the labelled set shrank: on={on} off={off}"
+        );
+        // recall bound: at most two labelled on-topic rows refused
+        assert!(on_ok + 2 >= on, "on-topic accepted {on_ok}/{on}");
+        // doris's live case, by its number
+        assert!(0.46 < floor && 0.46 < per_hit, "4b floors accept 0.46");
+    }
+
+    /// Negative control for the 4b row: the 0.6b, nomic and default floors
+    /// are unchanged, and neither Qwen3 size matches the other's row.
+    #[test]
+    fn qwen3_embedding_4b_row_leaves_the_other_floors_alone() {
+        let (f06, s06) = floor_from_table("Qwen3-Embedding-0.6B-GGUF");
+        assert_eq!(
+            (f06, s06.label().as_str()),
+            (0.55, "table:qwen3-embedding-0.6b")
+        );
+        assert_eq!(
+            floor_from_table("qwen3-embedding:0.6b").1.label(),
+            "table:qwen3-embedding-0.6b"
+        );
+        assert_eq!(floor_from_table("nomic-embed-text").0, 0.62);
+        let (fd, sd) = floor_from_table("Qwen3-Embedding-8B-GGUF");
+        assert_eq!(
+            (fd, sd.label().as_str()),
+            (DEFAULT_REFUSAL_FLOOR, "default-unmeasured")
+        );
+        assert_eq!(DEFAULT_REFUSAL_FLOOR, 0.62);
     }
 
     /// ORDER 821-73es. The sourdough shape: k real chunks, none similar
@@ -3542,13 +4456,80 @@ mod hybrid_rrf_and_chunk_breadcrumbs {
         assert!(bm.legacy_chunks());
         let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &[0, 1, 2], 2);
         assert_eq!(hybrid, top_k(&[1.0, 0.0], &vectors, 2));
-        // The same corpus chunked by this order's chunker fuses: the chunk BM25
-        // prefers leads.
+        // The same corpus chunked by this order's chunker FUSES: the chunk BM25
+        // prefers is IN the set. Until 2698-yrdh this asserted it also LEADS
+        // (hybrid[0] == 1). Disproof: that re-sort is what demoted a prose
+        // question's dense #1 to rank 4 on qr-project-docs (docs/privacy.md,
+        // nomic 0.627 and Qwen3-Embedding 0.597; recall@3 4/5 with lexical on,
+        // 5/5 off). Price: none measured on 1822-dmwz's own set. spec-rung1
+        // grades the citation SET, which ordering cannot change, and grades
+        // 5/5 before and after (and with lexical off). So membership keeps the
+        // fusion 1822-dmwz measured, and a prose question leads with the
+        // dense #1.
         chunks[2].text = format!("{BREADCRUMB_MARK}methodology/m.yaml > rule\nrule: keep it terse");
         let bm = Bm25::from_chunks(&chunks);
         assert!(!bm.legacy_chunks());
         let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &[0, 1, 2], 2);
-        assert_eq!(hybrid[0].0, 1, "{hybrid:?}");
+        let ids: Vec<usize> = hybrid.iter().map(|h| h.0).collect();
+        assert_eq!(
+            ids,
+            vec![0, 1],
+            "dense #1 leads, BM25's pick fused in behind it: {hybrid:?}"
+        );
+    }
+
+    /// 2698-yrdh: the measured shape. A prose question whose dense #1 BM25
+    /// ranks low keeps it at rank 1 while BM25's favourite still enters the
+    /// set. An identifier question keeps the fused order, which is the case
+    /// the re-sort exists for.
+    #[test]
+    fn a_prose_dense_first_is_not_demoted_by_the_fused_resort() {
+        let chunks = vec![
+            chunk(
+                0,
+                "docs/privacy.md",
+                "request records are deleted after seven days",
+            ),
+            chunk(
+                1,
+                "README.md",
+                "the site keeps visitor logs of every visit to the site",
+            ),
+            chunk(2, "docs/config.md", "the site deploys the public folder"),
+            chunk(3, "docs/theme.md", "colours and the avatar"),
+            chunk(4, "docs/links.md", "the list of links"),
+        ];
+        let mut chunks = chunks;
+        // a new-chunker index, so the lexical channel fuses for prose
+        chunks[4].text = format!("{BREADCRUMB_MARK}docs/links.md > Links\nthe list of links");
+        let bm = Bm25::from_chunks(&chunks);
+        assert!(!bm.legacy_chunks());
+        // dense: privacy best, then config, theme, links; the README is LAST
+        let vectors = vec![
+            vec![1.0f32, 0.0],
+            vec![0.0, 1.0],
+            vec![0.9, 0.436],
+            vec![0.8, 0.6],
+            vec![0.7, 0.714],
+        ];
+        let all: Vec<usize> = (0..5).collect();
+        let q = "how long does the site keep visitor logs";
+        assert!(!query_has_identifier(q));
+        let lex = bm.rank(q, Some(&all), 5);
+        assert_eq!(
+            lex.first().map(|t| t.0),
+            Some(1),
+            "premise: BM25 prefers the README: {lex:?}"
+        );
+        let hybrid = hybrid_top_k(q, &[1.0, 0.0], &vectors, &bm, &all, 4);
+        assert_eq!(
+            hybrid[0].0, 0,
+            "the dense #1 must stay first for a prose question: {hybrid:?}"
+        );
+        assert!(
+            hybrid.iter().any(|h| h.0 == 1),
+            "BM25's pick is still fused into the set: {hybrid:?}"
+        );
     }
 
     #[test]

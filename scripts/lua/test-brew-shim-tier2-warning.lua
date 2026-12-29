@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:317, order:2278-x4tw, spec:default-image
 --
@@ -20,7 +21,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("brew-shim-tier2-warning-fixture")
-local SH = fixture.posix_shell()
+local SH = fixture.direct_shell()
 local REL = "images/default/brew-shim-exec.sh"
 local SHIM = fixture.repo_root() .. "/" .. REL
 local S = T:scratch()

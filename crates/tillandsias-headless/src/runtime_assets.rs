@@ -276,6 +276,10 @@ pub(crate) fn image_context_rel(image_name: &str) -> Result<&'static str, String
         "webkit" => Ok("images/webkit"),
         // 1637-5765: the opt-in Flutter toolchain, built on first use.
         "flutter" => Ok("images/flutter"),
+        // 2959-c7x8: the opt-in Lean 4 toolchain, built on first use.
+        "lean" => Ok("images/lean"),
+        // 3037-sp91: the opt-in Blender (bpy) toolchain, built on first use.
+        "blender" => Ok("images/blender"),
         // 1874-b9tg: local image generation, built on first use.
         "imagegen" => Ok("images/imagegen"),
         // 1874-zry8: the opt-in ComfyUI studio, built only when a project enables it.
@@ -285,6 +289,8 @@ pub(crate) fn image_context_rel(image_name: &str) -> Result<&'static str, String
         // 2055-grzz: the audio studio appliance, built on first use.
         "audio-studio" => Ok("images/audio-studio"),
         "vault" => Ok("images/vault"),
+        // 3009-tau8: the nftables writer --mesh-login runs beside the node.
+        "mesh-fw" => Ok("images/mesh-fw"),
         name if studio_image_id(name).is_some() => Ok("images/studio"),
         other => Err(format!("Unknown image type: {other}")),
     }
@@ -374,13 +380,64 @@ pub(crate) use crate::test_support::env_lock;
 ///
 /// Acquire this BEFORE `env_lock` wherever both are held, so the pair always
 /// locks in one order.
+///
+/// The guard also marks the HOLDING THREAD (order 2696-sz78), so a podman
+/// crossing can refuse a test thread that does not hold it: see
+/// [`holds_podman_seam`]. Without that, a test that never meant to reach
+/// podman (the MCP `tools/list` fixtures, through `studio_key::enabled` ->
+/// `local_web_preview::inspect`) ran whatever binary another test had just
+/// pointed the seam at, and wrote a stray `ps` into that test's stub log.
 #[cfg(test)]
-pub(crate) fn podman_seam_lock() -> std::sync::MutexGuard<'static, ()> {
-    use std::sync::{Mutex, OnceLock};
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+pub(crate) fn podman_seam_lock() -> PodmanSeamLock {
+    let guard = PODMAN_SEAM.lock().unwrap_or_else(|e| e.into_inner());
+    HOLDS_PODMAN_SEAM.with(|held| held.set(true));
+    PodmanSeamLock { _guard: guard }
+}
+
+#[cfg(test)]
+static PODMAN_SEAM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static HOLDS_PODMAN_SEAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The held podman seam. `!Send` (it wraps a `MutexGuard`), so it is dropped
+/// on the thread that took it and the per-thread mark is cleared there.
+#[cfg(test)]
+pub(crate) struct PodmanSeamLock {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for PodmanSeamLock {
+    fn drop(&mut self) {
+        HOLDS_PODMAN_SEAM.with(|held| held.set(false));
+    }
+}
+
+/// True only on a thread that currently holds [`podman_seam_lock`].
+#[cfg(test)]
+pub(crate) fn holds_podman_seam() -> bool {
+    HOLDS_PODMAN_SEAM.with(|held| held.get())
+}
+
+/// One podman call for a thread that may not hold the seam (order 2745-sgj7):
+/// `None` while another test holds it, because `TILLANDSIAS_PODMAN_BIN` may then
+/// be that test's stub. Otherwise the call goes ahead, and the returned guard
+/// keeps a stub from being installed until it is dropped. A live test that runs
+/// alone is therefore still answered, where a flat refusal would tell it that a
+/// running container is stopped.
+#[cfg(test)]
+pub(crate) fn podman_turn() -> Option<Option<std::sync::MutexGuard<'static, ()>>> {
+    if holds_podman_seam() {
+        return Some(None);
+    }
+    match PODMAN_SEAM.try_lock() {
+        Ok(guard) => Some(Some(guard)),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(Some(e.into_inner())),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
 }
 
 #[cfg(test)]
@@ -476,6 +533,8 @@ mod tests {
             ("images/vault/Containerfile", "images/vault"),
             ("images/webkit/Containerfile", "images/webkit"),
             ("images/flutter/Containerfile", "images/flutter"),
+            ("images/lean/Containerfile", "images/lean"),
+            ("images/blender/Containerfile", "images/blender"),
             ("images/imagegen/Containerfile", "images/imagegen"),
             ("images/imagegen/Containerfile.cuda", "images/imagegen"),
             (
@@ -584,5 +643,44 @@ mod tests {
                 std::env::remove_var("XDG_DATA_HOME");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod image_context_parity {
+    // 3029-mfwi: `--mesh-login` failed with "Unknown image type: mesh-fw"
+    // because main.rs image_specs knew the image and this map did not, and
+    // the detached ensure helper resolves through this one.
+    #[test]
+    fn every_image_main_builds_resolves_here() {
+        let main = std::fs::read_to_string(
+            std::path::PathBuf::from(
+                std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+            )
+            .join("src/main.rs"),
+        )
+        .expect("read main.rs");
+        let start = main.find("fn image_specs(").expect("image_specs exists");
+        let body = &main[start..];
+        let end = body.find("\n}\n").expect("image_specs ends");
+        let mut seen = 0;
+        for line in body[..end].lines() {
+            let t = line.trim_start();
+            if !t.starts_with('"') || !t.contains("=> \"images/") {
+                continue;
+            }
+            for name in t.split("=>").next().unwrap().split('|') {
+                let name = name.trim().trim_matches('"');
+                seen += 1;
+                assert!(
+                    super::image_context_rel(name).is_ok(),
+                    "image_specs builds {name} but image_context_rel does not know it"
+                );
+            }
+        }
+        assert!(
+            seen >= 10,
+            "parsed only {seen} image names from image_specs"
+        );
     }
 }

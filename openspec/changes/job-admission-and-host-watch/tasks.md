@@ -1,3 +1,5 @@
+# Refreshed 2026-12-06 (2655-qwee, yoga): ticks cite a055604f3. Every other row item is `ready` with nothing landed as of this date. Not archived.
+
 # Tasks: job-admission-and-host-watch (story 2094-65yz)
 
 Nothing is built. The operator's rulings on the eight questions are recorded
@@ -14,17 +16,17 @@ on a host of their kind. 9igs is independent of all of them.
 
 - [x] 2094-65yz: operator review of the design and its eight questions;
       this change amended with the rulings (2026-11-17).
-- [ ] 2094-ay52: the queue, rules only — `queue.submit`, `queue.status`,
+- [x] 2094-ay52 (landed a055604f3: job_queue.rs, job_classes.toml; row still reads `ready`): the queue, rules only — `queue.submit`, `queue.status`,
       `queue.cancel`, `queue.list` on the lane socket; classes as data; the
       pure admission function; round-robin and the reserve rule; an admitted
       job registered as a watch; the `queue.*` index row and descriptions.
       Pressure is a fixture input.
-- [ ] 2095-kgdj: affordances — every restriction in the descriptions,
+- [x] 2095-kgdj (landed a055604f3: job_queue.rs; row still reads `ready`): affordances — every restriction in the descriptions,
       schemas and responses (design section 11); the required `idempotent`
       field and the run-once rule; one refusal shape with `reason`,
       `retry_after_seconds` and class limits; the affordance test; the
       bundle-splitting arm with an agent that reads only the tool list.
-- [ ] 2095-kgdj, same PR: add the three sentences (queue heavy work; make it
+- [x] 2095-kgdj, same PR (landed a055604f3: forge-agent-guidance.md line 42, forge-quick-intro SKILL.md line 19): add the three sentences (queue heavy work; make it
       idempotent and bundle it; wait with `watch.wait`) to
       `images/default/config-overlay/mcp/forge-agent-guidance.md` and to the
       `forge-quick-intro` skill, so in-forge agents see them.

@@ -125,7 +125,7 @@ Four specimens, all on this fleet, three of them on 2026-09-21 alone:
 |---|---|---|
 | the reset-flag litmus arm, order 1286-4437 | 12 **mentions** of `--reset-state` in the tree | 7/7 green — on a tree whose binary refused the flag, so the release shipped uninstallable |
 | the step-enforcement census, order 1329-m8dk | `assert_exit` as a **substring** anywhere in a step block | two steps ENFORCED whose only match was a COMMENT discussing enforcement |
-| a fixture's throwaway names, order 1325-ygq5 | five synthetic `litmus:…` names written as literals | `check-litmus-pin-claims.sh` read them as that file's own broken claims — five refusals in a ci-release suite |
+| a fixture's throwaway names, order 1325-ygq5 | five synthetic `litmus:…` names written as literals | `scripts/lua/check-litmus-pin-claims.lua` read them as that file's own broken claims — five refusals in a ci-release suite |
 | `lua/census-litmus-reachability.lua`, order 1333-jpq5 | two grandfathered-unbound tests named in its header | the same scanner refused the file — whose entire purpose is to REPORT unbound tests |
 
 The last one is the shape at its purest: the file was refused for doing its
@@ -151,7 +151,7 @@ L="lit""mus"            # in shell; the scanner greps for the joined literal
 printf 'name: %s:orphan-shape\n' "$L"
 ```
 
-In Markdown, name them freely — `check-litmus-pin-claims.sh` scans `*.sh` and
+In Markdown, name them freely — `scripts/lua/check-litmus-pin-claims.lua` scans `*.sh` and
 `*.c` only, which is why this page can print them and that script could not.
 
 **Writing a scanner or a fixture:** match as a KEY, anchored, never as a

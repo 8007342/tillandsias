@@ -1,4 +1,4 @@
-# @trace order:890-27mv — rendered by scripts/install-release-tier-timer.sh
+# @trace order:890-27mv — rendered by scripts/lua/install-release-tier-timer.lua
 # Carries placeholder tokens the installer substitutes; do not copy this .in
 # file into systemd directly. The literal placeholder spelling is deliberately
 # NOT written out here: the installer refuses any rendered unit still matching
@@ -22,7 +22,7 @@ ExecStart=@CHECKOUT@/scripts/local-ci.sh
 # rather than a timeout that reads like a failure.
 TimeoutStartSec=@TIMEOUT@
 # A red tier run is INFORMATION, not a unit failure to be retried: the record
-# it writes to the convergence check log (scripts/convergence-log-path.sh;
+# it writes to the convergence check log (scripts/lua/convergence-log-path.lua;
 # outside target/ since 888-vgs8) is what the freshness guard
 # consults, and it is written either way. Exiting non-zero here would mark the
 # unit failed and tell the operator nothing the log does not.

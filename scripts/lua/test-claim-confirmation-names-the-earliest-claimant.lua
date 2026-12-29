@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1370-tjme, order:1493-d93i, order:2165-uu9j
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -22,7 +23,8 @@ local function run(argv, cwd)
 end
 local ROOT = text.trim(run({ "git", "rev-parse", "--show-toplevel" }).stdout or "")
 if ROOT == "" then verdict.could_not_run("claim-confirmation-fixture", "not inside a git checkout") end
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or "tillandsias-plan"
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then verdict.could_not_run("claim-confirmation-fixture", "no plan binary: set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 local CHECK = ROOT .. "/scripts/lua/check-claim-confirmed.lua"
 local REL = "target/plan-scratch/uu9j-" .. tostring(math.random(100000, 999999)) .. tostring(math.random(100000, 999999))
 local W = ROOT .. "/" .. REL

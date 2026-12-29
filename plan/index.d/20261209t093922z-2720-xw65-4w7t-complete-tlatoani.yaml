@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: order-citations-resolve-sees-every-order-on-a-trace-line
+    field: status
+    value: completed
+    ts: "2026-12-09T09:39:22Z"
+    host: tlatoanis-macbook-air
+  - packet_id: carried-waiver-remedy-names-blocked-by-only-if-true
+    field: status
+    value: completed
+    ts: "2026-12-09T09:39:22Z"
+    host: tlatoanis-macbook-air
+events:
+  - packet_id: order-citations-resolve-sees-every-order-on-a-trace-line
+    event: {type: completed, ts: "2026-12-09T09:39:22Z", host: tlatoanis-macbook-air, sha: 945102d3b, summary: "Landed via #2167 in land-train 945102d3b. The @trace citation window chains per hop, so every order on a long @trace line is resolved; arm 10 was red on the pre-fix guard. Fixture 12/12, litmus:order-citations-trace-line-window."}
+  - packet_id: carried-waiver-remedy-names-blocked-by-only-if-true
+    event: {type: completed, ts: "2026-12-09T09:39:22Z", host: tlatoanis-macbook-air, sha: 77b75d3c1, summary: "Landed via #2170 in land-train 77b75d3c1. The carried-obligation remedy and methodology name blocked-by only if that row really blocks the work; a free-text reason counts the same (WAIVED-FREE, HINT arms). Fixture 41/41, litmus:carried-obligations-fixture."}

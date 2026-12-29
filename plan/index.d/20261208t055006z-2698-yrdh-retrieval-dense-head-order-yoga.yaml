@@ -1,0 +1,47 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by yoga at macuahuitl-fedora's direction (2026-12-08, option c: retrieval quality).
+packets:
+  - packet_id: retrieval-dense-head-loses-rank-to-fused-resort
+    order: "2698-yrdh"
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, retrieval]
+    estimated_hours: 6
+    title: "Hybrid retrieval protects the dense head in membership only: the fused re-sort pushes a prose question's dense #1 to rank 4"
+    context: |
+      From the two misses in #2113 (qr-project-docs). Both suggested levers already exist: BM25+dense RRF fusion
+      (spec::hybrid_top_k) and heading-aware chunking (the README is chunked per section: Layout, The QR dialog, Deploy).
+      MEASURED (yoga, trunk binary, scripts/lua/check-experts-project-rank.lua, TILLANDSIAS_RETRIEVE_LEXICAL=1|0):
+        corpus           embedder              lexical  recall@1  recall@3
+        qr-project       nomic-embed-text      on/off   1/1       1/1
+        qr-project-docs  nomic-embed-text      on       3/5       4/5
+        qr-project-docs  nomic-embed-text      off      3/5       5/5
+        qr-project       Qwen3-Embedding-0.6B  on/off   1/1       1/1
+        qr-project-docs  Qwen3-Embedding-0.6B  on       3/5       4/5
+        qr-project-docs  Qwen3-Embedding-0.6B  off      4/5       5/5
+      Cause of the log-retention miss: docs/privacy.md is DENSE #1 on both embedders (nomic 0.627, Qwen 0.597).
+      hybrid_top_k keeps the first k-slots dense chunks in the SET, then re-sorts the set by fused rank, so BM25 moved
+      that #1 to rank 4. The links miss is a genuine dense miss on both embedders (the README Layout chunk scores
+      higher) and no fusion change fixes it.
+      CANDIDATE FIX, measured but NOT landed: when !query_has_identifier(query), return the chosen set in its
+      construction order (the dense head in dense order, then the lexical picks) and skip the fused re-sort;
+      identifier questions keep the re-sort, which is what its own comment justifies. On qr-project-docs it gives
+      recall@3 5/5 on both embedders with lexical on (recall@1 unchanged: 3/5 nomic, 4/5 Qwen), and qr-project stays
+      1/1. It fails exactly one existing test, spec::hybrid_rrf_and_chunk_breadcrumbs::a_prose_question_is_served_dense_only,
+      whose last assertion pins the opposite (on a new-chunker index the chunk BM25 prefers leads a prose question),
+      a decision 1822-dmwz measured on spec-rung1 ("lifts in-corpus recall"). Six items cannot overturn that.
+    exit_criteria:
+      - "Re-measure the candidate fix on openspec/litmus-tests/groundtruth/spec-rung1.yaml (the 1822-dmwz set) with a current repo index: before/after per case. Land it only if spec-rung1 does not regress; otherwise record why fused order wins there and close this as a qr-corpus-only finding."
+      - "recall@1/@3 per embedder (nomic-embed-text, Qwen3-Embedding-0.6B) on qr-project, qr-project-docs and spec-rung1, before and after, in the PR."
+      - "If it lands, the 1822-dmwz assertion is replaced in the same commit with its disproof and price, never deleted silently."
+    unscoreable: "pinned-elsewhere: the groundtruth sets above and the crate's hybrid tests."
+    next_action: "spec-rung1 re-measure (needs a current repo index with nomic vectors)."
+    provenance: "macuahuitl-fedora 2026-12-08; measurements by yoga."
+    events:
+      - type: filed
+        ts: "2026-12-08T05:50:06Z"
+        host: yoga
+        summary: "filed in_progress with the before matrix and the measured candidate fix"

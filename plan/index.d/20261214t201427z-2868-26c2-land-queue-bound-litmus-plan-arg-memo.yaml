@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: land-queue-bound-litmus-plan-arg
+    order: 2868-26c2
+    status: ready
+    kind: improvement
+    priority: p3
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [land-queue, litmus, plan-binary]
+    related: [2835-yu7t, 2774-d5e3]
+    title: "land queue: pass the refreshed plan binary to the bound-litmus step as an explicit argument, so a fixture never resolves a stale target/release binary"
+    context: |
+      #2353 (2774-d5e3) was evicted in run321 because its fixture resolved target/release/tillandsias-plan
+      (stale) rather than the binary the queue had just refreshed and label-checked (#2419). The fixture now
+      runs the queue's own build-id/source-revision check and skips by name, but other fixtures can hit the same
+      gap. Coordinator 2026-12-14: an exported TILLANDSIAS_PLAN_BIN once leaked from one queue unit into the next
+      and evicted 2 PRs; gate units get a clean env on purpose.
+    next_action: "pass the refreshed $PLAN to the bound-litmus step only, as an explicit argument (not an exported env var), and have the step hand it to the litmus runner; never into the gate unit's env"
+    exit_criteria:
+      - "the bound-litmus step runs fixtures on the binary the queue refreshed and label-checked"
+      - "the gate unit's environment never carries that binary"
+    verifiable_closure: "test-land-queue-landing.lua arms: the bound-litmus step receives the refreshed binary as an argument; a following gate unit's env has no TILLANDSIAS_PLAN_BIN (negative control: the leak shape fails the arm)"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S. Suggested by memo after run321; shape set by the coordinator (argument, not env; prove no leak).
+    events:
+    - {type: filed, ts: "2026-12-14T20:14:27Z", host: memo, summary: "bound litmus can still resolve a stale target/release plan binary"}

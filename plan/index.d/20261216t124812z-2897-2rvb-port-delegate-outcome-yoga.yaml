@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-delegate-outcome
+    order: 2897-2rvb
+    title: "Port delegate-outcome.sh to Lua with the same register, reconcile, sweep, token and local-record decisions, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/delegate-outcome.sh
+      - scripts/lua/delegate-outcome.lua
+      - scripts/lua/test-delegate-outcome.lua
+      - openspec/litmus-tests/litmus-delegate-outcome-disposition-not-silent-shape.yaml
+      - methodology/in-forge-delegation.yaml
+    verifiable_closure: "litmus:delegate-outcome-disposition-not-silent-shape"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). Callers are agents following
+      methodology/in-forge-delegation.yaml, one litmus and the local-delegate ladder fixture. The outcome lines stay
+      as they are; the runner adds one verdict line after them.
+    exit_criteria:
+      - "both tools give the same outcome lines, exit codes and registry records over the same worlds, with every difference named in the PR"
+      - "a silent death is filed once as a fragment that tillandsias-plan check accepts"
+      - "the litmus, the methodology, the ladder fixture and the skill name the Lua, and the .sh is deleted"

@@ -321,6 +321,9 @@ fn satisfy_ca_bundle(debug: bool) -> Result<(), String> {
 /// `init_runtime_ca_trust` applies (a BEGIN and an END CERTIFICATE line), so
 /// the host refuses exactly what the container would otherwise have silently
 /// replaced with vendor roots. The error names the 472 state: `unreadable`.
+///
+/// @trace spec:certificate-validation (a missing or malformed CA names its path
+/// and refuses; validation is never silently disabled)
 pub(crate) fn ca_bundle_trustable(certs_dir: &std::path::Path) -> Result<(), String> {
     let crt = certs_dir.join("intermediate.crt");
     let text = std::fs::read_to_string(&crt).map_err(|e| {
@@ -364,9 +367,7 @@ impl Satisfier for RealSatisfier {
                 }
                 #[cfg(not(feature = "vault"))]
                 {
-                    return Err(
-                        "Vault prerequisite required but `vault` feature is disabled".to_string(),
-                    );
+                    Err("Vault prerequisite required but `vault` feature is disabled".to_string())
                 }
             }
             Service::Proxy => crate::bringup_timer::timed("proxy-ready", || {
