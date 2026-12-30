@@ -259,7 +259,7 @@ do
         if not s then bad[#bad + 1] = caller .. ": missing"
         else
             for _, l in ipairs(lines_of(s)) do
-                if not l:match("^%s*#") and has(l, "command -v nix") then bad[#bad + 1] = caller .. ": command -v nix"; break end
+                if not l:match("^%s*#") and not l:match("^%s*%-%-") and has(l, "command -v nix") then bad[#bad + 1] = caller .. ": command -v nix"; break end
             end
             if not has(s, "nix-toolbox.sh") then bad[#bad + 1] = caller .. ": does not consult nix-toolbox.sh" end
         end
