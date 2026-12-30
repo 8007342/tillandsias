@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:meta-orchestration, order:442, order:723-fndi, order:769-g2wr, order:1202-jpzy, order:2903-3qtg
 -- @env PATH TEMP TMPDIR HOME XDG_RUNTIME_DIR TILLANDSIAS_SMOKE_LOCK_ROOT TILLANDSIAS_SMOKE_LOCK_NAME TILLANDSIAS_DESTRUCTIVE_RESET_OK TILLANDSIAS_VZ_IMAGE_OVERRIDE
 -- @env-profile podman
