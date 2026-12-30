@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: shell-test-fixtures-are-ported-to-lua-in-waves-sized-by-the-pilot
+    field: next_action
+    value: |-
+      Coordinator decision, no port left to take. Measured 2026-12-30 by yoga over scripts/**/*.sh, bash fell from 176599 lines in 890 files (6c4679d76, the trunk commit when this row was filed) to 48157 lines in 142 files (trunk), 73 percent. Shell tests fell from 543 files and 94472 lines to 11 files and 2582 lines, six of them helpers in scripts/test-support. The exit criterion cannot be scored as written because it names a target recorded in the pilot note, and pilot row 2080-553e is still ready with no note. Either restate the criterion against these numbers and close this row, or close it as superseded.
+      The five top-level fixtures left are all decided. test-gate-stamp-memoization, test-pending-capability-row-does-not-wedge and test-nix-cache-service stay shell by coordinator ruling 2026-12-09 (2717-7v6d, scripts/portability/bootstrap-shell-allowlist.txt). test-wsl-builder-kill-reaches-guest is deferred to the Rust/Go phase (coordinator, 2026-11-25). test-macos-vsock-inference-closure is MODULE-BOUND, so not scheduled (plan/issues/shell-to-lua-module-bound-2026-12-01.md), and only a Mac with the VM can judge a port of it.
+    ts: "2026-12-30T21:44:03Z"
+    host: yoga
+    replaces_sha256: "9903dc66aee65ce3e879d8f505d3461f984dd0b3ca0a265bf536726de7fe8e6a"
