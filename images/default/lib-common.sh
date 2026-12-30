@@ -629,7 +629,8 @@ _install_agent_trailer_hook() {
     # Idempotent: skip if THIS version of the hook is installed. The marker is
     # the host trailer (order 1453-7rzd), so a forge holding the older
     # agent-only hook gets the new one.
-    if [ -f "$hook_file" ] && grep -q "Tillandsias-Host" "$hook_file" 2>/dev/null; then
+    # model-provenance-v1 (order 2886-qv5i) replaces the 1453-7rzd marker.
+    if [ -f "$hook_file" ] && grep -q "model-provenance-v1" "$hook_file" 2>/dev/null; then
         return 0
     fi
 
@@ -639,7 +640,11 @@ _install_agent_trailer_hook() {
 # @trace spec:forge-git-identity-anonymization
 # Every commit gets a Tillandsias-Host trailer (order 1453-7rzd): the fleet's
 # host attribution reads it, because a noreply author email has no host domain.
-# Agentic commits (TILLANDSIAS_AGENT) also get Co-Authored-By and Generated-By.
+# Agentic commits (TILLANDSIAS_AGENT) also get Co-Authored-By and Generated-By,
+# plus model-provenance-v1 (order 2886-qv5i): one Model: line per model that
+# worked since the previous commit and an aggregate Lane: line, printed by
+# tillandsias-model-provenance from the harness session data. The forge
+# writes them, not the model; an agent cannot omit them by forgetting.
 COMMIT_MSG_FILE="$1"
 COMMIT_SOURCE="${2:-}"
 
@@ -653,6 +658,18 @@ if [ -n "${TILLANDSIAS_GIT_HOST:-}" ] && ! grep -q "^Tillandsias-Host:" "$COMMIT
 fi
 
 [ -n "${TILLANDSIAS_AGENT_NAME:-}" ] || exit 0
+
+if ! grep -q "^Model:" "$COMMIT_MSG_FILE" 2>/dev/null; then
+    _prov="$(tillandsias-model-provenance 2>/dev/null || true)"
+    [ -n "$_prov" ] || _prov="$(printf 'Model: unknown reason=no-helper\nLane: unknown')"
+    _args=()
+    while IFS= read -r _l; do
+        [ -n "$_l" ] && _args+=(--trailer "$_l")
+    done <<< "$_prov"
+    git interpret-trailers --in-place "${_args[@]}" "$COMMIT_MSG_FILE" 2>/dev/null \
+        || { echo ""; printf '%s\n' "$_prov"; } >> "$COMMIT_MSG_FILE"
+fi
+
 grep -q "^Generated-By:" "$COMMIT_MSG_FILE" 2>/dev/null && exit 0
 
 git interpret-trailers --in-place \
@@ -1574,6 +1591,22 @@ if [ -r "$_tlc_embed_lib" ]; then
     trace_lifecycle "embed-endpoint" "${TILLANDSIAS_EMBED_ENDPOINT_VERDICT:-none}"
 fi
 unset _tlc_embed_lib
+# ORDER 2844-7aax: the default follows the backend. A Lemonade endpoint gets a
+# Lemonade id (embed_model_for_backend), and an inherited ollama name against
+# Lemonade is refused by name and replaced; nomic-embed-text stays the ollama
+# default only.
+if declare -F embed_model_guard >/dev/null 2>&1; then
+    if [ -n "${TILLANDSIAS_EMBED_MODEL:-}" ] \
+        && ! _tlc_guard="$(embed_model_guard "${TILLANDSIAS_EMBED_ENDPOINT:-}" "$TILLANDSIAS_EMBED_MODEL")"; then
+        trace_lifecycle "embed-model" "$_tlc_guard"
+        unset TILLANDSIAS_EMBED_MODEL
+    fi
+    unset _tlc_guard
+    if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
+        TILLANDSIAS_EMBED_MODEL="$(embed_model_for_backend "${TILLANDSIAS_EMBED_ENDPOINT:-}")"
+        export TILLANDSIAS_EMBED_MODEL
+    fi
+fi
 if [ -z "${TILLANDSIAS_EMBED_MODEL:-}" ]; then
     # The OLLAMA name — what the inference entrypoint pulls at startup
     # (919-vvyv D1) and what spec-index-ensure.sh embeds the corpus with.
@@ -1590,8 +1623,12 @@ fi
 # reason vocabulary (CLOSED set — never an ad-hoc string, never an ambiguous
 # "may still be building"):
 #   no-checkout    the expected project checkout is not a directory
-#   no-plan-crate  this project has no crates/tillandsias-plan (most projects)
+#   no-plan-crate  this project has no crates/tillandsias-plan AND the image's
+#                  own binary cannot serve. Most projects have no crate: with a
+#                  working image binary they are plainly `ready` (3073-dxh5)
 #   no-cargo       cargo is not on PATH in this image
+#   low-memory     MemTotal is under FORGE_EXPERTS_BUILD_MIN_MEM_MB, so no build is
+#                  started; the image's own binary keeps serving (2764-kezp)
 #   build-failed   cargo build returned non-zero
 #   build-timeout  cargo build exceeded FORGE_EXPERTS_BUILD_TIMEOUT
 #   binary-missing cargo succeeded but produced no artifact
@@ -1599,7 +1636,12 @@ fi
 #   stale-source   the binary built + installed but its compiled `capabilities`
 #                  surface lacks `answer` (or predates the order-569 probe) — the
 #                  checkout predates the expert crate (order 531)
-#   not-built      no build was ever started in this container
+#   no-project-cloned  a non-project session: start_forge_experts_async had
+#                  nothing to build (ORDER 2862-m7m2: written, never implied)
+#   not-built:never-started  RENDERED only, never written: no state file at
+#                  all, so start_forge_experts_async never ran in this
+#                  container (the lane skipped clone_project_from_mirror, or
+#                  the state dir differs between the entrypoint and the reader)
 _forge_experts_set_state() {
     local state="$1" reason="${2:-}"
     mkdir -p "$FORGE_EXPERTS_STATE_DIR" 2>/dev/null || return 0
@@ -1618,7 +1660,7 @@ _forge_experts_set_state() {
 # forge_experts_state_line — render the pinned grammar on stdout.
 # Consumed by inject_startup_context and by the forge-plan MCP wrapper's
 # error text. Always succeeds; an unreadable/absent state file renders
-# `degraded(not-built)` rather than an empty or ambiguous string.
+# `degraded(not-built:never-started)` rather than an empty or ambiguous string.
 forge_experts_state_line() {
     local state="" started=0 now=0 elapsed=0
     if [ -r "$FORGE_EXPERTS_STATE_DIR/state" ]; then
@@ -1647,7 +1689,8 @@ forge_experts_state_line() {
             printf 'degraded(%s)\n' "${state#degraded:}"
             ;;
         *)
-            printf 'degraded(not-built)\n'
+            # ORDER 2862-m7m2: say WHY, never a bare not-built.
+            printf 'degraded(not-built:never-started)\n'
             ;;
     esac
     return 0
@@ -1745,7 +1788,7 @@ generic_project_state_line() {
             printf 'degraded(%s)\n' "${state#degraded:}"
             ;;
         *)
-            printf 'degraded(not-built)\n'
+            printf 'degraded(not-built:never-started)\n'
             ;;
     esac
     return 0
@@ -1890,8 +1933,16 @@ forge_experts_use_image_binary() {
 start_forge_experts_async() {
     if [ -z "${TILLANDSIAS_PROJECT:-}" ] && [ -z "${TILLANDSIAS_PROJECT_PATH:-}" ]; then
         # Non-project session: nothing was cloned, so there is nothing to build.
+        # ORDER 2862-m7m2: the state is WRITTEN before every return, so the
+        # experts line names this instead of an unexplained not-built.
+        _forge_experts_set_state degraded no-project-cloned
+        _generic_project_set_state degraded no-project-cloned
         return 0
     fi
+    # ORDER 2862-m7m2: building is recorded FIRST, before the synchronous
+    # steps below, so no later step can leave the state file unwritten.
+    _forge_experts_set_state building
+    _generic_project_set_state building
     # Order 919-vvyv (D2): the spec-index root decision must run HERE, in the
     # entrypoint shell, so the harness and every MCP server it spawns inherit
     # the same FORGE_SPEC_INDEX_ROOT the backgrounded builder writes to. An
@@ -1907,8 +1958,6 @@ start_forge_experts_async() {
     [ -n "$_fgh_project_dir" ] || _fgh_project_dir="$PWD"
     install_project_guard_hooks "$_fgh_project_dir" || true
     unset _fgh_project_dir
-    _forge_experts_set_state building
-    _generic_project_set_state building
     (
         discover_generic_project >>/tmp/forge-lifecycle.log 2>&1 || true
         # ORDER 2683-3q5h: the image's tillandsias-plan serves unless the
@@ -1968,7 +2017,11 @@ start_forge_experts_async() {
         # CPU (measured: ~2min GPU, ~60min CPU cold; 0.05s warm) and nothing
         # else in this lane depends on it. Needs the tillandsias-plan binary
         # ensure_forge_experts just installed.
+        # ORDER 3073-254s: the HEAD before the build, so a commit made during a
+        # long cold build is caught on the follower's first tick.
+        _si_head="$(git -C "$(_forge_spec_index_project_dir)" rev-parse HEAD 2>/dev/null || true)"
         ensure_forge_spec_index >>/tmp/forge-lifecycle.log 2>&1 || true
+        follow_forge_spec_index_head "$_si_head" >>/tmp/forge-lifecycle.log 2>&1 || true
     ) &
     return 0
 }
@@ -2045,6 +2098,9 @@ _forge_spec_index_root_for_session() {
 # come from, keyed how), recorded on the packet as the open half.
 ensure_forge_spec_index() {
     local project_dir ensure generic ep model deadline models rc verdict
+    # Same resolution as _forge_spec_index_project_dir, written out because
+    # fixtures cut this function alone (test-forge-spec-index-follows-head
+    # arm 7 holds the two equal).
     project_dir=""
     if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
         project_dir="/home/forge/src/${TILLANDSIAS_PROJECT}"
@@ -2134,6 +2190,101 @@ ensure_forge_spec_index() {
         verdict="$(bash "$ensure" 2>>/tmp/forge-lifecycle.log)" || rc=$?
     fi
     echo "[spec-index] ${verdict:-no-verdict} (rc=${rc}, root=${FORGE_SPEC_INDEX_ROOT:-unset})"
+    return 0
+}
+
+# _forge_spec_index_project_dir — the checkout the spec index is built from:
+# the launched project, else the shell's cwd. One definition for the build
+# and the follower below. ensure_forge_spec_index spells the same rule out
+# inline; test-forge-spec-index-follows-head arm 7 holds them equal.
+_forge_spec_index_project_dir() {
+    if [ -n "${TILLANDSIAS_PROJECT:-}" ]; then
+        printf '%s\n' "/home/forge/src/${TILLANDSIAS_PROJECT}"
+    else
+        printf '%s\n' "$PWD"
+    fi
+}
+
+# follow_forge_spec_index_head <head-before-the-first-build> — ORDER 3073-254s.
+# The launch builds the index once, so every commit after it was invisible to
+# experts_retrieve: lean-forge's index sat 4 to 10 commits behind HEAD all
+# day (2026-12-23). The post-commit refresh hook cannot carry this: a project
+# with its own core.hooksPath shadows it, and it exits at once without
+# plan/index.yaml. So this lane re-runs the build whenever HEAD moves, however
+# the commit was made. A re-run is cheap: the producers are content-addressed
+# and reuse every vector already embedded.
+#
+# EVENTS, NOT A FAST POLL (operator ruling 2026-10-28: events over faster
+# polls; non-real-time means minutes). inotifywait (inotify-tools, in the forge
+# base) watches, none of them recursively: the git dir (HEAD), its logs/ (git
+# appends logs/HEAD on every HEAD move, a branch switch included), the common
+# dir (packed-refs) and the directory holding the current branch's ref (a
+# work/x branch lives in refs/heads/work/). After an event it waits until FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE
+# seconds (default 10) pass with no other, then compares HEAD, so a burst of
+# ref writes is one check and git's lock-file churn with no commit is none.
+# With no inotifywait it checks HEAD every FORGE_SPEC_INDEX_FOLLOW_INTERVAL
+# seconds (default 300). FAIL-SOFT, for the forge's life.
+# FORGE_SPEC_INDEX_FOLLOW=0 turns it off; FORGE_SPEC_INDEX_FOLLOW_WATCHER names
+# the watcher (a fixture seam); FORGE_SPEC_INDEX_FOLLOW_MAX bounds the waits.
+follow_forge_spec_index_head() {
+    local project_dir last head n=0 gd cd ref watcher name inw_pid beat
+    local -a dirs=()
+    if [ "${FORGE_SPEC_INDEX_FOLLOW:-1}" = 0 ]; then
+        echo "[spec-index] follow off (FORGE_SPEC_INDEX_FOLLOW=0)"
+        return 0
+    fi
+    project_dir="$(_forge_spec_index_project_dir)"
+    last="${1:-}"
+    [ -n "$last" ] || last="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || {
+        echo "[spec-index] follow skipped (no-git): ${project_dir} is not a git checkout"
+        return 0
+    }
+    _fsi_check() { # refresh when HEAD moved since the last build
+        head="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null)" || return 0
+        [ "$head" = "$last" ] && return 0 # 3073-254s:compare
+        echo "[spec-index] HEAD moved ${last:0:12} -> ${head:0:12}; refreshing"
+        ensure_forge_spec_index || true
+        last="$head"
+    }
+    # A commit made during the first build is caught before any wait.
+    _fsi_check
+    watcher="${FORGE_SPEC_INDEX_FOLLOW_WATCHER:-inotifywait}"
+    gd="$(git -C "$project_dir" rev-parse --absolute-git-dir 2>/dev/null)" || gd=""
+    cd="$(cd "$project_dir" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)" || cd=""
+    ref="$(git -C "$project_dir" symbolic-ref -q HEAD 2>/dev/null)" || ref=""
+    [ -d "$gd" ] && dirs+=("$gd")
+    [ -d "$gd/logs" ] && dirs+=("$gd/logs")
+    [ -n "$cd" ] && [ "$cd" != "$gd" ] && dirs+=("$cd")
+    [ -n "$ref" ] && [ -d "$cd/$(dirname "$ref")" ] && dirs+=("$cd/$(dirname "$ref")")
+    if command -v "$watcher" >/dev/null 2>&1 && [ "${#dirs[@]}" -gt 0 ]; then
+        echo "[spec-index] following HEAD of ${project_dir} on events (debounce ${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}s)"
+        exec 4< <("$watcher" -m -q -e close_write,moved_to,create,delete --format '%w%f' "${dirs[@]}" 2>/dev/null)
+        inw_pid=$!
+        beat="${FORGE_SPEC_INDEX_FOLLOW_BEAT:-300}"
+        while :; do
+            if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+            n=$((n + 1))
+            if read -r -t "$beat" name <&4; then
+                # Debounce: drain until the tree is quiet, then check once.
+                while read -r -t "${FORGE_SPEC_INDEX_FOLLOW_DEBOUNCE:-10}" name <&4; do :; done
+                _fsi_check
+            elif (( $? <= 128 )); then
+                echo "[spec-index] the watcher ended; checking every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s instead"
+                break
+            fi
+        done
+        kill "$inw_pid" 2>/dev/null || true
+        exec 4<&-
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then return 0; fi
+    else
+        echo "[spec-index] following HEAD of ${project_dir} every ${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}s (no ${watcher})"
+    fi
+    while :; do
+        if [ -n "${FORGE_SPEC_INDEX_FOLLOW_MAX:-}" ] && [ "$n" -ge "$FORGE_SPEC_INDEX_FOLLOW_MAX" ]; then break; fi
+        n=$((n + 1))
+        sleep "${FORGE_SPEC_INDEX_FOLLOW_INTERVAL:-300}"
+        _fsi_check
+    done
     return 0
 }
 
@@ -2337,9 +2488,9 @@ start_expert_serve_fail_soft() {
     esac
     # Something already on the port (an earlier lane, a manual server) is a
     # working endpoint, not an error.
-    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+    if (exec 3<>"/dev/tcp/localhost/${port}") 2>/dev/null; then
         # fd 3 lived only in the probe subshell; nothing leaks here.
-        trace_lifecycle "expert-serve" "skipped (already-listening): 127.0.0.1:${port} is already served"
+        trace_lifecycle "expert-serve" "skipped (already-listening): localhost:${port} is already served"
         return 0
     fi
     # The server's lifetime is stdin EOF (deliberate: `</dev/null` keeps the
@@ -2356,7 +2507,7 @@ start_expert_serve_fail_soft() {
     TILLANDSIAS_EMBED_ENDPOINT="${TILLANDSIAS_EMBED_ENDPOINT:-}" \
         nohup bash -c "tail -f /dev/null | '$bin' expert-serve --port '$port' --root '$project_dir'" \
         >>/tmp/forge-lifecycle.log 2>&1 &
-    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on 127.0.0.1:${port} (root ${project_dir}, pid $!)"
+    trace_lifecycle "expert-serve" "starting: ${bin} expert-serve on localhost:${port} (root ${project_dir}, pid $!)"
     return 0
 }
 
@@ -2383,9 +2534,17 @@ ensure_forge_experts() {
     crate_dir="$project_dir/crates/tillandsias-plan"
     if [ ! -f "$crate_dir/Cargo.toml" ]; then
         # NOT an error. Forges run on arbitrary projects and most have no plan
-        # crate. Named explicitly so an agent reading the state is never left
-        # guessing whether a build failed or was never applicable.
-        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent — this project has no plan expert"
+        # crate: there is nothing to build, and the image's binary is the expert,
+        # so the state is a plain ready (3073-dxh5, operator 2026-12-24). Only
+        # when that binary is missing or cannot answer is the state degraded,
+        # named so a reader never has to guess whether a build failed.
+        local img="${FORGE_IMAGE_PLAN_BIN:-/usr/local/bin/tillandsias-plan}"
+        if _forge_experts_probe_answer_surface "$img"; then
+            trace_lifecycle "experts" "ready (image): this project has no crates/tillandsias-plan — ${img} serves it, nothing to build"
+            _forge_experts_set_state ready
+            return 0
+        fi
+        trace_lifecycle "experts" "degraded (no-plan-crate): ${crate_dir}/Cargo.toml absent and ${img} cannot serve — this project has no plan expert"
         _forge_experts_set_state degraded no-plan-crate
         return 0
     fi
@@ -2437,6 +2596,20 @@ ensure_forge_experts() {
             return 0
         fi
         trace_lifecycle "experts" "cache-volume restore could not install ${cache_bin} -> ${bin_dst}; falling through to build"
+    fi
+
+    # Order 2764-kezp: no startup compile on a small guest. On a 4 GiB macOS
+    # guest one rustc of this crate reached 1.6 GB resident plus 0.5 GB swapped
+    # and the kernel killed the whole forge container (2026-12-25), so a job
+    # limit does not help. expert-serve is already on the image's binary; an
+    # unreadable MemTotal builds as before.
+    local mem_mb min_mb
+    min_mb="${FORGE_EXPERTS_BUILD_MIN_MEM_MB:-6000}"
+    mem_mb="$(awk '/^MemTotal:/{print int($2/1024)}' "${FORGE_EXPERTS_MEMINFO:-/proc/meminfo}" 2>/dev/null)" || mem_mb=""
+    if [ -n "$mem_mb" ] && [ "$mem_mb" -lt "$min_mb" ]; then
+        trace_lifecycle "experts" "degraded (low-memory): ${mem_mb} MB is under the ${min_mb} MB a tillandsias-plan build needs; staying on the image's binary (FORGE_EXPERTS_BUILD_MIN_MEM_MB=0 builds anyway)"
+        _forge_experts_set_state degraded low-memory
+        return 0
     fi
 
     if ! command -v cargo >/dev/null 2>&1; then
@@ -3087,6 +3260,11 @@ opencode_auth_contract_ok() {
 # is a bun single-file executable whose FIRST run pays a cold asset
 # extraction, unlike the ELF those timings came from.
 #
+# The terminal identity is SET here, never inherited (order 2921-xsns): a prompted
+# lane has no tty, so podman hands it TERM=xterm and no COLORTERM, opencode
+# 1.19.6 then draws in 256 colours, and neither marker appears. A good binary
+# was refused and rolled back on every prompted launch with a cold cache.
+#
 # `--pure` plus the updater guards keep this inside litmus:harness-byte-cheap,
 # which pins that a probe may not self-update.
 opencode_render_contract_ok() {
@@ -3100,6 +3278,7 @@ opencode_render_contract_ok() {
         XDG_STATE_HOME="$probe_root/state" \
         XDG_CONFIG_HOME="$probe_root/config" \
         OPENCODE_DB=:memory: \
+        TERM=xterm-256color COLORTERM=truecolor \
         DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 \
         timeout "$budget" "$bin_path" --pure </dev/null >"$out" 2>&1
     ) &
@@ -3382,6 +3561,12 @@ ensure_forge_harnesses() {
             "@openai/codex") bin=codex ;;
         esac
         if [ "$bin" = codex ] && ! _lane_wants codex; then
+            continue
+        fi
+        # 3071-q44e: codex is staged into a new slot, never reinstalled in
+        # the live tree a running codex reads (see codex_stage_refresh).
+        if [ "$bin" = codex ]; then
+            codex_stage_refresh "$npm_bin" || true
             continue
         fi
         # A project that pins its openspec CLI (openspec/cli-version) owns the
@@ -4290,7 +4475,7 @@ openspec_pin_marker() {
 # same prefix the foreground `openspec init` used, and nothing recorded which
 # version generated the committed /opsx sets — so every openspec release first
 # appeared as launch dirt. The pin moves only through the coordinator's
-# deliberate bump (scripts/openspec-pin.sh bump; skills/meta-orchestration).
+# deliberate bump (scripts/lua/openspec-pin.lua bump; skills/meta-orchestration).
 #
 # One prefix, one writer policy: the pinned version is installed into the same
 # global npm prefix every shell rc puts first on PATH (a side prefix would lose
@@ -4389,8 +4574,99 @@ openspec_init_if_absent() {
 }
 
 require_codex() {
+    # 3071-q44e: the promoted slot first; the shared prefix is the first-run
+    # and fallback path.
+    local slot_bin
+    slot_bin="$(codex_slot_root)/current/bin/codex"
+    if [ -x "$slot_bin" ] && codex_code_mode_host_present "$slot_bin"; then
+        CX_BIN="$slot_bin"
+        trace_lifecycle "install" "codex: available ($("$CX_BIN" --version 2>/dev/null || echo 'unknown'), slot $(basename "$(readlink -f -- "$(codex_slot_root)/current")"))"
+        return 0
+    fi
     CX_BIN="$(_require_harness codex "@openai/codex" codex)"
     return 0
+}
+
+# 3071-q44e: codex is refreshed into slots, never in place. npm replaces a
+# package tree even at the same version, and a codex started during that
+# rewrite cannot spawn its code-mode host. The refresh installs @latest into a
+# NEW slot and points `next` at it once it runs; the next launch, before its
+# own refresh starts, points `current` at `next`. A slot is never written once
+# `next` names it, and the two before `current` are kept for a codex still
+# running from one of them.
+codex_slot_root() {
+    printf '%s\n' "${PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/npm/codex"
+}
+
+codex_promote_staged() {
+    local root nxt cur keep d
+    root="$(codex_slot_root)"
+    nxt="$(readlink -- "$root/next" 2>/dev/null)" || return 0
+    [ -n "$nxt" ] && [ -x "$root/$nxt/bin/codex" ] || { rm -f -- "$root/next"; return 0; }
+    cur="$(readlink -- "$root/current" 2>/dev/null)" || cur=""
+    if [ "$nxt" != "$cur" ]; then
+        ln -sfn -- "$nxt" "$root/current.tmp" && mv -fT -- "$root/current.tmp" "$root/current" || return 0
+        trace_lifecycle "harness" "codex: switched to staged $nxt (was ${cur:-the shared prefix})"
+    fi
+    rm -f -- "$root/next"
+    # Keep current and the two newest before it.
+    keep=0
+    for d in $(ls -1dt -- "$root"/slot-* 2>/dev/null); do
+        [ "$(basename "$d")" = "$nxt" ] && continue
+        keep=$((keep + 1))
+        [ "$keep" -le 2 ] || rm -rf -- "$d"
+    done
+    return 0
+}
+
+# codex_stage_refresh <npm-bin> — install @openai/codex@latest into a new slot
+# and name it `next` when it runs and carries its code-mode host. Called under
+# ensure_forge_harnesses' npm-update lock.
+codex_stage_refresh() {
+    local npm_bin="$1" root slot cur have want
+    root="$(codex_slot_root)"
+    mkdir -p -- "$root" || return 1
+    cur="$(readlink -f -- "$root/current" 2>/dev/null)" || cur=""
+    slot="slot-$(date -u +%Y%m%dt%H%M%Sz)-$$"
+    if ! "$npm_bin" install -g --prefix "$root/$slot" --no-audit --no-fund "@openai/codex@latest" >/dev/null 2>&1; then
+        rm -rf -- "${root:?}/$slot"
+        trace_lifecycle "harness" "npm update failed for @openai/codex (non-fatal, using current)"
+        return 1
+    fi
+    IFS= read -r have < <("$root/$slot/bin/codex" --version 2>/dev/null) || have=""
+    if [ -z "$have" ] || ! codex_code_mode_host_present "$root/$slot/bin/codex"; then
+        rm -rf -- "${root:?}/$slot"
+        trace_lifecycle "harness" "@openai/codex@latest staged slot failed its probe (${have:-no --version}); keeping current"
+        return 1
+    fi
+    if [ -n "$cur" ] && [ -x "$cur/bin/codex" ]; then
+        IFS= read -r want < <("$cur/bin/codex" --version 2>/dev/null) || want=""
+        if [ "$have" = "$want" ]; then
+            rm -rf -- "${root:?}/$slot"
+            trace_lifecycle "harness" "codex: current is already $have"
+            return 0
+        fi
+    fi
+    ln -sfn -- "$slot" "$root/next.tmp" && mv -fT -- "$root/next.tmp" "$root/next"
+    trace_lifecycle "harness" "codex: staged $have as $slot; the next launch switches to it"
+}
+
+# codex_code_mode_host_present <codex-bin> — 0 when the @openai/codex install
+# that <codex-bin> runs carries its platform package's musl code-mode host,
+# which codex runs every shell command through (3071-q44e). npm nests the
+# platform package under the package or hoists it beside it; both are looked
+# at. A binary outside an npm @openai/codex package cannot be judged and
+# answers 0: the run reports its own error.
+codex_code_mode_host_present() {
+    local real pkg
+    real="$(readlink -f -- "$1" 2>/dev/null)" || return 0
+    case "$real" in
+        */node_modules/@openai/codex/*) pkg="${real%%/node_modules/@openai/codex/*}/node_modules/@openai/codex" ;;
+        *) return 0 ;;
+    esac
+    compgen -G "$pkg/node_modules/@openai/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex-code-mode-host" >/dev/null && return 0
+    compgen -G "${pkg%/codex}/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex-code-mode-host" >/dev/null && return 0
+    return 1
 }
 
 # require_antigravity: install the Antigravity CLI (agy) if absent. Unlike the
@@ -4430,21 +4706,33 @@ require_antigravity() {
     fi
 
     local _agy_installer _agy_url="https://antigravity.google/cli/install.sh"
-    local _attempt _max_attempts=3 _delay=2
+    local _attempt _max_attempts=3 _delay="${TILLANDSIAS_AGY_RETRY_DELAY_S:-2}" _agy_err
+    # 3022-zp9b: the failing step's own stderr (last lines), for the caller's
+    # error; AGY_INSTALL_STEP says which step failed: download or installer.
+    AGY_INSTALL_ERROR="" AGY_INSTALL_STEP=""
 
     for _attempt in 1 2 3; do
         trace_lifecycle "tools" "agy install attempt $_attempt/$_max_attempts"
         _agy_installer="$(mktemp 2>/dev/null)"
-        if [ -n "$_agy_installer" ] && curl -fsSL --max-time 90 "$_agy_url" -o "$_agy_installer" 2>/dev/null; then
-            if bash "$_agy_installer" --dir "$_target_dir" 2>/dev/null; then
-                rm -f "$_agy_installer" 2>/dev/null || true
+        _agy_err="$(mktemp 2>/dev/null)" || _agy_err=/dev/null
+        if [ -n "$_agy_installer" ] && curl -fsSL --max-time 90 "$_agy_url" -o "$_agy_installer" 2>"$_agy_err"; then
+            if bash "$_agy_installer" --dir "$_target_dir" 2>"$_agy_err"; then
+                rm -f "$_agy_installer" "$_agy_err" 2>/dev/null || true
                 date +%s > "$_stamp" 2>/dev/null || true
                 command -v agy >/dev/null 2>&1 && return 0
                 [ -x "$_target_dir/agy" ] && return 0
+                AGY_INSTALL_STEP=installer
+                printf 'the installer exited 0 but left no agy in %s\n' "$_target_dir" > "$_agy_err" 2>/dev/null || true
+            else
+                AGY_INSTALL_STEP=installer
             fi
+        else
+            AGY_INSTALL_STEP=download
         fi
+        AGY_INSTALL_ERROR="$(tail -n 5 "$_agy_err" 2>/dev/null)"
+        [ "$_agy_err" = /dev/null ] || rm -f "$_agy_err" 2>/dev/null || true
         rm -f "$_agy_installer" 2>/dev/null || true
-        trace_lifecycle "tools" "agy install attempt $_attempt failed (retry in ${_delay}s)"
+        trace_lifecycle "tools" "agy install attempt $_attempt failed at the $AGY_INSTALL_STEP: ${AGY_INSTALL_ERROR//$'\n'/ | } (retry in ${_delay}s)"
         sleep "$_delay" 2>/dev/null || true
         _delay=$(( _delay * 2 ))
     done
@@ -4776,6 +5064,29 @@ seed_claude_pretooluse_hook() {
     trace_lifecycle "config" "claude PreToolUse Bash bridge seeded (forge)"
 }
 
+# seed_claude_sessionstart_hook — order 3074-nr74. Merge the image's
+# SessionStart entry (tillandsias-plan policy session-start --hook, which adds
+# the project's plan/resume.md first section, or nothing) into
+# ~/.claude/settings.json, the same additive, idempotent way as the PreToolUse
+# bridge above. Forge-only.
+seed_claude_sessionstart_hook() {
+    [ "${TILLANDSIAS_HOST_KIND:-}" = "forge" ] || return 0
+    local overlay_root="${TILLANDSIAS_CONFIG_OVERLAY_ROOT:-/home/forge/.config-overlay}"
+    local overlay_cfg="$overlay_root/claude/settings.json"
+    local settings_cfg="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
+    local rc=0
+    [ -f "$overlay_cfg" ] || return 0
+    AGENT_SEED_OVERLAY="$overlay_cfg" _agent_seed_write "$settings_cfg" sessionstart || rc=$?
+    case "$rc" in
+        0) ;;
+        4) return 0 ;;
+        2) trace_lifecycle "config" "claude settings.json is not a JSON object; SessionStart hook NOT seeded"; return 1 ;;
+        3) trace_lifecycle "config" "claude SessionStart overlay invalid; hook NOT seeded"; return 1 ;;
+        *) return 1 ;;
+    esac
+    trace_lifecycle "config" "claude SessionStart resume hook seeded (forge)"
+}
+
 # @trace order:2017-wtbr
 # Sub-agent worktrees start from the session's HEAD, not the remote default.
 # Claude Code's default worktree.baseRef ("fresh") branches from origin/HEAD,
@@ -4927,7 +5238,11 @@ seed_agy_workspace_trust() {
 # without INDEX.md present.
 populate_hot_paths() {
     if [ -d /opt/cheatsheets-image ] && [ -d /opt/cheatsheets ]; then
-        if cp -a /opt/cheatsheets-image/. /opt/cheatsheets/ 2>/tmp/tillandsias-hot-paths-cp.err; then
+        # Order 1747-we43: copy the entries, not `.`. `cp -a src/. dst/` also
+        # sets times on dst itself, a tmpfs root the forge uid does not own,
+        # so it exited 1 on every launch (EPERM) after copying everything.
+        if find /opt/cheatsheets-image -mindepth 1 -maxdepth 1 \
+            -exec cp -a -t /opt/cheatsheets/ {} + 2>/tmp/tillandsias-hot-paths-cp.err; then
             if [ -f /opt/cheatsheets/INDEX.md ]; then
                 trace_lifecycle "hot-paths" "cheatsheets copied to tmpfs (/opt/cheatsheets)"
             else
@@ -5611,6 +5926,16 @@ inject_startup_context() {
         _inference_count=0
         _inference_status="NOT-READY (probe-helper-missing: ${_inference_state_lib} not present in this image)"
     fi
+    # Order 1747-we43: launch steps that logged FAILED, so a failure is not
+    # known only to whoever opens /tmp/forge-lifecycle.log by hand.
+    local _launch_failures="launch_failures=helper-missing"
+    local _launch_failures_lib="${BASH_SOURCE[0]%/*}/lib-launch-failures.sh"
+    if [[ -r "$_launch_failures_lib" ]]; then
+        # shellcheck source=lib-launch-failures.sh
+        source "$_launch_failures_lib"
+        tillandsias_launch_failures /tmp/forge-lifecycle.log
+        _launch_failures="$TILLANDSIAS_LAUNCH_FAILURES"
+    fi
     # Order 965-hz3f: the model warm-up verdict, written to tmpfs by
     # warm_tier_model_fail_soft during the lifecycle lane. Absent means the
     # lane has not reached the warm step yet — reported as `pending` rather
@@ -5916,6 +6241,7 @@ inject_startup_context() {
         _inference_status="${_inference_status:-}" \
         _inference_warm="${_inference_warm:-}" \
         _lane_state="${_lane_state:-}" \
+        _launch_failures="${_launch_failures:-}" \
         _ledger_lag_h="${_ledger_lag_h:-}" \
         _ledger_newest="${_ledger_newest:-}" \
         _model_warm_line="${_model_warm_line:-}" \
@@ -5932,6 +6258,9 @@ inject_startup_context() {
         _push_machine="${_push_machine:-}" \
         _seed="${_seed:-}" \
         TILLANDSIAS_CONTROL_SOCKET="${TILLANDSIAS_CONTROL_SOCKET:-}" \
+        TILLANDSIAS_HOST_NAME="${TILLANDSIAS_HOST_NAME:-}" \
+        TILLANDSIAS_HOST_OS="${TILLANDSIAS_HOST_OS:-}" \
+        TILLANDSIAS_HOST_SOURCE="${TILLANDSIAS_HOST_SOURCE:-}" \
         TILLANDSIAS_INFERENCE_TIER="${TILLANDSIAS_INFERENCE_TIER:-}" \
         version="${version:-}" \
         _startup_ctx render > "$ctx_file"; then
@@ -6060,6 +6389,10 @@ show_banner() {
     echo "  $banner_forge"
     echo "  $banner_project $(basename "$(pwd)")"
     echo "  $banner_agent $agent_name"
+    # ORDER 2863-wyby: say plainly where this is. The launcher sets the host
+    # facts; inside the forge every local clue names the container.
+    echo "  host: ${TILLANDSIAS_HOST_NAME:-unknown} (${TILLANDSIAS_HOST_OS:-unknown})"
+    echo "  You are in a Tillandsias forge; you push with git, not gh."
     echo "========================================"
     echo ""
 }

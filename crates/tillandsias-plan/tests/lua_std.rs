@@ -149,6 +149,23 @@ fn plan_bin() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_BIN_EXE_tillandsias-plan"))
 }
 
+/// 2969-76pb: on Windows a bare "bash" is System32's, which runs in WSL and sees
+/// none of this process's environment. Git's own is beside its exec path.
+fn git_bash() -> std::path::PathBuf {
+    if cfg!(windows)
+        && let Ok(o) = std::process::Command::new("git")
+            .arg("--exec-path")
+            .output()
+        && let Some(root) = std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim())
+            .ancestors()
+            .nth(3)
+        && root.join("bin/bash.exe").is_file()
+    {
+        return root.join("bin/bash.exe");
+    }
+    "bash".into()
+}
+
 #[test]
 fn the_lua_cli_is_sandboxed_by_default() {
     let out = std::process::Command::new(plan_bin())
@@ -219,7 +236,8 @@ fn no_caller_of_the_unsandboxed_opt_in_remains() {
 #[test]
 fn the_archiver_sweeps_in_the_default_sandbox() {
     let root = manifest_dir().join("../..");
-    let bash_ok = std::process::Command::new("bash")
+    let bash = git_bash();
+    let bash_ok = std::process::Command::new(&bash)
         .arg("--version")
         .output()
         .map(|o| o.status.success())
@@ -237,7 +255,7 @@ fn the_archiver_sweeps_in_the_default_sandbox() {
         "plan_index:\n  version: v1\n  steps:\n    - packet_id: fixture-done-row\n      order: 9998-done\n      status: completed\n      kind: defect\n      priority: p2\n      title: done row\n      events:\n        - type: completed\n          ts: \"2026-09-01T00:00:00Z\"\n          host: yoga\n          summary: done\n          evidence_refs: [fixture]\n    - packet_id: fixture-open-row\n      order: 9998-open\n      status: ready\n      kind: defect\n      priority: p2\n      title: open row\n",
     )
     .unwrap();
-    let out = std::process::Command::new("bash")
+    let out = std::process::Command::new(&bash)
         .current_dir(&root)
         .env("TILLANDSIAS_PLAN_BIN", plan_bin())
         .arg("scripts/archive-plan-packets.sh")

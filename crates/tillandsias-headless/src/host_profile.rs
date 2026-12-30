@@ -55,6 +55,166 @@ pub(crate) fn host_profile_for(
     )
 }
 
+/// 2946-wvya: the profile a small Linux host with an AMD XDNA NPU takes.
+pub(crate) const SMALL_NPU_PROFILE: &str = "linux-small-npu";
+
+/// Total memory (GiB) below which a Linux host with an AMD NPU is "small".
+/// Measured on yoga (14 GiB): the GPU router + embedder + the NPU 4B at ctx
+/// 16384 leave ~5 GB; at ctx 24576 the NPU model failed to load. A 32 GB
+/// host is not this class.
+pub(crate) const SMALL_NPU_MAX_GB: f64 = 24.0;
+
+/// Forge env the experts pipeline reads for its synthesis model
+/// (images/default/config-overlay/mcp/forge-plan.sh).
+pub(crate) const SYNTH_ENV: &str = "TILLANDSIAS_SPEC_EXPERT_MODEL";
+
+/// Pure: turn the plain `linux` answer into [`SMALL_NPU_PROFILE`] on a host
+/// with an AMD NPU and known memory below [`SMALL_NPU_MAX_GB`]. An explicit
+/// profile, any other answer, or unknown memory is left as it is.
+pub(crate) fn small_npu_override(
+    base: Option<String>,
+    explicit: Option<&str>,
+    amd_npu: bool,
+    ram_gb: Option<f64>,
+) -> Option<String> {
+    let explicit = explicit.map(str::trim).is_some_and(|p| !p.is_empty());
+    match base {
+        Some(b)
+            if b == "linux"
+                && !explicit
+                && amd_npu
+                && ram_gb.is_some_and(|g| g < SMALL_NPU_MAX_GB) =>
+        {
+            Some(SMALL_NPU_PROFILE.to_string())
+        }
+        other => other,
+    }
+}
+
+/// Pure over `root`: an `amdxdna` accel device with its `/dev/accel` node
+/// (the device half of npu_placement's `npu:amd:flm`; the engine half needs
+/// the inference container, which may not be up when a forge launches, and
+/// the profile's DELEGATE list falls back to the GPU 4B).
+pub(crate) fn amd_npu_present(root: &std::path::Path) -> bool {
+    let accel = root.join("sys/class/accel");
+    std::fs::read_dir(&accel)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("accel"))
+        .any(|n| {
+            std::fs::read_to_string(accel.join(&n).join("device/uevent"))
+                .unwrap_or_default()
+                .lines()
+                .any(|l| l.trim() == "DRIVER=amdxdna")
+                && root.join("dev/accel").join(&n).exists()
+        })
+}
+
+/// Linux total memory in GiB (`/proc/meminfo` MemTotal); `None` elsewhere or
+/// when the read fails.
+fn linux_ram_gb() -> Option<f64> {
+    if std::env::consts::OS != "linux" {
+        return None;
+    }
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .map(|kib| kib / (1024.0 * 1024.0))
+}
+
+fn with_small_npu(base: Option<String>) -> Option<String> {
+    let explicit = std::env::var(PROFILE_ENV).ok();
+    let base = small_cuda_override(base, explicit.as_deref(), largest_gpu_total_mib());
+    small_npu_override(
+        base,
+        explicit.as_deref(),
+        amd_npu_present(std::path::Path::new("/")),
+        linux_ram_gb(),
+    )
+}
+
+/// 2940-tey7: the profile a CUDA host with a small card takes.
+pub(crate) const SMALL_CUDA_PROFILE: &str = "linux-cuda-small";
+
+/// Card memory (MiB) from which a CUDA host keeps `linux-cuda`. Measured on
+/// lenovinha (RTX 3070 Laptop, 8 GB): linux-cuda's resident set does not fit,
+/// and llama.cpp's fit silently moves layers to RAM (2.5-3x slower).
+pub(crate) const CUDA_LARGE_MIN_MIB: u64 = 16 * 1024;
+
+/// Pure: turn `linux-cuda` into [`SMALL_CUDA_PROFILE`] when the largest card
+/// is below [`CUDA_LARGE_MIN_MIB`] or its size is unknown. An explicit
+/// profile, or any other answer, is left as it is.
+pub(crate) fn small_cuda_override(
+    base: Option<String>,
+    explicit: Option<&str>,
+    gpu_total_mib: Option<u64>,
+) -> Option<String> {
+    let explicit = explicit.map(str::trim).is_some_and(|p| !p.is_empty());
+    match base {
+        Some(b)
+            if b == "linux-cuda"
+                && !explicit
+                && !gpu_total_mib.is_some_and(|m| m >= CUDA_LARGE_MIN_MIB) =>
+        {
+            Some(SMALL_CUDA_PROFILE.to_string())
+        }
+        other => other,
+    }
+}
+
+/// The largest card's total memory, from the same reading as the host's
+/// memory block (#2525). None when no card reports it.
+#[cfg(not(feature = "host-services"))]
+fn largest_gpu_total_mib() -> Option<u64> {
+    None
+}
+
+/// The largest card's total memory (see above), host-services builds.
+#[cfg(feature = "host-services")]
+fn largest_gpu_total_mib() -> Option<u64> {
+    crate::gpu_memory::read()?
+        .get("gpus")?
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.get("total_mib")?.as_u64())
+        .max()
+}
+
+/// Pure: the experts synthesis model for `profile`: an explicit non-empty
+/// env value wins, else the profile's `experts.synth_model`, else none (the
+/// pipeline keeps the endpoint's default).
+pub(crate) fn synth_model_for(
+    roles: &str,
+    profile: &str,
+    explicit: Option<&str>,
+) -> Option<String> {
+    if let Some(e) = explicit.map(str::trim).filter(|e| !e.is_empty()) {
+        return Some(e.to_string());
+    }
+    let v: serde_json::Value = serde_json::from_str(roles).ok()?;
+    v["profiles"][profile]["experts"]["synth_model"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// The forge env pair for the synthesis model under `profile`, if any.
+pub(crate) fn forge_synth_env(profile: &str) -> Option<(&'static str, String)> {
+    synth_model_for(
+        crate::linux_relay::ROLE_MAP_JSON,
+        profile,
+        std::env::var(SYNTH_ENV).ok().as_deref(),
+    )
+    .map(|m| (SYNTH_ENV, m))
+}
+
 /// This host's unified memory in GiB on darwin (`sysctl -n hw.memsize`, the
 /// read accel_probe makes); `None` when the read fails.
 #[cfg(target_os = "macos")]
@@ -89,32 +249,70 @@ pub(crate) fn vm_guest() -> bool {
 
 /// The profile for this process's forges (`None` on a VM guest).
 pub(crate) fn host_profile() -> Option<String> {
-    host_profile_for(
+    with_small_npu(host_profile_for(
         std::env::var(PROFILE_ENV).ok().as_deref(),
         std::env::consts::OS,
         crate::effective_inference_tier(),
         vm_guest(),
         host_ram_gb(),
-    )
+    ))
 }
 
 /// The profile a HOST-side consumer (relay, role preload) reads. Those run
 /// only on a Linux host, never a VM guest, so the guest case cannot arise.
 #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
 pub(crate) fn host_side_profile() -> String {
-    host_profile_for(
+    with_small_npu(host_profile_for(
         std::env::var(PROFILE_ENV).ok().as_deref(),
         std::env::consts::OS,
         crate::effective_inference_tier(),
         false,
         host_ram_gb(),
-    )
+    ))
     .expect("a non-guest always has a profile")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_8_gb_cuda_card_takes_linux_cuda_small() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), None, Some(8192)).as_deref(),
+            Some("linux-cuda-small")
+        );
+    }
+
+    #[test]
+    fn a_24_gb_cuda_card_keeps_linux_cuda() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), None, Some(24_564)).as_deref(),
+            Some("linux-cuda")
+        );
+    }
+
+    #[test]
+    fn unknown_card_memory_takes_linux_cuda_small() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), None, None).as_deref(),
+            Some("linux-cuda-small")
+        );
+    }
+
+    #[test]
+    fn small_cuda_override_leaves_explicit_and_other_profiles() {
+        assert_eq!(
+            small_cuda_override(Some("linux-cuda".into()), Some("linux-cuda"), Some(8192))
+                .as_deref(),
+            Some("linux-cuda")
+        );
+        assert_eq!(
+            small_cuda_override(Some("linux".into()), None, Some(8192)).as_deref(),
+            Some("linux")
+        );
+        assert_eq!(small_cuda_override(None, None, Some(8192)), None);
+    }
 
     #[test]
     fn linux_with_gpu_cuda_is_linux_cuda() {
@@ -289,5 +487,86 @@ mod tests {
         );
         let (policy, why) = crate::linux_relay::chat_policy_from(map, &p);
         assert!(!policy.roles.is_empty(), "{p}: {why}");
+    }
+
+    /// 2946-wvya: a small Linux host with an AMD XDNA NPU takes
+    /// linux-small-npu; a big one, or one without the NPU, stays linux.
+    #[test]
+    fn a_small_linux_host_with_an_amd_npu_is_linux_small_npu() {
+        let base = |t| host_profile_for(None, "linux", t, false, None);
+        assert_eq!(
+            small_npu_override(base("cpu"), None, true, Some(14.0)).as_deref(),
+            Some(SMALL_NPU_PROFILE)
+        );
+        // At or above the boundary, or without the NPU: unchanged.
+        assert_eq!(
+            small_npu_override(base("cpu"), None, true, Some(SMALL_NPU_MAX_GB)).as_deref(),
+            Some("linux")
+        );
+        assert_eq!(
+            small_npu_override(base("cpu"), None, false, Some(14.0)).as_deref(),
+            Some("linux")
+        );
+        // Unknown memory is not assumed small: the NPU profile carries a model
+        // that only fits because the host was measured.
+        assert_eq!(
+            small_npu_override(base("cpu"), None, true, None).as_deref(),
+            Some("linux")
+        );
+        // Only the plain linux answer is overridden: an explicit profile, a
+        // CUDA host, a guest, or another OS keep their answer.
+        assert_eq!(
+            small_npu_override(Some("linux".into()), Some("linux"), true, Some(14.0)).as_deref(),
+            Some("linux")
+        );
+        assert_eq!(
+            small_npu_override(base("gpu-cuda"), None, true, Some(14.0)).as_deref(),
+            Some("linux-cuda")
+        );
+        assert_eq!(small_npu_override(None, None, true, Some(14.0)), None);
+        assert_eq!(
+            small_npu_override(Some("windows".into()), None, true, Some(14.0)).as_deref(),
+            Some("windows")
+        );
+    }
+
+    #[test]
+    fn the_amd_npu_read_needs_the_device_and_its_node() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(!amd_npu_present(t.path()));
+        let d = t.path().join("sys/class/accel/accel0/device");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("uevent"), "DRIVER=amdxdna\n").unwrap();
+        assert!(!amd_npu_present(t.path()), "no /dev/accel node");
+        std::fs::create_dir_all(t.path().join("dev/accel")).unwrap();
+        std::fs::write(t.path().join("dev/accel/accel0"), "").unwrap();
+        assert!(amd_npu_present(t.path()));
+        std::fs::write(d.join("uevent"), "DRIVER=intel_vpu\n").unwrap();
+        assert!(
+            !amd_npu_present(t.path()),
+            "an Intel NPU is not this profile"
+        );
+    }
+
+    #[test]
+    fn the_linux_small_npu_profile_exists_and_names_its_synth_model() {
+        let map: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../images/default/local-models-roles.json"
+        ))
+        .unwrap();
+        assert!(map["profiles"][SMALL_NPU_PROFILE].is_object());
+        let roles = include_str!("../../../images/default/local-models-roles.json");
+        assert_eq!(
+            synth_model_for(roles, SMALL_NPU_PROFILE, None).as_deref(),
+            Some("qwen3-it-4b-FLM")
+        );
+        // An explicit env wins; a profile with no field exports nothing.
+        assert_eq!(
+            synth_model_for(roles, SMALL_NPU_PROFILE, Some("Other-Model")).as_deref(),
+            Some("Other-Model")
+        );
+        assert_eq!(synth_model_for(roles, "linux", None), None);
+        assert_eq!(synth_model_for(roles, "linux", Some("  ")), None);
+        assert_eq!(synth_model_for(roles, "no-such-profile", None), None);
     }
 }

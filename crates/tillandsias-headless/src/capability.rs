@@ -68,6 +68,80 @@ pub(crate) struct ModelCap {
     /// never applies this floor. Role-map `synth_refusal_floor`, else 0.62.
     pub synth_refusal_floor: f64,
     pub fat: bool,
+    /// 2717-c77j: what this model was MEASURED able to do, from the role map's
+    /// `small_model_capability`, matched by key or `lemonade_ids`. Absent when
+    /// nothing was measured for it, or the measurement is another backend class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<Claim>,
+}
+
+/// One measured claim, rendered verbatim to the agents that pick models.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Claim {
+    /// The `small_model_capability` entry the claim came from.
+    pub measured_as: String,
+    /// Router roles the measurement supports (may be empty: hold no role).
+    pub roles: Vec<String>,
+    /// The one-line `realistic` statement.
+    pub realistic: String,
+    /// Where the rows are (cheatsheet anchor).
+    pub measured: String,
+}
+
+/// 2717-c77j: the measured claim for `id`, or None. An entry matches by its
+/// key or by any of its `lemonade_ids`. A claim never crosses backend class: an
+/// flm (NPU) id gets no claim from a llama.cpp measurement, and a
+/// `llamacpp-prism-fork` claim needs `backend` to name the prism fork.
+fn claim_for(smc: Option<&serde_json::Value>, id: &str, backend: Option<&str>) -> Option<Claim> {
+    let obj = smc?.as_object()?;
+    let (key, e) = obj.iter().find(|(k, e)| {
+        !k.starts_with('_')
+            && (k.as_str() == id || strings(e.get("lemonade_ids")).iter().any(|l| l == id))
+    })?;
+    let needs = e
+        .get("requires_backend")
+        .and_then(|b| b.as_str())
+        .unwrap_or("");
+    let is_flm = id.to_ascii_lowercase().ends_with("-flm");
+    if needs.starts_with("llamacpp") && is_flm {
+        return None;
+    }
+    if needs == "llamacpp-prism-fork" && !backend.is_some_and(|b| b.contains("prism")) {
+        return None;
+    }
+    Some(Claim {
+        measured_as: key.clone(),
+        roles: strings(e.get("roles")),
+        realistic: e.get("realistic")?.as_str()?.to_string(),
+        measured: e
+            .get("measured")
+            .and_then(|m| m.as_str())
+            .unwrap_or("")
+            .to_string(),
+    })
+}
+
+/// 2717-c77j: the lines an agent reads about this host's local models: one
+/// per model with a measured claim, naming its context bound, so a small model
+/// is told what it can and cannot be handed. Empty when nothing was measured.
+/// Only tests call it until a reader wires it in (2958-m2ya: outside tests it
+/// was dead code, and `-D warnings` failed for the tray feature set).
+#[cfg(test)]
+pub(crate) fn render_claims(r: &CapabilityRecord) -> String {
+    let mut out = String::new();
+    for (id, m) in &r.models {
+        let Some(c) = &m.claim else { continue };
+        let roles = if c.roles.is_empty() {
+            "no role".to_string()
+        } else {
+            c.roles.join(", ")
+        };
+        out.push_str(&format!(
+            "- {id} (context {}; measured as {}; roles: {roles}): {} [{}]\n",
+            m.ctx, c.measured_as, c.realistic, c.measured
+        ));
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,11 +241,13 @@ pub(crate) fn build(i: &Inputs) -> CapabilityRecord {
                 roles.insert(role.clone(), ids);
             }
         }
+        let smc = map.as_ref().and_then(|v| v.get("small_model_capability"));
         for m in all {
             models.entry(m.clone()).or_insert_with(|| ModelCap {
                 ctx: ctx_for(&m),
                 synth_refusal_floor: floor_for(&m),
                 fat: fat.contains(&m),
+                claim: claim_for(smc, &m, i.backend_version),
             });
         }
         if let Some(n) = p.get("max_resident").and_then(|n| n.as_u64()) {
@@ -606,7 +682,8 @@ mod tests {
             ModelCap {
                 ctx: 50,
                 synth_refusal_floor: 0.8,
-                fat: true
+                fat: true,
+                claim: None
             }
         );
         assert_eq!(
@@ -614,10 +691,72 @@ mod tests {
             ModelCap {
                 ctx: 100,
                 synth_refusal_floor: 0.62,
-                fat: false
+                fat: false,
+                claim: None
             }
         );
         assert_eq!(r.versions.backend, "llamacpp-b1");
+    }
+
+    /// 2717-c77j: on yolanda's windows-small profile the measured claim reaches
+    /// the Lemonade id it was measured as, the rendered line names the context
+    /// bound, a different model of the same size gets nothing, and an flm id
+    /// never inherits a llama.cpp claim.
+    #[test]
+    fn measured_claims_reach_lemonade_ids_and_never_cross_backend_class() {
+        let r = host("windows-small", Some("2026.47.1"));
+        let c = r.models["Qwen3-1.7B-GGUF"]
+            .claim
+            .as_ref()
+            .expect("Qwen3-1.7B-GGUF carries the Qwen3-1.7B-Q8_0 claim");
+        assert_eq!(c.measured_as, "Qwen3-1.7B-Q8_0");
+        assert!(c.roles.contains(&"ROUTER".to_string()));
+        assert!(
+            r.models["Qwen3-4B-Instruct-2507-GGUF"].claim.is_none(),
+            "Instruct-2507 is not the measured Qwen3-4B"
+        );
+        assert!(
+            r.models["qwen3-it-4b-FLM"].claim.is_none(),
+            "no claim for an flm id"
+        );
+        let text = render_claims(&r);
+        assert!(text.contains("- Qwen3-1.7B-GGUF (context "), "{text}");
+        assert!(text.contains("no code edits"), "{text}");
+        assert!(!text.contains("FLM"), "{text}");
+
+        let map = r#"{"profiles":{"p":{"chat_ctx_size":8192,
+            "roles":{"FAST":["x-FLM","pq"]}}},
+            "small_model_capability":{"_doc":"d",
+              "m":{"requires_backend":"llamacpp","lemonade_ids":["x-FLM"],
+                   "roles":["FAST"],"realistic":"r","measured":"c"},
+              "pq":{"requires_backend":"llamacpp-prism-fork","roles":["CODE"],
+                    "realistic":"p","measured":"c"}}}"#;
+        let with = |backend| {
+            build(&Inputs {
+                profile: Some("p"),
+                role_map_json: map,
+                accel_tier: "cpu",
+                accel_envelope: "",
+                lemonade_version: Some("1"),
+                backend_version: backend,
+                observed_at: T0,
+            })
+        };
+        let stock = with(Some("llamacpp-b1"));
+        assert!(
+            stock.models["x-FLM"].claim.is_none(),
+            "flm listed as a lemonade_id still gets none"
+        );
+        assert!(
+            stock.models["pq"].claim.is_none(),
+            "prism claim needs the prism backend"
+        );
+        assert!(
+            with(Some("llamacpp-prism-ba8becb")).models["pq"]
+                .claim
+                .is_some()
+        );
+        assert_eq!(render_claims(&with(None)), "");
     }
 
     #[test]

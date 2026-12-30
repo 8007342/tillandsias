@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lean-forge-agents-can-query-mathlib-search-as-an-mcp-tool
+    order: 3073-mlsr
+    unscoreable: "unpinnable-until-the-guard-exists: the litmus for the mathlib_search tool lands with the fix"
+    status: pending
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [lean, mcp, search, forge-plan]
+    related: [3024-zimc, 3040-3hhg, 2998-pend]
+    owned_files: [crates/tillandsias-plan/src/mathlib_tier.rs, images/default/config-overlay/mcp/forge-plan.sh, images/default/cli/lean-mcp-front.lua]
+    title: "p1: lean forge agents can query lean-search (with its lean-finder layer) as an MCP tool, and the lean MCP stops advertising tools it does not have"
+    context: |
+      macuahuitl-fedora 2026-12-23, operator-approved: the lean MCP's instructions advertise lean_leansearch,
+      lean_loogle, lean_leanfinder and lean_hammer_premise, all disabled (LEAN_MCP_DISABLED_TOOLS), so none is
+      listed. The project's lean-search service (lemma-finder serve, 127.0.0.1:7701) and its second layer
+      lean-finder (llama-server embedder, 7702, fused by lean-search hybrid) run as declared services agents can
+      start but not query; agents grep .lake/packages/mathlib instead. Only experts_retrieve's mathlib tier asks it.
+    next_action: |
+      A forge-plan MCP tool (mathlib_search) over tillandsias-plan mathlib-search, reusing mathlib_tier's client:
+      query, mode, k, goal -> ranked hits (name, kind, signature, module, score, source), with not-running /
+      not-ready / no-confident-hit refusals and remedies. lean-finder is reached through lean-search hybrid
+      (it is an embedder with no index of its own). The lean MCP front drops the disabled tools from the
+      instructions it serves and points at mathlib_search. Tool descriptions are DRAFT for the operator's wording OK.
+    exit_criteria:
+      - "in a fresh lean forge with lean-search running, a mathlib_search call for 'sum of two squares iff' returns Nat.eq_sq_add_sq_iff among its top hits; on linux-next before this row there is no such tool and the lean MCP instructions name four tools tools/list does not have"
+    notes: |
+      size: M. Shape from macuahuitl-fedora 2026-12-23.
+    events:
+      - type: filed
+        ts: "2026-12-24T05:16:46Z"
+        host: lenovinha
+        agent_id: linux-lenovinha-claude-20261224t051646z
+        summary: "filed from macuahuitl-fedora's operator-approved lean search request"

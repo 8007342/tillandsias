@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-derive-host-identity
+    order: 2895-csx4
+    title: "Port derive-host-identity.sh to a shared Lua module: its two callers are Lua and start bash only to read one slug"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/derive-host-identity.sh
+      - scripts/lua/derive-host-identity.lua
+      - scripts/lua/test-derive-host-identity.lua
+      - lib/lua/common/host_identity.lua
+      - scripts/lua/select-work-batch.lua
+      - scripts/lua/record-expert-accuracy.lua
+      - scripts/lua/test-expert-accuracy-provenance.lua
+    unscoreable: "fixture-scored"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The .sh asked for no built binary because the first work
+      selection on a fresh clone read it; that selector is Lua now (2792-7j8a), so every reader already has one.
+      The slug names the tracked per-host accuracy file and the default work seed, so it must not change for any host.
+    exit_criteria:
+      - "the Lua prints the .sh's slug and --explain table on this host and in every world the fixture stubs"
+      - "select-work-batch.lua and record-expert-accuracy.lua read the module, and the .sh is deleted"

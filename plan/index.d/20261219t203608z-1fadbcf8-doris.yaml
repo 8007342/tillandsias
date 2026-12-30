@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: yq-absent-on-a-windows-host-degrades-litmus-without-a-verdict-boundary
+    field: next_action
+    value: 'doris, 2026-12-19: work/871-4c3u makes the runner report a step that calls a missing yq as could-not-run, and names it in the summary. When that lands, check this row''s closure against it: today only litmus-no-unprotected-plan-ledger-readers calls yq.'
+    ts: "2026-12-19T20:36:08Z"
+    host: doris
+
+events:
+  - packet_id: yq-absent-on-a-windows-host-degrades-litmus-without-a-verdict-boundary
+    event:
+      type: note
+      ts: "2026-12-19T20:36:08Z"
+      host: doris
+      summary: |-
+        the runner fix is on work/871-4c3u

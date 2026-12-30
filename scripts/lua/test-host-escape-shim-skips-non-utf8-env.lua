@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2227-shu8, order:934-7jd4, spec:ci-release
 --
 -- test-host-escape-shim-skips-non-utf8-env.lua — the builder toolbox's

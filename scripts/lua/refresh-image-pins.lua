@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1716-t2gi
 --
 -- refresh-image-pins.lua — write images/image-pins.yaml, the record that
@@ -22,8 +23,10 @@
 
 local RECORD = "images/image-pins.yaml"
 
+local PLAN = require("common.fixture").plan_binary()
+if PLAN == "" then verdict.emit("blocked:refresh-image-pins:no-plan-binary", 2) end
 local census = proc.run({
-    argv = { "tillandsias-plan", "script", "run", "scripts/lua/check-image-pins.lua", "--", "--census" },
+    argv = { PLAN, "script", "run", "scripts/lua/check-image-pins.lua", "--", "--census" },
     timeout_ms = 60000,
 })
 if census.status ~= "exited" or census.code ~= 0 then

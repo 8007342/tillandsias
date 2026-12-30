@@ -1,0 +1,21 @@
+packets:
+  - packet_id: linux-small-npu-profile
+    order: 2946-wvya
+    title: "linux-small-npu role-map profile (qwen3-it-4b-FLM alone on the AMD NPU, ctx 16384) and the experts.synth_model profile field"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: [npu-placement-amd-flm-token]
+    owned_files:
+      - images/default/local-models-roles.json
+      - crates/tillandsias-headless/src/host_profile.rs
+      - crates/tillandsias-headless/src/main.rs
+    verifiable_closure: "litmus:local-models-role-map and litmus:router-first-turn-guard on the new profile, and the host_profile unit tests"
+    context: |
+      Shape agreed with memo-silverblue (option a; 16k with slim-8k; synth_model wired from the profile only
+      when TILLANDSIAS_SPEC_EXPERT_MODEL is unset). Measurements: plan/evidence/linux-npu-experts-yoga-2026-12-17.
+    exit_criteria:
+      - "a Linux host under 24 GiB with an amdxdna device and its node selects linux-small-npu; an explicit profile, CUDA, a guest, unknown memory or no NPU keep their answer"
+      - "the launcher exports TILLANDSIAS_SPEC_EXPERT_MODEL from experts.synth_model; an explicit env wins; a profile without the field exports nothing"
+      - "on yoga the selector answers linux-small-npu and the export names qwen3-it-4b-FLM"

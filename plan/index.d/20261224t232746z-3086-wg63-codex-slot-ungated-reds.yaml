@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: codex-slot-ungated-reds
+    order: 3086-wg63
+    title: "two ungated fixtures red on trunk since #2778 (codex slots): forge-push-affordances arm 3 and openspec-pin arm 8"
+    status: ready
+    kind: fix
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3071-q44e]
+    unscoreable: false
+    verifiable_closure: "test-forge-push-affordances.lua and test-openspec-pin.lua are both green on trunk."
+    context: >-
+      Found by macuahuitl-fedora's relay-preflight 2026-12-24; both fixtures are ungated
+      (refused:fixture-default-target:ungated-red), so the land gate never ran them on #2778.
+      (1) the code-mode-host refusal in entrypoint-forge-codex.sh had no remedy within the
+      fixture's window (its remedy is printed later by harness_missing_fatal); (2) arm 8 expected
+      codex to be reinstalled in place, but codex now stages a slot through codex_stage_refresh,
+      which the fixture did not cut.
+    exit_criteria:
+      - "forge-push-affordances arm 3 green: the refusal line carries its remedy."
+      - "openspec-pin arm 8 asserts codex is staged into next, not reinstalled in place."
+    events:
+      - type: filed
+        ts: "2026-12-24T23:27:46Z"
+        host: yoga
+        summary: "Filed from macuahuitl-fedora's relay-preflight finding."

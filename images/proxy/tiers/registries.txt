@@ -91,6 +91,30 @@ tmaproduction.blob.core.windows.net
 .google.com
 .microsoft.com
 .opencode.ai
+# Lean 4 (order 2959-c7x8, operator decision 2026-12-19). EXACT hosts, no
+# leading dot: loogle.lean-lang.org and other lean-lang.org services are
+# remote premise search, which stays off. Measured 2026-12-18
+# (research/lean-in-forges-2026-12-19.md appendix A, online.log): elan's
+# installer from elan.lean-lang.org, a project's lean-toolchain from
+# releases.lean-lang.org, `lake exe cache get` from cache.mathlib.org. Measured
+# 2026-12-19 in the sibling (order 2959-c7x8): `lake new <name> math` resolves
+# `require mathlib` through reservoir.lean-lang.org (Lake's package index;
+# TCP_DENIED for it until listed). Review of #2570 (doris), read from source:
+# elan 4.5.0 resolves stable/beta/nightly from release.lean-lang.org
+# (singular; elan-dist manifestation.rs DEFAULT_ORIGIN_JSON_URL); Mathlib
+# tags v4.15.0 to v4.31.0 fetch their cache from mathlib4.lean-cache.cloud or
+# lakecache.blob.core.windows.net (Cache/Requests.lean, the GET URLs; the
+# r2.cloudflarestorage.com host there is upload-only and is not added for Lean;
+# the model-hubs tier already lists .r2.cloudflarestorage.com for other reasons). The
+# elan binary and Mathlib's git dependencies come from github.com and
+# release-assets/objects.githubusercontent.com, already in the vcs tier.
+elan.lean-lang.org
+release.lean-lang.org
+releases.lean-lang.org
+reservoir.lean-lang.org
+cache.mathlib.org
+mathlib4.lean-cache.cloud
+lakecache.blob.core.windows.net
 
 # --- Cloud SDKs ---
 .amazonaws.com

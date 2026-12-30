@@ -121,7 +121,7 @@ IFS="$_ifs"
 # The stripped regime must still find a binary from the checkout itself, or a
 # refusal would say nothing about the fixture. Resolve it the way the
 # fixtures do (plan-binary-probe.sh), in that regime, which also RUNS it.
-if ! (cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN PATH="$stripped_path" \
+if ! (cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
         bash -c '. scripts/plan-binary-probe.sh && resolve_plan_binary' >/dev/null 2>&1); then
     echo "skip:fixture-default-target:no-default-target-plan-binary"
     exit 0
@@ -138,13 +138,24 @@ runner_n="$(_abs_runner 2>/dev/null)" || runner_n=""
 runner_s="$(env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
     bash -c "$(declare -f _abs_runner); ROOT='$ROOT'; _abs_runner" 2>/dev/null)" || runner_s=""
 
+# The cwd scratch stays OUTSIDE the checkout (the regime under test); it holds
+# nothing large. 3082-ficb: the gate regime's CARGO_TARGET_DIR does NOT: a
+# fixture that builds into it filled 13 GB of macuahuitl's RAM-backed /tmp
+# (gate-target plus a -musl sibling, land run 440, 2026-12-24), and an EXIT
+# trap does not run when bash dies of a signal. It lives under the checkout's
+# target/, and both are removed on every exit, signals included.
 scratch="$(mktemp -d)" || exit 3
-trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$ROOT/target/plan-scratch" || { rm -rf "$scratch"; exit 3; }
+gate_root="$(mktemp -d "$ROOT/target/plan-scratch/fixtures-default-target.XXXXXX")" || { rm -rf "$scratch"; exit 3; }
+trap 'rm -rf "$scratch" "$gate_root"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 GATE_ENV=()
 _gate_env() { # sets GATE_ENV, once: what a gate exports, with a fake product binary
     [ "${#GATE_ENV[@]}" -eq 0 ] || return 0
-    local g="$scratch/gate-target"
+    local g="$gate_root/gate-target"
     mkdir -p "$g/debug" "$g/release" && cp "$runner_n" "$g/release/${runner_n##*/}" || return 1
     printf '#!/bin/sh\necho gate-env\n' > "$g/debug/tillandsias" && chmod +x "$g/debug/tillandsias" || return 1
     GATE_ENV=(CARGO_TARGET_DIR="$g" TILLANDSIAS_SURFACE_ROOT="$ROOT" TILLANDSIAS_BIN="$g/debug/tillandsias"
@@ -206,13 +217,16 @@ while IFS= read -r f; do
     checked=$((checked + 1))
     if [ "$kind" = sh ]; then
         normal="$(cd "$scratch" && _bounded bash "$ROOT/$f" 2>&1)"; rc_n=$?
-        strip="$(cd "$scratch" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN PATH="$stripped_path" \
+        strip="$(cd "$scratch" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
                  "$TIMEOUT_CMD" "$DEADLINE" bash "$ROOT/$f" 2>&1)"; rc_s=$?
     else
         normal="$(cd "$ROOT" && _bounded env TILLANDSIAS_SCRIPT_RUNNER_BIN="$runner_n" "$runner_n" script run "$ROOT/$f" 2>&1)"; rc_n=$?
+        # 2815-heta: the stripped Lua regime hands its children an EMPTY runner
+        # and plan binary (the plan runtime passes a caller-supplied value, even
+        # "", and the probe reads empty as unset), so no runner is in reach.
         if [ -n "$runner_s" ]; then
-            strip="$(cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN PATH="$stripped_path" \
-                     TILLANDSIAS_SCRIPT_RUNNER_BIN="$runner_s" \
+            strip="$(cd "$ROOT" && env -u CARGO_TARGET_DIR -u TILLANDSIAS_PLAN_BIN -u TILLANDSIAS_SCRIPT_RUNNER_BIN PATH="$stripped_path" \
+                     TILLANDSIAS_SCRIPT_RUNNER_BIN="" TILLANDSIAS_PLAN_BIN="" \
                      "$TIMEOUT_CMD" "$DEADLINE" "$runner_s" script run "$ROOT/$f" 2>&1)"; rc_s=$?
         else
             strip="no default-target Lua runner"; rc_s=3

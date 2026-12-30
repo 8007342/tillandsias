@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1467-c8qg, order:2354-5biy, order:2444-vn38, spec:command-policies
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN PATH
 --
@@ -43,9 +44,10 @@
 
 local PLAN
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
-if not PLAN or PLAN == "" then PLAN = "tillandsias-plan" end
+if not PLAN or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
+if PLAN == "" then verdict.could_not_run("test-host-kind-evidence-not-from-workspace", "no plan binary: pass --plan, or set TILLANDSIAS_PLAN_BIN or TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 
 local UNSET = { "TILLANDSIAS_SKILL", "TILLANDSIAS_DESTRUCTIVE_RESET_OK", "TILLANDSIAS_HOST_KIND",
     "TILLANDSIAS_PRETOOLUSE_HOOK" }

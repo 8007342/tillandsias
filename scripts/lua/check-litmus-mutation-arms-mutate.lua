@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PWD
 -- @trace order:1059-pb2j, order:147
 --

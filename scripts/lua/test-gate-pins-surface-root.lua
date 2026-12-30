@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1925-ided, order:2301-2r4s, spec:methodology-accountability
 --
 -- test-gate-pins-surface-root.lua — the gate names its own checkout as the plan
@@ -52,7 +53,8 @@ T:must{ "cp", BIN, OLD .. "/target/release/tillandsias-plan" }
 -- pin is dropped from the call.
 local function claims(pin)
     local e = { CARGO_TARGET_DIR = OLD .. "/target", TILLANDSIAS_SURFACE_ROOT = pin }
-    local r = T:run{ fixture.posix_shell(), "scripts/test-claims-fleet-visible.sh", cwd = ROOT, env = e, stdin = "",
+    -- the Lua port (2824-9nm4) keeps the .sh's scratch under $CARGO_TARGET_DIR, which is this reproducer's premise
+    local r = T:run{ BIN, "script", "run", "scripts/lua/test-claims-fleet-visible.lua", cwd = ROOT, env = e, stdin = "",
         env_unset = { "TILLANDSIAS_SURFACE_ROOT" }, timeout_ms = 180000 }
     local o = "\n" .. (r.stdout or "") .. "\n" .. (r.stderr or "")
     local last = ""

@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: local-models-prompted-run-passes-agent-and-model
+    order: 2918-9caj
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [inference, opencode, local-models, linux]
+    related: [2717-swpn]
+    owned_files:
+      - images/default/entrypoint-forge-opencode.sh
+      - images/default/lib-local-models.sh
+      - scripts/lua/test-opencode-entrypoint-prompt.lua
+    verifiable_closure: "litmus:forge-agent-result-format"
+    title: "--local-models --prompt runs opencode run with --agent <default_agent> --model lemonade-router/auto; a cloud model under --local-models is refused, never run"
+    context: |
+      coordinator 2026-12-17; blocks operator velocity trial. On v56.12.17.1 'tillandsias --cloud 8007342/tillandsias
+      --local-models --prompt ...' printed note:local-models:offline-defaults model=lemonade-router/auto
+      default_agent=Router LemonadeLocal, yet ran "build · big-pickle": the prompted opencode run passes neither
+      --agent nor --model, so OpenCode's own defaults won (commit trailer Model: opencode/big-pickle).
+    next_action: "prompted path reads model + default_agent from the lane config and passes --agent/--model (opencode 1.19.6 run flags); cloud model refused with refused:local-models:cloud-model-selected:<model>; fixture arms."
+    exit_criteria:
+      - "--local-models --prompt argv carries --agent <default_agent> --model lemonade-router/auto (red on origin/linux-next)"
+      - "a config resolving to a cloud model under --local-models is refused with the token; opencode never runs"
+      - "without --local-models the prompted argv is byte-identical to today"
+    events:
+    - {type: filed, ts: "2026-12-17T07:44:12Z", host: memo, summary: "coordinator 2026-12-17; blocks operator velocity trial; related 2717-swpn"}
+    - {type: claim, ts: "2026-12-17T07:44:12Z", host: memo, summary: "claimed by memo at filing"}

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_ORDER_CITATIONS_ROOT
 -- @read-env TILLANDSIAS_ORDER_CITATIONS_ROOT
 -- @trace order:1234-zade, order:2321-feiw, order:2704-s7k5, order:2720-xw65, spec:spec-traceability
@@ -5,7 +6,7 @@
 -- check-order-citations-resolve.lua — PORTED from check-order-citations-resolve.sh
 -- (1118-fqfk carry). Every `@trace order:<id>` must name a packet that exists.
 --
--- WHY THIS EXISTS. validate-traces.sh detects GHOST TRACES for `spec:` and does
+-- WHY THIS EXISTS. validate-traces.lua detects GHOST TRACES for `spec:` and does
 -- not look at `order:` at all, although the documented annotation carries both.
 -- Order UNIQUENESS is gated among filed packets; order EXISTENCE is not, so a
 -- citation into the ledger, which is how a reader gets from code to the
@@ -25,7 +26,7 @@
 -- both spellings are read.
 --
 -- The tree is TILLANDSIAS_ORDER_CITATIONS_ROOT when set (the fixture's scratch
--- trees), else the repository root. `/usr/bin/grep` as in validate-traces.sh:
+-- trees), else the repository root. `/usr/bin/grep` as in validate-traces.lua:
 -- the shell `grep` may be a wrapper. Native Windows has no such path: there grep
 -- and find are PATH's, as Git's bash resolves them (2321-feiw).
 --

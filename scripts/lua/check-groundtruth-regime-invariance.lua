@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- preflight: gate-only-decider — its live regime synthesises one answer per run (plan-current-direction-bootstrap-question, ~4 s on lenovinha 2026-09-30, 0.1 s with inference down); a host property, not a decider cost, so the push door names it instead of deadline-skipping it (1518-8p5k)
 -- @trace order:928-qm8k, order:920-pxg6, order:764-p9w7, order:1500-gu5r, order:2801-j55b
 -- @env TILLANDSIAS_GROUNDTRUTH_DIR TILLANDSIAS_SPEC_INDEX_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_INFERENCE_ENDPOINT TILLANDSIAS_EMBED_ENDPOINT TILLANDSIAS_SPEC_EXPERT_ENDPOINT FORGE_SPEC_INDEX_DIR FORGE_SPEC_INDEX_ROOT PROJECT_ROOT XDG_CACHE_HOME
@@ -39,7 +40,7 @@ local function abs(p) if p:sub(1, 1) == "/" or p:match("^%a:[/\\]") then return 
 
 -- The plan binary, in resolve_plan_binary's order: the caller's TILLANDSIAS_PLAN_BIN
 -- first (a fixture plants a wrapper there), then the runner, then this checkout's build.
-local PLAN = envs("TILLANDSIAS_PLAN_BIN") or envs("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = (function() local ok, fx = pcall(require, "common.fixture"); return ok and fx.named_plan_binary() or nil end)() or envs("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if not PLAN and fs.exists("target/release/tillandsias-plan") then PLAN = "target/release/tillandsias-plan" end
 if not PLAN then verdict.emit("unavailable:no-runnable-plan-binary", 2) end
 PLAN = abs(PLAN)

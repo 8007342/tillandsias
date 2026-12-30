@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fragment-status-loss-fast
+    field: status
+    value: implemented
+    ts: "2026-12-16T23:54:58Z"
+    host: yoga
+
+events:
+  - packet_id: fragment-status-loss-fast
+    event:
+      type: progress
+      ts: "2026-12-16T23:54:58Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2491 head 4bf6151ef, 1.9 to 1.34 s with identical output. The query is not parallelised, its 0.82 s reading was a cold cache and it takes 0.14 s warm. A pass that cannot start now stops the check with a script error instead of dropping its findings; that case has no fixture arm

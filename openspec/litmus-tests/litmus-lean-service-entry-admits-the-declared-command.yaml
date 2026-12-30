@@ -1,0 +1,31 @@
+# @trace spec:local-web-preview, order:3043-bfsk
+#
+# A project's declared [[services]] command (3040-3hhg) runs under the lean
+# image's service entry, tillandsias-lean-service, which prepares the same
+# elan home and caches as the one-shot entry but admits the host-validated
+# command. tillandsias-lean keeps its program gate: only lean, lake, elan and
+# lean-lsp-mcp, even with TILLANDSIAS_LEAN_ENTRY=service inherited.
+# NEGATIVE CONTROL (verified 2026-12-22): on the v56.12.18.1 lean image the
+# service entry is absent, so the two service arms fail; with the new
+# lean-setup.lua under the OLD wrapper, the inherited-mode arm fails (rc 0),
+# which is why tillandsias-lean clears the variable.
+name: litmus:lean-service-entry-admits-the-declared-command
+spec: local-web-preview
+phase: post-build
+status: active
+description: >
+  Order 3043-bfsk. In the built lean image, tillandsias-lean refuses a project
+  binary with refused:lean:program, also when TILLANDSIAS_LEAN_ENTRY=service is
+  inherited; tillandsias-lean-service runs the declared binary by absolute path
+  and refuses a relative one; tillandsias-lean still runs lean.
+severity: high
+size: e2e
+
+preconditions:
+  - workspace contains images/lean/test/test-lean-setup-entries.lua
+
+critical_path:
+  - step: "both entries of the built lean image behave as declared"
+    command: "LEAN_IMAGE=\"${TILLANDSIAS_LEAN_IMAGE:-$(podman images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)tillandsias-lean:v' | head -1)}\"; test -n \"$LEAN_IMAGE\" || { echo 'FAIL: no tillandsias-lean image present'; exit 1; }; podman run --rm -v \"$PWD/images/lean/test:/t:ro,z\" --entrypoint lua \"$LEAN_IMAGE\" /t/test-lean-setup-entries.lua 2>&1"
+    timeout_ms: 120000
+    expected_behavior: "ok:lean-setup-entries:5/5"

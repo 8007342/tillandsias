@@ -3151,10 +3151,14 @@ pub fn opencode_main(cloud: String, prompt: Option<String>) -> i32 {
             eprintln!("[opencode] lemonade relay announce: {e}");
         }
 
-        let headless_cmd =
+        // 2869-gbh4: the forge learns which Mac it runs on.
+        let headless_cmd = format!(
+            "{}{}",
+            crate::host_identity::shell_exports(&crate::host_identity::env_pairs()),
             with_measurement_lane_stop(opencode_guest_command(&cloud, prompt.as_deref()), &|k| {
                 std::env::var(k).ok()
-            });
+            })
+        );
         let argv: &[&str] = &["/bin/bash", "-lc", &headless_cmd];
         let result = exec_over_stream_with_input_streaming(stream, argv, &[], |chunk| {
             use std::io::Write;

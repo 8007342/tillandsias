@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PWD TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:744-agyy (order 440, order 720-24u6), order:1247-sv4d, order:746-htj9
 --
@@ -27,6 +28,13 @@
 --
 -- Usage: tillandsias-plan script run scripts/lua/check-plan-schema-divergence.lua [-- [--plan <bin>] [index.yaml [schema.yaml]]]
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local SELF = "scripts/lua/check-plan-schema-divergence.lua"
 local CWD = env.get("PWD")
 local function run(argv)
@@ -44,7 +52,7 @@ while i <= #arg do
     if arg[i] == "--plan" then PLAN = arg[i + 1]; i = i + 2
     else pos[#pos + 1] = arg[i]; i = i + 1 end
 end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then PLAN = named_plan_bin() end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 
 local INDEX = pos[1] or "plan/index.yaml"

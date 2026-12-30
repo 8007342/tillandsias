@@ -1,0 +1,36 @@
+== image
+ad34c367a0cbb2148e0817f80b78b34a10ea8c95d30d0856e56f64ad7a391e99 3832165611
+== lake new proofs math (fetches Mathlib's cache)
+Current branch: HEAD
+Using cache from origin: (some leanprover-community/mathlib4)
+Attempting to download 9211 file(s) from leanprover-community/mathlib4 cache at https://cache.mathlib.org/mathlib4-master
+Downloaded: 9211 file(s) [attempted 9211/9211 = 100%, 848 KB/s]
+Still decompressing downloaded files...
+Decompressed 9211 file(s)
+Already decompressed 9211 file(s)
+TIMING rc=0 secs=94.494372157 :: lake new proofs math
+== lake exe cache get (explicit)
+Using cache from origin: (some leanprover-community/mathlib4)
+No files to download
+Already decompressed 9211 file(s)
+TIMING rc=0 secs=16.023641183 :: lake exe cache get
+== lake build Proofs.Demo
+Note: This linter can be disabled with `set_option linter.style.header false`
+info: Proofs/Demo.lean:7:0: 'demo_sq_nonneg' depends on axioms: [propext, Classical.choice, Quot.sound]
+⚠ [18448/18448] Ran Proofs.Demo:irArts
+warning: Proofs/Demo.lean: imports `Mathlib` from package `mathlib`, which is designed for use with the module system; consider adding `module` to the start of this file
+Build completed successfully (18448 jobs).
+TIMING rc=0 secs=15.247495210 :: lake build Proofs.Demo
+== where the bytes are
+lrwxrwxrwx. 1 forge forge 61 Dec 19 06:50 /s/demo/proofs/.lake -> /home/forge/.cache/tillandsias-project/lean/lake/demo__proofs
+leanprover/lean4:v4.37.1
+7.7G	/c/lean/lake/demo__proofs
+479M	/c/lean/mathlib
+8.0K	/c/lean/elan
+total 0
+drwxr-xr-x. 2 forge forge 41 Dec 19 06:50 .
+drwxr-xr-x. 3 forge forge 67 Dec 19 06:52 ..
+lrwxrwxrwx. 1 forge forge 48 Dec 19 06:50 leanprover--lean4---v4.37.1 -> /opt/elan/toolchains/leanprover--lean4---v4.37.1
+== volumes
+no lean volume
+done-live2

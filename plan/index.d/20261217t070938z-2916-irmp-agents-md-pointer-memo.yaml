@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: first-turn-agents-md-pointer-local-experts
+    order: 2916-irmp
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [inference, opencode, router, linux]
+    related: [2882-23cm]
+    owned_files:
+      - images/default/opencode-first-turn.mjs
+      - images/default/opencode-router.mjs
+      - images/default/local-models-roles.json
+      - scripts/lua/test-router-first-turn-guard.lua
+      - openspec/litmus-tests/litmus-router-first-turn-guard.yaml
+    verifiable_closure: "litmus:router-first-turn-guard"
+    title: "Slim first turn: forge facts outrank the project AGENTS.md; an over-budget AGENTS.md is deferred to ONE pointer line offering the Local Experts first, never truncated"
+    context: |
+      coordinator + operator 2026-12-16, follow-up to 2882-23cm. Today an over-budget first turn drops forge-slim-facts.md
+      (windows-small's only drop_order piece) while the project's AGENTS.md stays. Operator: "we actually want to wire the
+      Local Experts here :) so keep the wording small but offer the Local Experts early on".
+    next_action: "drop_order step project:agents-md ahead of the forge facts; pointer line (experts_retrieve only where the local agents have it); router replaces the whole block; guard arms."
+    exit_criteria:
+      - "a big AGENTS.md is deferred to the pointer (note first-turn-over-budget:agents-md-deferred:<n>), forge facts kept, the turn fits"
+      - "the pointer names experts_retrieve only where the local agents keep it; never on windows-small"
+      - "a small AGENTS.md is preloaded whole; no truncated project text is ever sent"
+    events:
+    - {type: filed, ts: "2026-12-17T07:09:38Z", host: memo, summary: "coordinator + operator 2026-12-16; related 2882-23cm"}
+    - {type: claim, ts: "2026-12-17T07:09:38Z", host: memo, summary: "claimed by memo at filing"}

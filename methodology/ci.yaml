@@ -363,7 +363,7 @@ integration_layers:
         the change-class tier of ./build.sh --check (light|scoped|full:
         decider, fixture, crate_unit); litmus_pre_build_cheap from the
         covering set (declared matches and instant/quick command matches,
-        exactly litmus-covering-specs.sh --relay-scope's run set)
+        exactly litmus-covering-specs.lua --relay-scope's run set)
       defers_to_cut: "litmus_pre_build_long (deferred:size); litmus_integration (deferred:phase); the over-cap tail (deferred:cap)"
       printed_as: "deferred:layer:cut:<spec> so a deferred spec is named where it was deferred"
     cut:

@@ -1,0 +1,10 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+status:
+  - packet_id: macos-and-windows-trays-pass-their-host-identity-into-the-guest
+    field: status
+    value: in_progress
+    ts: "2026-12-14T21:46:55Z"
+    host: tlatoanis-macbook-air
+events:
+  - packet_id: macos-and-windows-trays-pass-their-host-identity-into-the-guest
+    event: {type: claimed, ts: "2026-12-14T21:46:55Z", host: tlatoanis-macbook-air, summary: "claimed by tlatoanis-macbook-air on work/2869-gbh4: the macOS half (the tray passes TILLANDSIAS_HOST_ID/OS into every guest lane launch); the Windows half is left for yolanda"}

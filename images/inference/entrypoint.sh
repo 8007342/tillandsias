@@ -569,27 +569,13 @@ fi
 
 # ORDER 1118-d3b6 — NPU TELEMETRY, REPORTED HONESTLY RATHER THAN IMPLIED.
 #
-# openspec/specs/inference-container/spec.md:165-179 specifies "NPU tier rows
-# are additive and engine-gated", with N1/N2 selected only when
-# `spec:accel-capability-probe` reports a usable NPU. Before this line the string
-# `npu` appeared NOWHERE in this entrypoint: the spec described telemetry the
-# runtime never emitted, and the silence read as "the rows are satisfied" to
-# anyone checking. A spec claiming a capability the runtime does not report is
-# the same defect class as configuration asserting what the code does not do.
-#
-# PASSTHROUGH IS DEFERRED, NOT IMPLEMENTED, and the row's deliverable permits
-# exactly that ("Implement OR DEFER NPU device passthrough"). No --device flag
-# routes an NPU into this container today, and adding one is a feature behind
-# accel-capability-probe rather than a bug fix. What is fixed here is the LIE OF
-# OMISSION: the banner now states what is actually true, so a reader comparing
-# spec to runtime sees `none (passthrough not implemented)` instead of nothing
-# at all and drawing their own conclusion.
-#
-# DEVICE NODES, not a probe: Intel VPU/NPU presents as /dev/accel/accel* (and
-# older stacks as /dev/vpu*), AMD XDNA as /dev/xdna*. Absence of a node is
-# reported as absence of a usable NPU, which is the honest reading — this
-# container cannot see a device nobody passed in.
-NPU_STATUS="none (passthrough not implemented — 1118-d3b6)"
+# openspec/specs/inference-container/spec.md ("NPU tier rows are additive and
+# engine-gated") needs the runtime to say what it has. Order 481: the launcher
+# passes /dev/accel nodes the user can open, so a node here was delivered. That
+# is presence only. Whether an engine can use it is the engine's answer, not
+# this banner's. Absence means none was passed in: this container cannot see a
+# device nobody gave it.
+NPU_STATUS="none (no NPU device was passed to this container)"
 for _npu_node in /dev/accel/accel0 /dev/vpu0 /dev/xdna0; do
     if [ -e "$_npu_node" ]; then
         NPU_STATUS="device present at ${_npu_node} (engine support unverified)"

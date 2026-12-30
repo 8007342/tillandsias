@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: local-lane-first-turn-prompt-budget
+    event:
+      type: note
+      ts: "2026-12-17T08:51:09Z"
+      agent_id: windows-yolanda-claude-20261217t085110z
+      host: yolanda
+      summary: |-
+        Measured on yolanda 2026-12-17, v56.12.17.1: opencode run in a Local Models lane with a one-line prompt sent 30354 tokens to Qwen3-1.7B-GGUF (ctx_size 8192) and was refused: exceed_context_size_error. The relay, router and model selection all worked; the first-message size is the remaining blocker on windows-small.

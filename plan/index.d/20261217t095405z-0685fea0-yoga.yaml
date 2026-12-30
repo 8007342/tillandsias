@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: retire-tool-materialize-library
+    field: status
+    value: implemented
+    ts: "2026-12-17T09:54:05Z"
+    host: yoga
+
+events:
+  - packet_id: retire-tool-materialize-library
+    event:
+      type: progress
+      ts: "2026-12-17T09:54:05Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2507 head 7e4c80e4e, 6 bound litmuses green, preflight refused=0

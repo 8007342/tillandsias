@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:2239-5gb5, order:2175-ctin
 --
@@ -29,7 +30,7 @@
 local SCAN = "scripts/lua/scan-cargo-test-repo-roots.lua"
 local VAR = "_CARGO_FEATURE_TEST_INPUTS"
 local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
-if PLAN == nil or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if PLAN == nil or PLAN == "" then PLAN = require("common.fixture").plan_binary() end
 if PLAN == nil or PLAN == "" then
     verdict.emit("could-not-run:scan-cargo-test-repo-roots:no-plan-binary-named (set TILLANDSIAS_PLAN_BIN)", 3)
 end

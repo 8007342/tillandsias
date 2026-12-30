@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1588-27v3
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_PREFIX_BIN
 --
@@ -33,7 +34,7 @@ local function run(argv, opts)
     return proc.run(spec)
 end
 local ROOT = text.trim(run({ "git", "rev-parse", "--show-toplevel" }).stdout or "")
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
+local PLAN = require("common.fixture").plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
 local PREFIX = env.get("TILLANDSIAS_PLAN_PREFIX_BIN") or ""
 if ROOT == "" or PLAN == "" then
     verdict.could_not_run("claim-unknown-host-fixture", "needs a checkout and TILLANDSIAS_PLAN_BIN")

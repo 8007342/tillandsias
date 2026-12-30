@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: port-check-bash-dialect-to-plan-subcommand
+    event:
+      type: progress
+      ts: "2026-12-15T18:58:00Z"
+      agent_id: linux-memo-claude-20261215t185800z
+      host: memo
+      summary: |
+        SLICE PLAN (memo, coordinator-assigned). Port check-bash-dialect.lua to `tillandsias-plan check-bash-dialect` in three PRs; stdout and rc identical to the frozen Lua at every slice. The frozen Lua's per-file output order is MAIN, gnu-date, gnu-du, gnu-sed, bash4-builtin, procsub-source, empty-array, awk-v, case-in-cs (one-line pass), case-in-cs (open-$( pass), sed-brace/sed-i/stat-c, then the images/ case pass and the site-allowlist notes. Each slice ports a PREFIX of that order in Rust, and an embedded delegate Lua (derived from the frozen file, minus the ported rules) runs the remaining rules once over the same population and returns per-file records that the subcommand merges after its own lines.
+        SLICE 1 (work/2872-79zg): subcommand skeleton (env, population walk, bootstrap count, scan-empty and scan-files-multiple, summary, verdict, exit codes 0/1/3), the TRIGGER prefilter, and the MAIN rule group (bash-4 expansion/builtin/assoc/printf %T with the BASH_VERSINFO guard and allowlist). Thin shim with stripped-regime lookup and stale-binary fallback; frozen Lua; EQUIV arms (fixture corpus and real tree) and EQUIV-CONTROL.
+        SLICE 2 (child row): the regex groups gnu-date, gnu-du, gnu-sed, bash4-builtin, procsub-source, empty-array, plus awk-v; one EQUIV arm per group.
+        SLICE 3 (child row): the case-in-$( ) state machines (one-line and open-$( passes, images/), the sed/stat shell-word readers with the site allowlist; the delegate is removed.

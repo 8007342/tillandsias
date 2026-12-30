@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: spec-index-builder-stages-into-256mb-tmpfs
+    field: next_action
+    value: |-
+      Landed and gate-wired on yoga; CRITERION 2 STILL WANTS A FORGE. I could not run this on a host whose /tmp is a real 256 MB tmpfs (creating one needs root), so I proved the MECHANISM instead: with TMPDIR pointed at a nonexistent directory the build completed (ok:spec-index:built:22867), which is exactly the condition that used to give blocked:spec-index:no-tmpdir. A forge should confirm the closure as written — a cold first-launch build publishing vectors.jsonl and experts-probe moving to l1=ready — and, if it still fails, the verdict now prints both directories with their free space and names TILLANDSIAS_SPEC_INDEX_TMPDIR as the remedy, so the next report will name the cause rather than the step.
+
+      MEASURED by doris, 2026-12-19, trunk cf455db58, in a Linux VM with a real 256 MB tmpfs mounted on /tmp (private mount namespace) and a stub embed server returning 1024-number vectors. Cold build, default staging: ok:spec-index:built:34348, vectors.jsonl 439 MB, 34348 lines, /tmp empty afterwards. CONTROL with TILLANDSIAS_SPEC_INDEX_TMPDIR=/tmp: blocked:spec-index:payload-failed, naming the staging dir on /tmp at 100% of 256M. So criteria 1 and 3 hold, and the space half of criterion 2. LEFT: the same cold build inside a real forge with a real embed endpoint, and experts-probe reading l1=ready. If a forge first-launch log since then already shows that, close the row with it.
+    ts: "2026-12-19T17:56:52Z"
+    host: doris

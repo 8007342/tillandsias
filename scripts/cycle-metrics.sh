@@ -193,6 +193,9 @@
 
 set -uo pipefail
 
+# 2974-q53a: jq.exe ends every line with CRLF, and `read` keeps the CR. --binary writes plain newlines.
+case "${OSTYPE:-}" in cygwin*|msys*) jq() { command jq --binary "$@"; } ;; esac
+
 
 # ORDER 799-tb7q — resolve `jq` through the shared host-preferred /
 # toolbox-fallback dispatch instead of assuming the host has it.
@@ -586,7 +589,7 @@ printf 'experts_substitution: unknown (needs the agent harness tool log; not der
 # CALL VOLUME CANNOT SEE AN OUTAGE. A server that is DOWN writes no usage rows,
 # and neither does a server nobody called — both render as absence in every
 # count above. `health=` is the field that separates them, sourced from
-# scripts/check-mcp-expert-health.sh's JSONL rather than from usage at all.
+# scripts/lua/check-mcp-expert-health.lua's JSONL rather than from usage at all.
 #   health=ok           every expected expert answered its last probe
 #   health=ok-unexposed the servers answered, but the CYCLE reported the tools
 #                       were absent from its own tool surface (order 801-m9tk)

@@ -1,4 +1,5 @@
--- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_MSG_SERVE_BIN TILLANDSIAS_PLAN_BIN
+#!/usr/bin/env -S tillandsias-plan script run
+-- @env PATH HOME CARGO_TARGET_DIR TILLANDSIAS_MSG_SERVE_BIN TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1506-q7ab, order:2387-b6v2
 --
 -- test-fleet-msg-same-host.lua — the fleet message bus's SAME-HOST rung: the REAL
@@ -31,8 +32,9 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("fleet-msg-same-host")
+if fixture.posix_shell() ~= "bash" then T:skip("windows-has-no-unix-sockets-for-the-mover") end
 local SH = fixture.posix_shell()
-local BIN, PLAN = env.get("TILLANDSIAS_MSG_SERVE_BIN") or "", env.get("TILLANDSIAS_PLAN_BIN") or ""
+local BIN, PLAN = env.get("TILLANDSIAS_MSG_SERVE_BIN") or "", fixture.named_plan_binary() or ""
 if BIN == "" then
     local C = require("common.cargotest").new(T)
     BIN = C:build("tillandsias-headless", "tillandsias")
@@ -98,9 +100,11 @@ local function once(extra)
         env = mover_env(extra), timeout_ms = 60000 }
     return ((r.stdout or "") .. (r.stderr or "")):gsub("\r", "")
 end
-local function qid(x) return (x.out:gsub("^ok:msg:queued:", "")) end
+local function qid(x) return (x.out:match("^ok:msg:queued:([^\n]*)") or x.out) end
+-- 3094-nj4v: the mover rewrites the presence files (agents.renewed, agents.yaml) into every lane on
+-- each sweep; "untouched" means no message landed, so a snapshot leaves them out.
 local function snap(dir)
-    return T:run{ SH, "-s", "--", dir, stdin = '[ -d "$1" ] || exit 0\ncd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf "%s " "$f"; cksum <"$f"; done\n' }.stdout or ""
+    return T:run{ SH, "-s", "--", dir, stdin = '[ -d "$1" ] || exit 0\ncd "$1" && find . -type f ! -name agents.renewed ! -name agents.yaml | LC_ALL=C sort | while IFS= read -r f; do printf "%s " "$f"; cksum <"$f"; done\n' }.stdout or ""
 end
 local function wait_for(tenths, f)
     for _ = 1, tenths do
@@ -224,8 +228,18 @@ T:arm("6 wake: recv --wait returned within 2 s of the send, printing the message
 
 -- ── arm 8 ──
 b_before = snap(LANES .. "/b-default")
-T:must{ "mkdir", "-p", LANES .. "/d-default/outbox" }
-T:must{ "ln", "-s", "../../b-default/inbox/new", LANES .. "/d-default/outbox/new" }
+-- 2834-hr7z: the lane is built OUTSIDE the store and renamed in whole. Made
+-- in place (mkdir, then ln), an event-driven mover woken by the new lane dir
+-- ran its pass between the two, created outbox/new as a real dir, and `ln -s`
+-- then put its link INSIDE it: the arm no longer built the symlinked outbox
+-- it asserts about. The polling mover only rarely ran in that gap.
+T:must{ "mkdir", "-p", W .. "/d-staging/d-default/outbox" }
+T:must{ "ln", "-s", "../../b-default/inbox/new", W .. "/d-staging/d-default/outbox/new" }
+T:must{ "mv", W .. "/d-staging/d-default", LANES .. "/d-default" }
+-- Premise: the store now holds the symlinked outbox the arm is about.
+T:arm("8 premise: d-default/outbox/new is a symlink in the store",
+    text.trim(T:run{ "readlink", LANES .. "/d-default/outbox/new" }.stdout or "") == "../../b-default/inbox/new",
+    "readlink=[" .. tostring(T:run{ "readlink", LANES .. "/d-default/outbox/new" }.stdout) .. "]")
 wait_for(50, function() return text.contains(log(), "refused:msg:lane-not-plain:d-default") end)
 sleep(0.5)
 T:arm("8 plain: an outbox symlinked onto b-default's inbox is refused:msg:lane-not-plain; b's mail unread and unmoved",
@@ -247,7 +261,7 @@ local F_ID = qid(m("a-default", { "send", "--to", H .. "/b-default" }, BODY, S3)
 local fslog = once{ TILLANDSIAS_MSG_ROOT = S3, TILLANDSIAS_MSG_SKIP_FSYNC = "1" }
 x = m("a-default", { "status", F_ID }, nil, S3)
 T:arm("NEG-FSYNC: with fsync skipped the receipt stays pending and the mover says why (arm 1 fails)",
-    x.out == "pending" and text.contains(fslog, "refused:msg:ack-without-fsync:" .. F_ID), "status=[" .. x.out .. "]")
+    lines(x.out)[1] == "pending" and text.contains(fslog, "refused:msg:ack-without-fsync:" .. F_ID), "status=[" .. x.out .. "]")
 
 local S4 = W .. "/state/tillandsias/msg"
 T:must{ "mkdir", "-p", S4 .. "/lanes/a-default", S4 .. "/lanes/b-default" }

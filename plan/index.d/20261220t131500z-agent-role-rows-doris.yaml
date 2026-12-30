@@ -1,0 +1,162 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-generated-agent-role-keeps-its-tool-list-and-turn-limit-in-a-forge
+    order: 3001-7x4j
+    status: ready
+    kind: research
+    priority: p2
+    desired_release: v0.5
+    pickup_role: forge
+    capability_tags: [forge, agents]
+    related: [2995-rs36]
+    title: "Test in a forge that a generated agent keeps its tool list and stops at its turn limit"
+    context: |
+      Task 1 of openspec/changes/project-agent-roles/tasks.md, which landed with PR 2673.
+    next_action: "run one generated agent per harness, ask it for a tool outside its list, and let it reach its turn limit"
+    exit_criteria:
+      - "on the pinned Claude Code and OpenCode versions, a generated agent cannot use a tool outside its list, or the limit is recorded as prompt-only"
+      - "the same for the turn limit"
+      - "the results are written in task 1 of the change"
+    unscoreable: "needs a forge and a signed-in harness; the proof is the recorded run"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T13:15:00Z", host: doris, summary: "filed from the tasks of the agent-roles change"}
+  - packet_id: tillandsias-plan-checks-a-projects-agent-roles-file
+    order: 3001-ff4f
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, agents]
+    related: [2995-rs36]
+    title: "tillandsias-plan roles check refuses a roles file that breaks the schema"
+    context: |
+      Task 2 of openspec/changes/project-agent-roles/tasks.md, which landed with PR 2673.
+    next_action: "write the check with a fixture that has one arm for each refusal in the spec"
+    exit_criteria:
+      - "the schema, the path rule and the call graph are checked"
+      - "each refusal in the spec has a fixture arm that fails without it"
+    verifiable_closure: "litmus:agent-roles-check"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T13:15:00Z", host: doris, summary: "filed from the tasks of the agent-roles change"}
+  - packet_id: tillandsias-plan-renders-agent-roles-for-claude-code-and-opencode
+    order: 3001-bef6
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, agents]
+    related: [2995-rs36]
+    depends_on: [tillandsias-plan-checks-a-projects-agent-roles-file]
+    title: "tillandsias-plan roles render writes the Claude Code and OpenCode forms"
+    context: |
+      Task 3 of openspec/changes/project-agent-roles/tasks.md, which landed with PR 2673.
+    next_action: "write the renderer as a pure function and record its outputs"
+    exit_criteria:
+      - "both harness forms match recorded outputs"
+      - "a role whose tool is missing is left out"
+    verifiable_closure: "litmus:agent-roles-render"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T13:15:00Z", host: doris, summary: "filed from the tasks of the agent-roles change"}
+  - packet_id: the-forge-entrypoints-write-the-rendered-agent-roles-behind-a-host-flag
+    order: 3001-mpym
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, agents]
+    related: [2995-rs36]
+    depends_on: [tillandsias-plan-renders-agent-roles-for-claude-code-and-opencode]
+    title: "The two entrypoints write the rendered roles at start, behind a host-only flag that is off"
+    context: |
+      Task 4 of openspec/changes/project-agent-roles/tasks.md, which landed with PR 2673.
+    next_action: "add the flag, the off-proof test and the row with the flag's deadline"
+    exit_criteria:
+      - "with the flag off, a forge start writes nothing new, and a test proves it"
+      - "with the flag on, both entrypoints write the rendered roles"
+      - "a row carries the flag's deadline"
+    verifiable_closure: "litmus:agent-roles-entrypoints"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T13:15:00Z", host: doris, summary: "filed from the tasks of the agent-roles change"}
+  - packet_id: agent-roles-are-counted-in-the-first-turn-and-dropped-first
+    order: 3001-5ccz
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, agents]
+    related: [2995-rs36]
+    depends_on: [tillandsias-plan-renders-agent-roles-for-claude-code-and-opencode]
+    title: "Agent roles are counted in the OpenCode first-turn cost and dropped first"
+    context: |
+      Task 5 of openspec/changes/project-agent-roles/tasks.md, which landed with PR 2673.
+    next_action: "count roles in the first-turn measurement and put them first in each slim tier's drop order"
+    exit_criteria:
+      - "the first-turn measurement counts roles"
+      - "each slim tier drops roles before anything else"
+    verifiable_closure: "litmus:agent-roles-first-turn"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T13:15:00Z", host: doris, summary: "filed from the tasks of the agent-roles change"}
+  - packet_id: the-lean-project-runs-one-problem-with-its-planner-and-prover-roles
+    order: 3001-8dd2
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: forge
+    capability_tags: [forge, agents]
+    related: [2995-rs36]
+    depends_on: [a-generated-agent-role-keeps-its-tool-list-and-turn-limit-in-a-forge, the-forge-entrypoints-write-the-rendered-agent-roles-behind-a-host-flag, agent-roles-are-counted-in-the-first-turn-and-dropped-first]
+    title: "The Lean project runs one problem with its planner and prover roles"
+    context: |
+      Task 6 of openspec/changes/project-agent-roles/tasks.md, which landed with PR 2673.
+    next_action: "declare the two roles in the Lean project and run one problem with the flag on"
+    exit_criteria:
+      - "one problem is run with the declared planner and prover, and the result is recorded"
+      - "the operator turns the flag on or the feature is removed"
+    unscoreable: "the proof is one recorded run in a forge and the operator's decision"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T13:15:00Z", host: doris, summary: "filed from the tasks of the agent-roles change"}
+  - packet_id: codex-and-copilot-offer-agent-roles-only-with-a-tool-limit-that-holds
+    order: 3001-32jj
+    status: ready
+    kind: research
+    priority: p2
+    desired_release: v0.5
+    pickup_role: forge
+    capability_tags: [forge, agents]
+    related: [2995-rs36]
+    title: "Find out whether Codex and Copilot have a tool limit that can be tested"
+    context: |
+      Task 7 of openspec/changes/project-agent-roles/tasks.md, which landed with PR 2673.
+    next_action: "look for a tool limit in each harness and test it in a forge"
+    exit_criteria:
+      - "for each harness, a limit that holds in a test, or a recorded statement that there is none"
+      - "roles are offered there only if one holds"
+    unscoreable: "a research row: the proof is the recorded test of each harness"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T13:15:00Z", host: doris, summary: "filed from the tasks of the agent-roles change"}

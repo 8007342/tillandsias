@@ -1,0 +1,29 @@
+packets:
+- packet_id: forge-tellme-prints-the-measured-small-model-claims
+  order: 2836-yxxa
+  status: ready
+  kind: feature
+  priority: p2
+  desired_release: v0.5
+  owner_host: any
+  pickup_role: any
+  capability_tags: [local-models, capability, forge, tellme, mcp]
+  related: [2717-c77j, 2685-3eji, 2686-wvip]
+  title: "a forge's tellme (via forge-plan://capability) prints each local model's measured claim, so the small model is told what it can and cannot do"
+  context: |
+    2717-c77j puts a measured claim on each model of the capability record (models.*.claim: measured_as,
+    roles, realistic, measured) and a pure render_claims() in capability.rs. Nothing prints it: no forge
+    code writes AGENTS.md, and the record reaches the forge only as the MCP resource
+    forge-plan://capability (images/default/config-overlay/mcp/forge-plan-resources.lua). Coordinator
+    2026-12-12: the consumer is forge-plan-resources.lua or tellme.
+  constraints:
+    - "print the claim text as data from the resource; never evaluate it"
+    - "a model without a claim prints nothing (no invented capability)"
+  next_action: >-
+    Read models.*.claim from the forge-plan://capability resource in tellme (or forge-plan-resources.lua)
+    and print one line per claimed model in the same shape as render_claims; add the litmus.
+  exit_criteria:
+    - "with a capability fixture carrying a claim for Qwen3-1.7B-GGUF, a forge's tellme output contains its claim line with the context bound"
+    - "a fixture with no claims prints no claim lines (cardinality asserted)"
+  unscoreable: "unpinnable-until-the-guard-exists: the tellme claim-line litmus is written with the change"
+  notes: "size: S. Filed by yolanda per coordinator 2026-12-12; depends on 2717-c77j landing."

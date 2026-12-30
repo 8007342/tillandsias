@@ -1,0 +1,26 @@
+packets:
+  - packet_id: port-allocate-gate-step-prefix-to-lua
+    order: 2923-jmxm
+    title: "Port scripts/allocate-gate-step-prefix.sh to Lua and see an added step that git calls a rename"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/allocate-gate-step-prefix.sh
+      - scripts/lua/allocate-gate-step-prefix.lua
+      - scripts/lua/test-gate-step-prefix-allocation.lua
+      - scripts/lua/test-gate-step-prefix-affordances.lua
+    unscoreable: "fixture-scored"
+    context: |
+      The allocator finds the steps a push adds with git diff --diff-filter=A, which
+      has rename detection on. A push that retires one step and adds a similar one at a
+      taken prefix shows as a rename, so the added step is not seen. Reproduced on yoga
+      2026-12-17: 300-old.step moved to 280-mine.step beside 280-taken.step answered
+      ok:gate-step-prefix:no-collision, with two steps at 280 in the tree.
+      Also, --base with no value exits 1 with no verdict (shift 2 under set -e).
+    exit_criteria:
+      - "the .sh is gone, both land tools call the Lua, and the two fixtures pass on it"
+      - "an added step that git pairs with a deleted one is moved off a taken prefix, pinned by an arm"

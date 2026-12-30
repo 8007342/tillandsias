@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:439, order:429, order:2373-f26m, spec:forge-hot-cold-split
 --

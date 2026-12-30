@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1132-r4mt, order:965-sxec, order:2346-754w
 --
 -- test-archiver-could-not-run-is-self-naming.lua — every exit-3 site of archive-plan-packets.sh

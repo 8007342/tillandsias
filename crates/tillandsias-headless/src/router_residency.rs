@@ -26,7 +26,9 @@
 //! Models excluded by licence are reported the same way. Device-speed
 //! placement (2778-47r5) is not here.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tillandsias_core::experts_rungs::{
     Action, Excluded, Lane, Measurement, NeedsDownload, Plan, Reason, Rung,
@@ -159,6 +161,14 @@ pub struct LadderOutcome {
     pub skipped: Vec<(Rung, Reason)>,
 }
 
+/// 2918-gnyp: a router tells its queue depth only when a turn finishes, so an
+/// older report than this says nothing about the line now.
+const QUEUE_REPORT_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+/// Reports kept, over all forges and models; the oldest goes first.
+const QUEUE_REPORTS_KEPT: usize = 32;
+/// Models `gpu.status` lists; `waiting` sums them all.
+const QUEUE_MODELS_LISTED: usize = 8;
+
 /// The router's residency book: what is resident on which lane, and the room
 /// left for new loads in MiB.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -170,6 +180,9 @@ pub struct Residency {
     pub needs_download: Vec<NeedsDownload>,
     /// 2778-dy4p: catalog models excluded by licence; never candidates.
     pub excluded: Vec<Excluded>,
+    /// 2918-gnyp: (router session, model) to the turns it last said were
+    /// waiting for that model, and when.
+    pub queues: BTreeMap<(String, String), (u64, Instant)>,
 }
 
 impl Residency {
@@ -191,6 +204,7 @@ impl Residency {
             last_refusal: None,
             needs_download: plan.needs_download.clone(),
             excluded: plan.excluded.clone(),
+            queues: BTreeMap::new(),
         }
     }
 
@@ -437,7 +451,10 @@ impl Residency {
     /// call (`outcome: ok`) on a named model counts. The span's lane says
     /// which lane ([`lane_of_span`]); a model served on both lanes is main,
     /// never downgraded to Experts. True when the span was recorded.
-    #[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+    #[cfg_attr(
+        not(all(unix, any(feature = "tray", feature = "listen-vsock"))),
+        allow(dead_code)
+    )]
     pub fn observe_decision(&mut self, ev: &serde_json::Value) -> bool {
         let field = |k: &str| ev.get(k).and_then(|v| v.as_str());
         if field("kind") != Some("router.decision") || field("outcome") != Some("ok") {
@@ -461,6 +478,79 @@ impl Residency {
             }),
         }
         true
+    }
+
+    /// 2918-gnyp: record the queue depth a router told with a finished turn,
+    /// whatever its outcome. A turn that never took a slot carries none.
+    #[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+    pub fn observe_queue(&mut self, ev: &serde_json::Value, now: Instant) {
+        let field = |k: &str| ev.get(k).and_then(|v| v.as_str());
+        let Some(waiting) = ev.get("queue_depth").and_then(|v| v.as_u64()) else {
+            return;
+        };
+        let (Some(session), Some(model)) = (field("session"), field("model")) else {
+            return;
+        };
+        self.queues
+            .insert((session.into(), model.into()), (waiting, now));
+        if self.queues.len() > QUEUE_REPORTS_KEPT {
+            let oldest = self.queues.iter().min_by_key(|(_, (_, at))| *at);
+            if let Some(key) = oldest.map(|(k, _)| k.clone()) {
+                self.queues.remove(&key);
+            }
+        }
+    }
+
+    /// 2956-3j9j: record the reports another process collected, from the tail
+    /// of its daily digest. Reading them again changes nothing. Lanes count
+    /// only when an engine answered (`lanes`): [`Self::reconcile_live`] then
+    /// drops the models no longer loaded.
+    #[cfg(feature = "host-services")]
+    pub fn observe_digest(&mut self, reports: &[serde_json::Value], lanes: bool) {
+        let (now, now_ms) = (Instant::now(), chrono::Utc::now().timestamp_millis());
+        for ev in reports {
+            let ms = |k: &str| ev.get(k).and_then(|v| v.as_i64());
+            if let (Some(began), Some(took)) = (ms("ts_ms"), ms("latency_ms")) {
+                let age = now_ms.saturating_sub(began.saturating_add(took)).max(0);
+                let age = Duration::from_millis(age as u64);
+                if age <= QUEUE_REPORT_MAX_AGE
+                    && let Some(at) = now.checked_sub(age)
+                {
+                    self.observe_queue(ev, at);
+                }
+            }
+            if lanes {
+                self.observe_decision(ev);
+            }
+        }
+    }
+
+    /// The routers' queues for `gpu.status`: turns waiting for a model slot,
+    /// as last told, with the age of the report. Null with a reason when no
+    /// router told one lately.
+    #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+    pub fn queue_status(&self, now: Instant) -> serde_json::Value {
+        let mut models: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+        for ((_, model), (waiting, at)) in &self.queues {
+            let age = now.saturating_duration_since(*at);
+            if age <= QUEUE_REPORT_MAX_AGE {
+                let m = models.entry(model).or_default();
+                m.0 += waiting;
+                m.1 = m.1.max(age.as_secs());
+            }
+        }
+        if models.is_empty() {
+            return serde_json::json!({
+                "waiting": null,
+                "reason": "no router turn finished in the last 15 minutes",
+            });
+        }
+        let listed: Vec<_> = models
+            .iter()
+            .take(QUEUE_MODELS_LISTED)
+            .map(|(m, (w, age))| serde_json::json!({ "model": m, "waiting": w, "age_s": age }))
+            .collect();
+        serde_json::json!({ "waiting": models.values().map(|m| m.0).sum::<u64>(), "models": listed })
     }
 
     /// The live source, half two: reconcile the book with what the engines
@@ -511,7 +601,10 @@ impl Residency {
 
 /// The lane a `router.decision` span names (2778-zczq, FORGE-ROUTER-7): an
 /// Experts call carries `lane=expert`; anything else, or nothing, is main.
-#[cfg_attr(not(all(unix, feature = "tray")), allow(dead_code))]
+#[cfg_attr(
+    not(all(unix, any(feature = "tray", feature = "listen-vsock"))),
+    allow(dead_code)
+)]
 pub fn lane_of_span(lane: Option<&str>) -> Lane {
     match lane {
         Some("expert") => Lane::Experts,
@@ -520,15 +613,19 @@ pub fn lane_of_span(lane: Option<&str>) -> Lane {
 }
 
 /// Feed one curated-socket line the digest admitted into the host's book.
-#[cfg(all(unix, feature = "tray"))]
+#[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
 pub fn observe_line(line: &str) -> bool {
     let Ok(ev) = serde_json::from_str::<serde_json::Value>(line) else {
         return false;
     };
-    residency()
+    crate::router_usage::book()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .observe_decision(&ev)
+        .observe(&ev);
+    let book = residency();
+    let mut book = book.lock().unwrap_or_else(|e| e.into_inner());
+    book.observe_queue(&ev, Instant::now());
+    book.observe_decision(&ev)
 }
 
 /// The `--experts-plan` backend: records the calls, performs none. The report
@@ -580,6 +677,64 @@ fn seam() -> &'static Mutex<Option<std::sync::Arc<Mutex<Residency>>>> {
     S.get_or_init(|| Mutex::new(None))
 }
 
+/// Whether THIS process serves the curated socket, so its book is already fed.
+#[cfg(feature = "host-services")]
+pub static COLLECTS_REPORTS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// How much of each daily digest is read: several hundred reports.
+#[cfg(feature = "host-services")]
+const DIGEST_TAIL_BYTES: u64 = 256 * 1024;
+
+/// 2956-3j9j: the router reports the collecting process wrote yesterday and
+/// today, oldest first. Empty in that process itself, and when there are none.
+#[cfg(feature = "host-services")]
+pub fn collected_elsewhere() -> Vec<serde_json::Value> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    if COLLECTS_REPORTS.load(std::sync::atomic::Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let Some(dir) = reports_dir() else {
+        return Vec::new();
+    };
+    let today = chrono::Utc::now().date_naive();
+    let mut out = Vec::new();
+    for day in [today.pred_opt(), Some(today)].into_iter().flatten() {
+        let Ok(mut f) = std::fs::File::open(dir.join(format!("curated-{day}.jsonl"))) else {
+            continue;
+        };
+        let skip = f
+            .metadata()
+            .map_or(0, |m| m.len().saturating_sub(DIGEST_TAIL_BYTES));
+        let mut tail = Vec::new();
+        if f.seek(SeekFrom::Start(skip)).is_err()
+            || f.take(DIGEST_TAIL_BYTES).read_to_end(&mut tail).is_err()
+        {
+            continue;
+        }
+        // A line cut off at either end does not parse and is skipped.
+        out.extend(
+            tail.split(|b| *b == b'\n')
+                .filter_map(|l| serde_json::from_slice::<serde_json::Value>(l).ok())
+                .filter(|ev| ev["kind"] == "router.decision"),
+        );
+    }
+    out
+}
+
+/// Where the collecting process writes the reports it admitted. Tests read
+/// none unless they name a directory.
+#[cfg(feature = "host-services")]
+fn reports_dir() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    return tests::REPORTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    #[cfg(not(test))]
+    Some(tillandsias_core::config::state_dir().join("metrics-digest"))
+}
+
 /// The host's residency book, empty until a plan is applied.
 #[cfg(feature = "host-services")]
 pub fn residency() -> std::sync::Arc<Mutex<Residency>> {
@@ -591,7 +746,7 @@ pub fn residency() -> std::sync::Arc<Mutex<Residency>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tillandsias_core::experts_rungs::{Budget, PLAN_SCHEMA_VERSION, Placement};
 
@@ -924,6 +1079,81 @@ mod tests {
         ] {
             assert_eq!(lane_of_span(l), Lane::Main, "{l:?}");
         }
+    }
+
+    /// 2918-gnyp: the last depth each router told per model, summed over the
+    /// routers of several forges; a report grows old and then says nothing.
+    #[test]
+    fn the_router_queue_depth_is_the_last_one_told_and_ages_out() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let told = |session: &str, model: &str, outcome: &str, depth: u64| {
+            let mut ev = decision("chat", model, outcome);
+            ev["session"] = session.into();
+            ev["queue_depth"] = depth.into();
+            ev
+        };
+        let mut r = Residency::default();
+        let none = r.queue_status(at(0));
+        assert!(
+            none["waiting"].is_null() && none["reason"].is_string(),
+            "{none}"
+        );
+        // A turn that never took a slot says nothing about the line.
+        r.observe_queue(&decision("chat", "coder", "fit_fail"), at(0));
+        assert!(r.queue_status(at(0))["waiting"].is_null());
+        r.observe_queue(&told("s-1", "coder", "ok", 3), at(0));
+        r.observe_queue(&told("s-1", "coder", "cancelled", 2), at(10));
+        r.observe_queue(&told("s-2", "coder", "ok", 1), at(20));
+        r.observe_queue(&told("s-2", "small", "ok", 0), at(30));
+        let q = r.queue_status(at(40));
+        assert_eq!(q["waiting"], 3);
+        assert_eq!(
+            q["models"],
+            serde_json::json!([
+                { "model": "coder", "waiting": 3, "age_s": 30 },
+                { "model": "small", "waiting": 0, "age_s": 10 },
+            ])
+        );
+        let old = r.queue_status(at(30 + QUEUE_REPORT_MAX_AGE.as_secs() + 1));
+        assert!(
+            old["waiting"].is_null() && old["reason"].is_string(),
+            "{old}"
+        );
+    }
+
+    #[cfg(feature = "host-services")]
+    pub(crate) static REPORTS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+    /// A turn that took a second and finished `ago_s` seconds ago.
+    #[cfg(all(target_os = "linux", feature = "host-services"))]
+    pub(crate) fn finished(lane: &str, model: &str, depth: u64, ago_s: u64) -> String {
+        let mut ev = decision(lane, model, "ok");
+        ev["total"] = 1000.into();
+        ev["latency_ms"] = 1000.into();
+        ev["param_set"] = "-".into();
+        ev["params_source"] = "unknown".into();
+        ev["queue_depth"] = depth.into();
+        let ended = chrono::Utc::now().timestamp_millis() as u64 - ago_s * 1000;
+        ev["ts_ms"] = (ended - 1000).into();
+        ev.to_string()
+    }
+
+    /// Forges come and go, so the book keeps a bounded number of reports and
+    /// gpu.status stays small.
+    #[test]
+    fn the_router_queue_reports_are_bounded() {
+        let t0 = Instant::now();
+        let mut r = Residency::default();
+        for i in 0..500 {
+            let mut ev = decision("chat", &format!("m-{i}"), "ok");
+            ev["queue_depth"] = 1.into();
+            r.observe_queue(&ev, t0 + Duration::from_millis(i));
+        }
+        assert_eq!(r.queues.len(), QUEUE_REPORTS_KEPT);
+        let q = r.queue_status(t0 + Duration::from_secs(1));
+        assert_eq!(q["waiting"], QUEUE_REPORTS_KEPT);
+        assert_eq!(q["models"].as_array().unwrap().len(), QUEUE_MODELS_LISTED);
     }
 
     #[test]

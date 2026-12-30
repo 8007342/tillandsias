@@ -1,0 +1,27 @@
+packets:
+  - packet_id: project-embed-never-blocks
+    order: 2937-xdxy
+    status: ready
+    kind: feature
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, expert-corpus]
+    related: [2934-qdpy, 2935-w5e4]
+    title: "Project corpus embedding never blocks the forge or the experts: base tiers served at once, project tiers embed in the background by value, with coverage while partial and a yield to chat turns"
+    context: |
+      coordinator 2026-12-17: project embedding never blocks. Follow-up of 2934-qdpy (#2528), whose
+      spec-index --project roughly triples the chunk count (a full CPU embed of a big repo ~4.7 h at 6 vec/s)
+      and embeds it all before anything is published.
+    next_action: "Land work/2937-xdxy (stacked on #2528): base tiers publish first; project chunks embed in value order into atomically renamed segments; experts_retrieve carries index_coverage while partial; pause while a chat turn runs."
+    exit_criteria:
+      - "existing tiers answerable before any project chunk is embedded"
+      - "order: specs/plan/docs, then source by recency, then tests, then the rest"
+      - "a partial answer carries coverage; a complete answer is byte-identical to today's"
+      - "embedding pauses while busy and resumes after; a kill leaves a readable index and a restart resumes"
+      - "unchanged files cost zero embeds"
+    verifiable_closure: "cargo test -p tillandsias-plan project_embed"
+    events:
+    - {type: filed, ts: "2026-12-17T22:39:06Z", host: memo, summary: "coordinator 2026-12-17: project embedding never blocks"}

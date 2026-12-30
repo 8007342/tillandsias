@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2186-niam, order:831-ezea, order:911-m7js, order:923-ws3r, order:965-sxec, order:1074-96z9, order:2644-5mi4
 -- @env TILLANDSIAS_HOST_KIND TILLANDSIAS_HOST_ID HOSTNAME CARGO_TARGET_DIR TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_PLAN_BIN
 --
@@ -29,8 +30,16 @@
 --   ok:archiver-ready-set:checked                        exit 0
 --   skip:archiver-ready-set:no-usable-ruby-in-forge      exit 0
 --   could-not-run:archiver-ready-set:instrument-exit-3   exit 1
+--   could-not-run:archiver-ready-set:instrument-<status> exit 1 (never exited; 3063-j9p2)
 --   violation:archiver-ready-set:exit-<rc>               exit 1
 
+-- 2815-heta: the shared resolver, guarded. A fixture may run this decider
+-- against a scratch root with no lib/lua, where require cannot load it.
+local function named_plan_bin()
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then return fx.named_plan_binary() end
+    return env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") -- plan-bin-env-ok: foreign-root fallback when lib/lua is absent
+end
 local child_env = {}
 local ctd = env.get("CARGO_TARGET_DIR")
 if ctd and ctd ~= "" then child_env.CARGO_TARGET_DIR = ctd end
@@ -70,7 +79,7 @@ local function emit_timing(step, t0, rc)
     -- 2804-rvnj: through `tillandsias-plan metrics-emit timing`; with no plan
     -- binary there is nothing to write with, and the verdict is unaffected.
     local bin = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-    if bin == "" then bin = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+    if bin == "" then bin = named_plan_bin() or "" end
     if bin == "" then log.raw("timing: record skipped: no plan binary yet (" .. step .. ")"); return end
     pcall(run, { bin, "metrics-emit", "timing",
         "step=" .. step, "phase=check", "duration_ms=" .. math.floor(dur),
@@ -84,7 +93,7 @@ local t0 = time.now_ms()
 -- With neither, or a runner too old for the tool's miss: word, the memo reads
 -- as a miss and the real check runs: never a hit nobody earned.
 local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or ""
-if RUNNER == "" then RUNNER = env.get("TILLANDSIAS_PLAN_BIN") or "" end
+if RUNNER == "" then RUNNER = named_plan_bin() or "" end
 local function memo_tool(verb)
     if RUNNER == "" then return { ok = false, status = "exited", code = 1, stdout = "miss:no-plan-binary" } end
     return run({ RUNNER, "script", "run", "scripts/lua/archiver-check-memo.lua", "--", verb }, 60000)
@@ -108,6 +117,15 @@ emit_timing("archiver-check-miss", t0, rc)
 
 if rc == 0 then
     verdict.emit("ok:archiver-ready-set:checked", 0)
+end
+
+-- 3063-j9p2: a check that never exited (it ran out the 900 s above, or was
+-- killed) judged nothing. rc_of made it exit 1, so a held answerability lock
+-- read as violation:archiver-ready-set:exit-1, a trunk red that held the land
+-- queue on macuahuitl (runs 421 and 429).
+if res.status ~= "exited" then
+    log.raw("the plan archiver's check DID NOT FINISH (" .. tostring(res.status) .. ") — this says nothing about the ready set; read its log above")
+    verdict.emit("could-not-run:archiver-ready-set:instrument-" .. tostring(res.status), 1)
 end
 
 if rc == 3 then

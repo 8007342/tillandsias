@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: studio-admission-budgets-unified-memory-from-host-ram
+    order: 3106-umad
+    title: "the studio's RAM admission reads unified-memory GPUs under WSL correctly and refuses a job that can never fit as does_not_fit_host"
+    status: ready
+    kind: bugfix
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3097-amdi, 3077-y766]
+    unscoreable: false
+    verifiable_closure: "On a unified-memory host with unknown VRAM, a job whose need exceeds the one-shot cap is refused with a non-retryable does_not_fit_host, and a job that fits is admitted against one budget taken from the host's free RAM."
+    context: >-
+      memo (Radeon 780M, WSL, read from v56.12.25.1): lean's qwen-edit-layout got "runtime_busy: needs about
+      31.9 GiB ... 24.6 GiB is available". studio_tool.rs host_memory_now() takes free VRAM from the gpu_queue
+      meter, which knows only nvidia-smi and amdgpu sysfs; with /dev/dxg it gets None, so studio_ram_need()
+      counts every weight as RAM (28.9 GiB weights + 1 + 2 = 31.9). toolchain_exec.rs one_shot_fits() also caps
+      a job at 3/4 of MemTotal (23.5 GiB in a 32 GB VM), so the job can never be admitted, yet the answer is a
+      retryable runtime_busy; under 3077-y766 a queued ticket would wait forever. Do not just plug in ComfyUI's
+      reported free VRAM (~45 GiB): on unified memory that is Windows RAM shared with the VM and would admit jobs
+      that exhaust the host; the budget must come from the Windows host's free RAM, which /proc/meminfo in the
+      VM cannot show. Measured: Flux-2-Klein-4B (~14.7 GiB weights) took host free memory from ~27 to 11 GiB.
+    exit_criteria:
+      - "Unified memory with unknown VRAM and a need above the cap gives a non-retryable refusal, and today's code answers runtime_busy."
+      - "The admission budget on a unified-memory host is the host's free RAM, not VM MemTotal plus reported VRAM."
+    events:
+      - {type: filed, ts: "2026-12-27T21:31:43Z", host: macuahuitl, summary: "Filed from memo-windows finding, relayed."}

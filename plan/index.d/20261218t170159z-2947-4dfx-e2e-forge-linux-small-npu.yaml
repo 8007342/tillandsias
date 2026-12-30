@@ -1,0 +1,19 @@
+packets:
+  - packet_id: linux-small-npu-e2e-forge-session
+    order: 2947-4dfx
+    title: "One forge session end to end on linux-small-npu (yoga): the lane runs, the local answer misses where the cloud one is right"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: [linux-small-npu-profile]
+    owned_files:
+      - plan/evidence/linux-npu-experts-yoga-2026-12-17/e2e
+    unscoreable: "evidence"
+    context: |
+      Follow-ups the evidence names: (1) the local agent read three agreeing agent-instruction excerpts as a conflict
+      and never reached methodology/, so retrieval and synthesis on a live forge need a bench of their own;
+      (2) keep the inference logs so the serving model per turn is observable; (3) build.sh --install exits 0
+      without the musl launcher.
+    exit_criteria:
+      - "both session logs, the result and the follow-ups are on trunk"

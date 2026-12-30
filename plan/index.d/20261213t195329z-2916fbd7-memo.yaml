@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: experts-retrieval-set-b-hard
+    event:
+      type: progress
+      ts: "2026-12-13T19:53:29Z"
+      agent_id: linux-memo-claude-20261212t001458z
+      host: memo
+      summary: |-
+        #2391 merged (9a1672bf4): frozen set B plus scorer --set/--config and experts-retrieval-b-run.lua (flock + MemoryMax). Left: score qwen3-embed-raw and qwen3-embed-instruct on macuahuitl when idle

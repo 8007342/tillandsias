@@ -41,6 +41,17 @@ receipt id every later `msg status`, log line and `--in-reply-to` refers
 to; a repeated `--id` SHALL print `skip:msg:duplicate:<id>` and write
 nothing.
 
+An envelope MAY carry `traceparent`, a W3C Trace Context value (version 00),
+as a field of its own that does not count against the body budget. `recv`
+SHALL print it in the message's header line. A value that is not a valid
+`traceparent` SHALL be dropped, by `send` and by every reader of the
+envelope, and SHALL NOT cause the message to be refused.
+
+#### Scenario: a bad trace never costs the message
+
+- **WHEN** a lane writes an envelope with `traceparent: nonsense` into its own `outbox/new`
+- **THEN** the message is delivered and the recipient's copy has no `traceparent`
+
 #### Scenario: a token in the body never leaves the lane
 
 - **WHEN** `msg send --to yoga/host --kind FYI` reads a body containing `ghp_` followed by 36 characters
@@ -199,6 +210,20 @@ so it survives the container.
 - **WHEN** a well-formed envelope whose body contains `hvs.` followed by 24 characters is written directly into `outbox/new`
 - **THEN** the mover moves it to `dead/` with `refused:msg:secret-shaped:vault-token` and delivers nothing
 
+### Requirement: a lane can list the agents running on its host
+
+Each forge launch SHALL record, outside every lane directory, the address,
+harness and project of the agent it starts. On its TTL sweep, and on no timer
+of its own, the mover SHALL write into every lane a roster of the recorded
+agents whose containers run, each with an expiry 180 s ahead. `msg agents` and
+the `fleet_agents` MCP tool SHALL print the entries that have not expired. A
+host with no launch record SHALL NOT be asked which containers run.
+
+#### Scenario: a stopped forge leaves the list
+
+- **WHEN** a listed forge stops
+- **THEN** the next roster omits it, and a roster no mover renews lists nothing after its expiry
+
 ### Requirement: peers authenticate with Noise XX pinned to the directory in the tree
 
 Each host SHALL hold one X25519 static key at `secret/fleet/msg/static` in
@@ -264,3 +289,33 @@ unchanged.
 
 - **WHEN** a message sent with `--row 1375-amye` is acked by the mailbox
 - **THEN** the row gains no event
+
+### Requirement: a sender is told what the infrastructure knows of the recipient, and the message is queued regardless
+
+On its TTL sweep the mover SHALL write, beside the roster of running agents, a
+renewal mark into every lane, and SHALL mark a roster entry rate limited, with
+the time the limit lifts or `unknown`, while the infrastructure has recorded a
+provider limit for that agent's harness. No `msg` verb and no agent tool call
+SHALL write either. `msg send` SHALL print, after the receipt line, one
+`recipient:<address>:<state>` line per recipient whose state the roster tells:
+`online`, `rate-limited:until=<ts>` (with `:outlives-ttl` when the limit lifts
+after the message's TTL), or `offline` (a forge lane on this host with no
+running container). For another host, the bare-metal `host` lane, or a roster
+no mover has renewed, it SHALL print nothing rather than guess. `msg status`
+SHALL print the same lines beside each recipient still pending. A send SHALL be
+queued whatever the recipient's state; the state is never a refusal.
+
+#### Scenario: a send to a rate-limited lane says so and is queued
+
+- **WHEN** the roster marks `h/a-default` rate limited until T and a lane on `h` sends to it
+- **THEN** send prints `ok:msg:queued:<id>` then `recipient:h/a-default:rate-limited:until=T`, and status prints `pending` then the same line
+
+#### Scenario: a send to a lane with no running container says offline
+
+- **WHEN** the mover renewed the roster and no running agent has address `h/b-default`
+- **THEN** send prints `recipient:h/b-default:offline` and the message is queued
+
+#### Scenario: nothing is claimed without a renewed roster
+
+- **WHEN** no mover renewed the roster within 180 s, or the recipient is on another host
+- **THEN** send prints only the receipt line

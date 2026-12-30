@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    field: status
+    value: implemented
+    ts: "2026-12-28T07:16:22Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261228t071622z
+
+events:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: progress
+      ts: "2026-12-28T07:16:22Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t071622z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: land:172e3c366
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: note
+      ts: "2026-12-28T07:16:22Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t071622z
+      summary: |-
+        PR 2824 landed. Checked: 1474 default and 2171 tray tests, clippy on every feature set, the sound-only guard in a real ComfyUI, and memo's start on a Radeon 780M. Not checked yet: router attach, studio.run_workflow and the sound-only studio through a real lane launch.

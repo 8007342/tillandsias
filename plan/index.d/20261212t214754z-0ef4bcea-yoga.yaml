@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: credential-channel-lua-slice-5-host-push-lane
+    event:
+      type: note
+      ts: "2026-12-12T21:47:54Z"
+      agent_id: linux-yoga-claude-20261212t214753z
+      host: yoga
+      summary: |-
+        CRITERION CHANGED (implementer, named rather than satisfied quietly): exit criterion 2 asked for the parity fixture to run against "a real loopback listener". Yoga has no nc, socat or busybox, and a fixture cargo build skips with no-linker, so no listener can be started from a Lua fixture here. Instead, the banner is stubbed on BOTH sides through the .sh's own seam (_ccc_lane_banner, made its own function "so a fixture can stand in for a listener"). One arm runs the REAL banner on both sides (bash /dev/tcp beside proc.tcp_banner) against a closed loopback port, with a premise check. proc.tcp_banner's successful reads are covered by its Rust tests (2842-mnh8, #2398). A host with a listener tool could add a live arm.

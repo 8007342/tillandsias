@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace plan:2150-qd38
 -- test-gate-tree-hygiene.lua — the gate's tree-hygiene probe,
 -- scripts/lua/gate-tree-hygiene.lua (2150-qd38,

@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-relay-preflight-to-lua
+    order: 2857-is8s
+    title: "test-relay-preflight.sh ported to scripts/lua/test-relay-preflight.lua and retired (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    verifiable_closure: "litmus:relay-preflight-shape"
+    context: |
+      Shell-to-lua debt, COUNTED population (scripts/portability/shell-decider-floor.txt), taken by yoga on a fleet pass.
+      The fixture (1437-664a, 1520-zjmk, 1522-ey4h, 1577-568c, 2252-2mnf) seeds scratch repos with relay-preflight.sh
+      and the deciders it calls, and drives fourteen arms through it, the last a TERM to the relay's process group
+      mid-fixture. litmus:relay-preflight-shape runs it and pins 14/14. No gate step runs it, so no second-regime record.
+    exit_criteria:
+      - "scripts/lua/test-relay-preflight.lua runs every arm of the .sh, and both give the same pass/fail per arm side by side on linux, including under a mutant of relay-preflight.sh"
+      - "litmus:relay-preflight-shape runs the Lua and still pins all fourteen arms"
+      - "scripts/test-relay-preflight.sh is deleted and leaves shell-decider-floor.txt and pipe-site-floor.txt"

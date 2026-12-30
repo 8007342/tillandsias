@@ -18,4 +18,4 @@ STEP_LANES="port"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/derive-host-identity.sh scripts/record-expert-accuracy.sh scripts/lua/test-expert-accuracy-provenance.lua"
+STEP_READS="lib/lua/common/host_identity.lua scripts/lua/record-expert-accuracy.lua scripts/lua/test-expert-accuracy-provenance.lua"

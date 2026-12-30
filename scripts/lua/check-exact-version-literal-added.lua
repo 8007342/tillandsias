@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:968-uhzg, spec:methodology-accountability, order:2066-obsv
 -- @env TILLANDSIAS_EXACT_VERSION_BASE TILLANDSIAS_GATE_DIFF_BASE
 --
@@ -7,7 +8,7 @@
 -- 2066-obsv carried. Its history is in
 -- `git log -- scripts/check-exact-version-literal-added.sh`.)
 --
--- THE DEFECT (968-uhzg, found by lenovinha 2026-09-02). host-capability-probe.sh
+-- THE DEFECT (968-uhzg, found by lenovinha 2026-09-02). host-capability-probe.sh (now .lua)
 -- validated `schema_version == 2` EXACTLY, so the bump to 3 — the change that
 -- made the row worth republishing — made the row unpublishable. An exact pin
 -- makes the FIRST bump fail, and stays latent until someone bumps.

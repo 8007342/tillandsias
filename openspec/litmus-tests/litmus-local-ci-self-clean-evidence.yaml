@@ -21,7 +21,7 @@ preconditions:
 
 critical_path:
   - step: "verify the CI gate routes dashboards under target/ and the preflight refreshes tracked evidence after the gate"
-    command: "grep -F 'target/convergence/centicolon-dashboard.md' scripts/local-ci.sh && grep -F 'target/convergence/centicolon-dashboard.json' scripts/local-ci.sh && grep -F 'update-convergence-dashboard.sh' scripts/release-preflight-local.sh"
+    command: "grep -F 'target/convergence/centicolon-dashboard.md' scripts/local-ci.sh && grep -F 'target/convergence/centicolon-dashboard.json' scripts/local-ci.sh && grep -F 'update-convergence-dashboard.lua' scripts/release-preflight-local.sh"
     timeout_ms: 3000
 
   # 2026-08-09: this used to regenerate 171 TRACES.md files, which is precisely
@@ -39,7 +39,7 @@ critical_path:
     timeout_ms: 60000
 
   - step: "render centicolon dashboards exactly as the CI gate does (target/-routed, gitignored)"
-    command: "MD_OUT=target/convergence/centicolon-dashboard.md JSON_OUT=target/convergence/centicolon-dashboard.json SUMMARY_OUT=target/convergence/summary.md TERMINAL_PREVIEW=0 bash scripts/update-convergence-dashboard.sh >/dev/null && echo ok:dashboard-target-routed"
+    command: "MD_OUT=target/convergence/centicolon-dashboard.md JSON_OUT=target/convergence/centicolon-dashboard.json SUMMARY_OUT=target/convergence/summary.md TERMINAL_PREVIEW=0 tillandsias-plan script run scripts/lua/update-convergence-dashboard.lua >/dev/null && echo ok:dashboard-target-routed"
     success_pattern: "^ok:dashboard-target-routed$"
     timeout_ms: 30000
 

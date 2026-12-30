@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: a-model-request-goes-to-the-backend-that-lists-the-model
+    event:
+      type: list-replace
+      ts: "2026-12-20T13:27:13Z"
+      agent_id: windows-doris-claude-20261220t132713z
+      host: doris
+      field: exit_criteria
+      items:
+        - "with two stub backends, a request goes to the one that lists its model, and the router's list is the same with one backend or two"
+        - "a backend that is down or fails a load causes no load, unload or refusal on the other"
+        - "with one backend, requests and answers are the same as before"
+        - "the decision span's provider names the backend that served the turn"
+        - "resolve_embed_pair picks the OpenVINO endpoint for an index whose model only it lists"
+      summary: |-
+        The router never lists upstream ids, so a union would show agents the backends. Agreed with the coordinator on 2026-12-20.

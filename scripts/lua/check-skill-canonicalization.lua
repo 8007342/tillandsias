@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:project-bootstrap-readme, order:631-wpkd, order:1055-6yp8, order:2676-dawr
 -- @env PATH HOME
 --

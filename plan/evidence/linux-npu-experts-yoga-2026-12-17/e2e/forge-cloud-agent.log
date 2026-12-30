@@ -1,0 +1,43 @@
+[tillandsias] no active lane containers; cleaning project + shared stack for tillandsias (lane-scoped: tillandsias-inference; keeping application-lifetime: tillandsias-vault, tillandsias-proxy, tillandsias-router, tillandsias-nix-cache)
+[2026-12-18T16:57:21.245Z] event:service_ready service=proxy container=tillandsias-proxy status=ready-earlier
+[2026-12-18T16:57:24.711Z] event:service_ready service=git-tillandsias container=tillandsias-git-tillandsias status=mirror_seeded_(1)
+bringup: step=mirror-seed ms=3491
+[tillandsias] memory: forges run in tillandsias.slice under user.slice, whose memory.low is below 4294967296, so their reservation is capped (1913-fh6l). One root step lifts it for every user:
+  sudo mkdir -p /etc/systemd/system/user.slice.d /etc/systemd/system/user@.service.d
+  printf '[Slice]\nMemoryLow=4294967296\n' | sudo tee /etc/systemd/system/user.slice.d/50-tillandsias-memory-low.conf
+  printf '[Service]\nMemoryLow=4294967296\n' | sudo tee /etc/systemd/system/user@.service.d/50-tillandsias-memory-low.conf
+  sudo systemctl daemon-reload
+[tillandsias] [forge-launch] CLOUD MODE: no host checkout to read a seed branch from, so no TILLANDSIAS_FORGE_SEED_BRANCH is injected. The forge resolves its branch itself, never from the mirror's HEAD (1362-u8ww): the discipline seed's integration branch, else its default_branch, else main/master, and prints `[forge] Seed branch: <name> — <why>` at startup.
+[tillandsias] swap: per-launch swap not installed — the forge runs without a disk swapfile. One-time, to enable it: tillandsias --swap on (1376-8zdz)
+bringup: step=forge-start ms=14
+Cloning into '/home/forge/src/tillandsias'...
+remote: 16:57:26.140260 git.c:465               trace: built-in: git pack-objects --revs --thin --stdout --delta-base-offset        
+[forge] Seed branch: 'linux-next' — the discipline seed's integration.forge (.tillandsias/branch-discipline.yaml at origin/main).
+[forge] Checked out 'linux-next' — the branch this launch was gated on.
+[forge] All changes must be committed to persist. Uncommitted work is lost on stop.
+note:opencode-local:agents-added (local-build, local-plan)
+note:opencode-router:already-listening (localhost:13306)
+note:opencode-limits:set (8 models, context 16384, output 4096, source profile, first-turn ok 7842)
+note:cloud-agents:added (opencode/big-pickle )
+note:first-turn-prompt:slim-8k (profile linux-small-npu, worst lemon-coder 9546 of 14894, 1 instruction files)
+
+========================================
+  tillandsias forge
+  project: tillandsias
+  agent: opencode
+  host: yoga (linux)
+  You are in a Tillandsias forge; you push with git, not gh.
+========================================
+
+credential-guard: ok:forge-git-mirror rc=0
+
+> build · big-pickle
+
+⚙ forge-plan_expert_capability Unknown
+[forge] tool start: forge-plan_expert_capability: *
+⚙ forge-plan_methodology_ask {"question":"Which git branch do Linux hosts checkpoint to?"}
+[forge] tool start: forge-plan_methodology_ask: *
+⚙ forge-plan_methodology_path {"path":"multi_host_development.platform_branches"}
+[forge] tool start: forge-plan_methodology_path: *
+Linux hosts checkpoint to `linux-next`, per `methodology/multi-host-development.yaml:75-101`.
+[tillandsias] no active lane containers; cleaning project + shared stack for tillandsias (lane-scoped: tillandsias-inference; keeping application-lifetime: tillandsias-vault, tillandsias-proxy, tillandsias-router, tillandsias-nix-cache)

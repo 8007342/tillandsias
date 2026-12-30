@@ -165,13 +165,13 @@ unknown_event_register:
     - file: methodology/event/010-windowed-dashboard-trends.yaml
       status: distilled
       distilled_into:
-        - scripts/update-convergence-dashboard.sh
+        - scripts/lua/update-convergence-dashboard.lua
         - docs/convergence/centicolon-dashboard.md
         - docs/convergence/centicolon-dashboard.json
     - file: methodology/event/011-closed-trend-minimalism.yaml
       status: distilled
       distilled_into:
-        - scripts/update-convergence-dashboard.sh
+        - scripts/lua/update-convergence-dashboard.lua
         - docs/convergence/centicolon-dashboard.md
         - docs/convergence/centicolon-dashboard.json
     - file: methodology/event/012-litmus-podman-runtime-blocker.yaml

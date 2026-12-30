@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_CA_PATH_LITERAL_BASELINE
 -- @trace order:998-qrwu, order:975-rsgm, order:1526-gv3t
 --

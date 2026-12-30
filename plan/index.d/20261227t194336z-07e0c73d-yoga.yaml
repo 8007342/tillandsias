@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: msg-presence-rate-limit-sources-per-harness
+    event:
+      type: note
+      ts: "2026-12-27T19:43:36Z"
+      agent_id: linux-yoga-claude-20261227t194336z
+      host: yoga
+      summary: |-
+        Copilot arm decided (yoga): no detector. Copilot CLI 1.0.129 out of quota left no 429/quota text, only a SIGSEGV (macuahuitl journal: spinner frames then codex-oauth-session line 77 Segmentation fault). A SIGSEGV is not quota evidence: harness-supervisor.sh documents an independent Bun/JSC SIGSEGV class, so mapping it to rate-limited would mislabel real crashes. The crashed --rm container leaves the running list, so presence::refresh already drops it and senders see recipient:<addr>:offline. Copilot stays offline-only until it prints a limit line. Codex held until a real line is captured (macuahuitl).

@@ -1,0 +1,22 @@
+packets:
+  - packet_id: exit-pause-host-hold-brings-its-own-pty
+    order: 3067-96n4
+    status: ready
+    kind: feature
+    priority: p4
+    desired_release: v0.6
+    capability_tags: [litmus, fixtures, containers]
+    related: [3063-37g5, 2415-ea3h]
+    title: "test-exit-pause-host-hold runs exit_pause under util-linux script(1) in a container, so any podman host can run it"
+    context: |
+      Filed 2026-12-23 at the coordinator's request. A host with no script(1) (macuahuitl: util-linux-script is a
+      separate Fedora subpackage) cannot give exit_pause a pty. The fixture says could-not-run with exit 3 (3063-37g5),
+      but relay-preflight's touched-fixture step treats that as red by design (2415-ea3h), so a change touching
+      this fixture can only be relayed from a host that has script(1). The parity note already says the Linux side
+      needs util-linux script in a container.
+    next_action: "When no host script(1) exists and podman does, run the pty arms inside a pinned fedora-toolbox image with util-linux-script; keep could-not-run only where neither exists."
+    exit_criteria:
+      - "on a podman host without script(1), the fixture prints ok:exit-pause-host-hold:6/6"
+    verifiable_closure: "litmus:exit-pause-host-hold on a host without script(1)"
+    events:
+    - {type: filed, ts: "2026-12-23T23:50:00Z", host: yolanda, summary: "option (b) from 3063-37g5; left unassigned, low priority"}

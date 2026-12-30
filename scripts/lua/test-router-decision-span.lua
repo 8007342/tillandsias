@@ -1,5 +1,6 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
--- @trace order:2722-eyvg, order:2724-v2qd, spec:inference-policy-router
+-- @trace order:2722-eyvg, order:2724-v2qd, order:2930-frvk, spec:inference-policy-router
 --
 -- test-router-decision-span.lua — router.decision (lane A of openspec change
 -- router-adaptive-runtime-and-ab-testing, exit criteria A1 and A3): the real
@@ -68,10 +69,13 @@ for k, f in pairs(((roles.profiles or {})["linux-cuda"] or {}).param_sets or {})
 end
 if not KEY then verdict.could_not_run(NAME, ROLES .. " linux-cuda has no param_set for " .. MODEL) end
 local NP, CTX = tonumber(FIELDS.np), tonumber(FIELDS.ctx_size)
--- The np=1 twin of the same set: its id is the third shared vector.
+-- The np=1 twin of the same set: a shared vector at the role map's ctx_size
+-- (2875-3w9v: the 4B runs at 32768 now; the 65536 twin stays a vector).
 local NP1_ID
 for _, v in ipairs(json.parse(fs.read("scripts/lua/testdata/param-set/vectors.json")).vectors or {}) do
-    if v.fields.model == MODEL and tonumber(v.fields.np) == 1 then NP1_ID = v.id end
+    if v.fields.model == MODEL and tonumber(v.fields.np) == 1 and tonumber(v.fields.ctx_size) == CTX
+        and tonumber(v.fields.ngl) == tonumber(FIELDS.ngl)  -- 2944-w9ms: ngl too
+        and tonumber(v.fields.cache_ram) == tonumber(FIELDS.cache_ram) then NP1_ID = v.id end  -- 2976-aghe: cache_ram too
 end
 if not NP1_ID then verdict.could_not_run(NAME, "vectors.json has no np=1 vector for " .. MODEL) end
 
@@ -114,13 +118,27 @@ fs.write(REL .. "/tray.mjs", table.concat({
 }, "\n") .. "\n")
 
 local base = 20000 + (time.now_ms() % 15000)
+-- 3079-2ykj: on Windows node's local sockets are named pipes, which need a path
+-- in the pipe namespace; a ./name.sock listen fails there. Elsewhere the short
+-- relative path stays (sun_path, 2793-69kq). Unique per run through `base`.
+local WIN = ((proc.run({ argv = { "uname", "-s" }, timeout_ms = 10000 }).stdout or ""):upper():find("MINGW")
+    or (proc.run({ argv = { "uname", "-s" }, timeout_ms = 10000 }).stdout or ""):upper():find("MSYS")) ~= nil
+local function S(name)
+    if WIN then return "\\\\.\\pipe\\tillandsias-router-fixture-" .. tostring(base) .. "-" .. name end
+    return "./" .. name .. ".sock"
+end
+-- The sockets are named RELATIVE to the scratch dir, where the stub tray and the router
+-- both run: sun_path holds 107 bytes and node cuts a longer path silently, so from a
+-- worktree under target/work every socket of a run became ONE path and all arms after
+-- the first read ECONNREFUSED (2793-69kq).
 -- run: one stub Lemonade, one stub tray, one router, one request; then wait a
 -- moment for the fire-and-forget span to land.
 local DRIVER = table.concat({
     'export PATH="/usr/bin:/bin:$PATH"',
-    'd="$1"; router="$2"; curl="$3"; name="$4"; rp="$5"; lp="$6"; path="$7"; shift 7',
+    'd="$1"; router="$2"; curl="$3"; name="$4"; rp="$5"; lp="$6"; path="$7"; sock="$8"; shift 8',
+    'cd "$d" || exit 1',
     'node "$d/lemonade.mjs" "$lp" 2>/dev/null & l=$!',
-    'node "$d/tray.mjs" "$d/$name.sock" "$d/tray-$name.log" 2>/dev/null & t=$!',
+    'node "$d/tray.mjs" "$sock" "$d/tray-$name.log" 2>/dev/null & t=$!',
     'sleep 0.5',
     'env "$@" OPENCODE_ROUTER_PORT="$rp" TILLANDSIAS_LEMONADE_URL="http://localhost:$lp/api/v1" TILLANDSIAS_EXPERT_SERVE_PORT=1 OPENCODE_ROUTER_CLOUD_FILE="$d/none.txt" OPENCODE_ROUTER_FORECAST_URL= OPENCODE_ROUTER_EXPERIMENT= node "$router" 2>"$d/$name.err" & r=$!',
     'for i in $(seq 1 60); do "$curl" -fsS -m 1 "http://localhost:$rp/health" >/dev/null 2>&1 && break; sleep 0.1; done',
@@ -131,7 +149,7 @@ local DRIVER = table.concat({
 local function run(name, n, req, envs, path)
     fs.write(REL .. "/" .. name .. ".req", req)
     local argv = { SH, "-s", ABS, ROOT .. "/images/default/opencode-router.mjs", curl, name,
-        tostring(base + 2 * n), tostring(base + 2 * n + 1), path or "/v1/chat/completions" }
+        tostring(base + 2 * n), tostring(base + 2 * n + 1), path or "/v1/chat/completions", S(name) }
     for _, e in ipairs(envs) do argv[#argv + 1] = e end
     proc.run({ argv = argv, stdin = DRIVER, timeout_ms = 120000 })
 end
@@ -154,7 +172,7 @@ local SECRET = "SYNTHETIC-PROMPT-TEXT fix the parser"
 local TURN = json.encode({ model = "lemonade-router/fast", stream = false,
     messages = { { role = "user", content = SECRET } } })
 
-run("s", 1, TURN, env(ABS .. "/s.sock"))
+run("s", 1, TURN, env(S("s")))
 local slog = rd("tray-s.log")
 local sd = decisions(slog)
 local ev = sd[1] or {}
@@ -172,7 +190,17 @@ for _, k in ipairs({ "v", "kind", "session", "trace", "span", "parent", "harness
     "lane", "role", "model", "model_digest", "candidates", "rejected_fit", "rejected_busy", "pinned_role",
     "tokens", "budget", "over", "param_set", "params_source", "np", "ctx", "kv_unified", "batch", "ubatch",
     "tune_session", "tune_project", "tune_host", "exp", "arm", "warm", "cold_load_ms",
-    "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome" }) do ALLOW[k] = true end
+    "queue_wait", "ttft", "total", "tok_out", "tok_s_x100", "outcome",
+    -- 2891-v9mr: the per-turn decision fields (test-router-turn-knobs.lua holds their values)
+    "ts_ms", "provider", "model_version", "class", "thinking", "reasoning_budget", "max_tokens", "est_ctx", "seq_limit",
+    "tokens_in", "tokens_out", "latency_ms",
+    -- 2930-frvk: the turn's agent kind, task id and previous calls (test-router-turn-knobs.lua arm 13 holds their values)
+    "agent", "tools_sig", "tools_offered", "conv", "tool_calls", "task_calls", "experts_calls", "tool_names",
+    -- 2938-qxq6: prompt-prefix stability (test-router-prefix-stable.lua holds their values)
+    "prefix_stable", "prefix_common_bytes",
+    -- 2918-gnyp: turns still waiting for the model (test-router-model-slots.lua holds its values)
+    "queue_depth",
+    "refusal", "fixed_tokens", "bytes_before", "bytes_after" }) do ALLOW[k] = true end
 local REQUIRED = { "v", "kind", "session", "trace", "harness", "profile", "lane", "role", "model", "candidates",
     "param_set", "params_source", "total", "outcome" }
 local stray = {}
@@ -190,7 +218,7 @@ end
 arm("4 NOTEXT no prompt text on the socket; every string is a token",
     slog ~= "" and not slog:find("SYNTHETIC", 1, true) and not slog:find("parser", 1, true) and tokens_ok, slog)
 
-run("p", 2, TURN, env(ABS .. "/p.sock", nil, ABS .. "/roles-np1.json"))
+run("p", 2, TURN, env(S("p"), nil, ABS .. "/roles-np1.json"))
 local pd = decisions(rd("tray-p.log"))
 arm("5 PARAM --parallel 1 in the role map gives a new id (the np=1 vector), not the stale key",
     #pd == 1 and pd[1].param_set == NP1_ID and pd[1].param_set ~= KEY and tonumber(pd[1].np) == 1,
@@ -209,7 +237,7 @@ arm("7 UNSET neither set: nothing written, turn still served",
 
 local BIG = json.encode({ model = "lemonade-router/fast", stream = false,
     messages = { { role = "user", content = string.rep("x ", 120000) } } })
-run("x", 5, BIG, env(ABS .. "/x.sock"))
+run("x", 5, BIG, env(S("x")))
 local xd = decisions(rd("tray-x.log"))
 arm("8 FITFAIL a turn no model holds: outcome fit_fail, model -",
     #xd == 1 and xd[1].outcome == "fit_fail" and xd[1].model == "-" and xd[1].param_set == "-",
@@ -231,7 +259,7 @@ local function tunings(name, host, verdict)
     return ROOT .. "/" .. d
 end
 local function tuned(name, n, dir)
-    run(name, n, TURN, env(ABS .. "/" .. name .. ".sock", nil, nil, dir))
+    run(name, n, TURN, env(S(name), nil, nil, dir))
     return decisions(rd("tray-" .. name .. ".log"))[1] or {}
 end
 
@@ -282,7 +310,7 @@ arm("13 NOWRITE the tunings dir holds exactly what it was given after every run"
 -- excerpt ids, so no expert-serve is needed.
 local DSECRET = "SYNTHETIC-DELEGATE-TASK refactor the lexer"
 local function delegated(name, n, role)
-    local e = env(ABS .. "/" .. name .. ".sock")
+    local e = env(S(name))
     e[#e + 1] = "OPENCODE_ROUTER_MODEL_CODE=" .. MODEL
     run(name, n, json.encode({ role = role, task = DSECRET, max_output_tokens = 64 }), e, "/v1/delegate")
     local log = rd("tray-" .. name .. ".log")

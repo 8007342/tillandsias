@@ -6,22 +6,36 @@ Tillandsias MUST provide local text-to-image generation backed by a pinned
 stable-diffusion.cpp release. The engine image MUST be built on first use,
 never at init, and MUST run with no egress. On macOS the engine MUST run as
 a host-native Metal helper; on Linux and WSL2 it MUST run in the `imagegen`
-container with the backend the accel probe proves usable (CUDA, Vulkan),
-falling back to CPU.
+container with the backend the accel probe proves usable (CUDA, Vulkan).
+Images MUST NOT be rendered on the CPU: a host with no usable GPU MUST be
+refused with `gpu_required` before any consent question, download, image
+build or container start (operator ruling 2026-12-27, 3097-amdi). The
+ComfyUI studio MUST use an NVIDIA CDI device, or an AMD GPU under WSL2 when
+`/dev/dxg` and the ROCm studio image are present. Without either it MUST
+start for sound only and MUST refuse, inside ComfyUI, every workflow with a
+picture or video output (operator ruling 2026-12-28).
 
 #### Scenario: First use builds the image
 - **WHEN** `image.generate` is called on a host that has never built `imagegen`
 - **THEN** the image is built through the on-demand build path and the result reports `first_use: true`
 
-#### Scenario: An unusable GPU backend falls back to CPU visibly
-- **WHEN** the selected GPU backend fails to place the model
-- **THEN** generation completes on CPU and the result's `backend` is `cpu`
+#### Scenario: A host without a GPU is refused at once
+- **WHEN** `image.generate` is called on a host with no usable GPU
+- **THEN** the call fails with `gpu_required`, and nothing is built, downloaded or started
+
+#### Scenario: A studio without a GPU makes sound only
+- **WHEN** a workflow is queued in a studio on a host with no usable GPU, by a tool, the window or a direct call
+- **THEN** a workflow whose outputs are all sound runs, and any other is refused with `gpu_required` before a node runs
+
+#### Scenario: A GPU that did not take the model is not replaced by the CPU
+- **WHEN** the resident engine reports that the whole model was placed on the CPU
+- **THEN** the engine is stopped before the first image and the call fails with `gpu_required`
 
 ### Requirement: Models form a ladder of permissive licences under a hardware ceiling
 
 The tier table (I0–I3) MUST be declarative and ordered smallest first; the
 accel envelope MUST set only the host's ceiling tier, the highest tier the
-host may run. The floor tier I0 MUST be runnable on every host and its
+host may run. The floor tier I0 MUST be runnable on every host with a usable GPU and its
 files MUST be fetched on first use without asking. A tierless request MUST
 run on the highest tier within the ceiling that is available (files
 present, or their download already granted on this host); it MUST NOT walk

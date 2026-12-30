@@ -1,0 +1,33 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-lean-mcp-server-stops-windows-sub-agents-from-getting-the-slim-prompt
+    order: 2993-cs4f
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [local-models, opencode]
+    related: [2959-c7x8, 2918-hy7e, 2882-23cm]
+    owned_files: [images/default/local-models-roles.json]
+    title: "The new Lean MCP server cannot be measured at launch, so Local Models sub-agents on Windows keep the full prompt and trunk fails its first-turn check"
+    context: |
+      Found by doris, 2026-12-20. scripts/lua/test-router-first-turn-guard.lua fails 6 arms on trunk 7b99211a0, on Windows
+      and on Linux. It passed on Windows before the land train with #2589, which added the server "lean" to the OpenCode config.
+      opencode-first-turn.mjs starts every enabled MCP server with bash to measure its tools. lean-mcp is a Lua program
+      whose Lean tools come from the host, so the measurement gets no answer.
+      On the windows profile one unmeasured server makes the launch step leave the sub-agents on the full prompt. The
+      2918-hy7e measurement on doris had 8 of 8 such tasks hit a 420 s limit. Read from the code and the fixture; not
+      yet seen in a running forge.
+    next_action: "add lean to mcp_off in slim-8k and slim-32k, as host-browser already is for the same reason; doris has this change ready locally"
+    exit_criteria:
+      - "test-router-first-turn-guard.lua passes on trunk, on Windows and on Linux"
+      - "no server enabled for a slim tier is reported as unmeasured"
+    verifiable_closure: "litmus:router-first-turn-guard"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+      Cost of the change: local agents on the slim tiers do not get the Lean server's tools. The lean and lake commands
+      still work from bash where the agent has bash, and cloud agents and full-prompt profiles keep the server.
+    events:
+    - {type: filed, ts: "2026-12-20T07:49:18Z", host: doris, summary: "found while gating 2992-n26n"}

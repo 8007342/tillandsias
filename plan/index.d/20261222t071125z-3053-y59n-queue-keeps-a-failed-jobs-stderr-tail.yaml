@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: queue-status-carries-a-failed-jobs-stderr-tail
+    order: 3053-y59n
+    title: "queue.status carries a stderr tail for a failed job, kept in the ephemeral forge-log area"
+    status: ready
+    kind: bug
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3030-wjgj]
+    unscoreable: false
+    verifiable_closure: "A test that queues a job which writes to stderr and exits 1 shows queue.status returning that stderr's tail for the job, read from the ephemeral forge-log area; on today's code the same test fails."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-22. Queue jobs qf7b300002 and
+      qf7b300003 (class build) ended with exit 1 and left no output anywhere.
+      The tail must live only in the ephemeral forge-log area, which ends with
+      the forge: no PII is persisted.
+    exit_criteria:
+      - "queue.status for a failed job includes a bounded stderr tail."
+      - "The tail is written only under the forge's ephemeral log area and is gone when the forge ends."
+      - "The failing-job test fails on today's code."
+    events:
+      - type: filed
+        ts: "2026-12-22T07:11:25Z"
+        host: yoga
+        summary: "Filed from the coordinator's live lean-forge run on macuahuitl."

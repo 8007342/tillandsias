@@ -1,0 +1,31 @@
+packets:
+- packet_id: relay-refusals-and-busy-answers-tell-the-agent-what-to-do-next
+  order: 2820-asm9
+  status: ready
+  kind: feature
+  priority: p1
+  desired_release: v0.5
+  owner_host: yolanda
+  pickup_role: windows
+  capability_tags: [local-models, lemonade, relay, router, errors]
+  related: [2717-yus2, 2708-6y8m, 2810-x4sa]
+  owned_files: [crates/tillandsias-lemonade-relay/src/lib.rs, crates/tillandsias-lemonade-relay/src/chat.rs, crates/tillandsias-lemonade-relay/src/tests.rs, images/default/opencode-router.mjs]
+  title: "every relay refusal and busy 503 carries a hint naming the next step (routes, role models, the router), and the router turns them into explain() text"
+  context: |
+    Operator direction 2026-12-11 (yolanda session): "let's make sure that all their error messages and codes
+    are actually informative for agents finding them at runtime, to get context on how to proceed, how to fix,
+    how to pick another model, or possible workarounds where available." Measured on yolanda the same day: a
+    Local Models lane showed bare "Forbidden" (relay 403 not-a-role for Bonsai-8B / Qwen4-35B), a looping busy
+    on load_floor:preload-failed for a model Lemonade cannot load, and route-not-allowed for /api/v1/tokenize,
+    none of which told the agent what to try instead. Implemented on yolanda in local commit 5c4ede0d4.
+  constraints:
+    - "the existing refused:lemonade-relay: token line stays the first line of every refusal body (parsers key on it)"
+    - "a hint never names a model the host has not downloaded"
+  exit_criteria:
+    - "a route refusal keeps its token line and lists the allowed METHOD path routes"
+    - "busy 503 JSON carries a hint per reason; preload-failed says retrying the same model will fail and names other role models"
+    - "not-a-role and not-resident name the role models, the resident models and model=auto via the router"
+    - "the router turns a relay 403 / busy 503 into explain() text with x-router-refusal host-refused / host-busy"
+  verifiable_closure: "cargo test -p tillandsias-lemonade-relay (3 new tests named in the commit)"
+  unscoreable: "pinned by Rust unit tests in the relay crate, not a litmus"
+  notes: "size: S. Filed by yolanda into the slot freed by releasing 2708-6y8m, per coordinator 2026-12-12."

@@ -1,0 +1,40 @@
+packets:
+  - packet_id: windows-tray-residency-follows-measured-ram-with-margin-and-hysteresis
+    order: 2848-iybw
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    owner_host: any
+    pickup_role: windows
+    depends_on: [experts-plan-margin-hysteresis, windows-small-profile-and-one-windows-profile-selector]
+    capability_tags: [local-models, lemonade, windows, memory, local-experts]
+    related: [2845-fkc3, 2585-lmpl, 2708-6y8m, 2836-yxxa]
+    title: "on a low-RAM Windows host the tray picks the home model beside the embedder from the RAM available now, with the experts planner's margin and hysteresis"
+    context: |
+      Coordinator relay 2026-12-12: limits adjust at runtime to the RAM measured now. yolanda (15.2 GB) has
+      7.7-8.0 GB free before any load with WSL and the tray up, moving by GB with the WSL2 balloon; the reap
+      floor is ~2.5 GB. max_resident and preload are constants today. Planner-side margin and hysteresis are
+      2845-fkc3 (memo); this row consumes them on the Windows tray. Design:
+      openspec/changes/small-host-npu-local-models/design.md section 9, spec delta SMALL-HOST-4.
+    constraints:
+      - "one margin definition, shared with 2845-fkc3; no second constant"
+      - "downloaded ids only; nothing is pulled to fill a rung"
+      - "event-driven re-evaluation (start, load refusal, return-home timer); no polling loop"
+      - "busy or low-memory never becomes a cloud turn"
+    next_action: >-
+      Wait for 2845-fkc3's margin to land and read it. Add a GlobalMemoryStatusEx read and the ladder pick
+      to role_preload; step down at once, step up after upgrade_dwell_secs; log measured, budget, pick and
+      rejected rungs; project home_model and budget_mib on the relay /health.
+    exit_criteria:
+      - "fixture at 7.8 GB available with yolanda's inventory: embedder plus the highest-fitting rung resident, larger rungs logged as rejected"
+      - "available +/-300 MiB around the fit leaves the home model and embedder unchanged"
+      - "available below the resident rung's fit steps down at once; below every rung only the embedder stays"
+      - "a swap-in larger than the budget gets pool_busy:low-memory with Retry-After (negative control: with room it loads)"
+    verifiable_closure: "cargo test -p tillandsias-windows-tray role_preload (new tests named in the commit)"
+    unscoreable: "pinned by Rust unit tests in the tray crate, not a litmus"
+    notes: |
+      size: M. Depends on 2845-fkc3 (margin) and on the windows-small profile row. FLM working sets are
+      unmeasured; costed at download size until the NPU benchmark row says otherwise.
+    events:
+    - {type: filed, ts: "2026-12-13T01:21:07Z", host: yolanda, summary: "low-RAM residency row from the small-host-npu-local-models draft, design.md 9 and SMALL-HOST-4"}

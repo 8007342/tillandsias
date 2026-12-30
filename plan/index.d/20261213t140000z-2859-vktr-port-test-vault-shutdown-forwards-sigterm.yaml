@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-vault-shutdown-forwards-sigterm-to-lua
+    order: 2859-vktr
+    title: "test-vault-shutdown-forwards-sigterm.sh ported to Lua and retired; its classifier becomes lib/lua/common/vault_shutdown.lua (shell-to-lua, counted)"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "a gate step (366-2207-v7x2) runs its opt-in guard; the live measurement is opt-in and no litmus names it"
+    context: |
+      Shell-to-lua debt, COUNTED population (scripts/portability/shell-decider-floor.txt), taken by yoga on a fleet pass.
+      The live fixture (1134-u934, 1140-i6ct, 2207-v7x2) stops a real vault container and classifies the stop. Two Lua
+      fixtures depend on the .sh: test-vault-shutdown-fixture-classifier.lua SOURCES it as a library
+      (TILLANDSIAS_VAULT_FIXTURE_LIB) to drive the classifier, and test-live-vault-fixture-is-opt-in.lua (gate step
+      366-2207-v7x2, darwin and msys records) runs it with a podman stub. The classifier moves to a Lua module both read.
+    exit_criteria:
+      - "lib/lua/common/vault_shutdown.lua carries the classifier; test-vault-shutdown-fixture-classifier.lua drives it with the same eight arms, the negative control kept"
+      - "scripts/lua/test-vault-shutdown-forwards-sigterm.lua is opt-in (TILLANDSIAS_LIVE_VAULT_FIXTURE=1), marked -- @live-fixture, and on an opted-in linux run gives the same verdict as the .sh against the live vault"
+      - "test-live-vault-fixture-is-opt-in.lua drives the Lua; 366-2207-v7x2's STEP_SECOND_REGIME records are re-taken on darwin and msys"
+      - "scripts/test-vault-shutdown-forwards-sigterm.sh is deleted and leaves shell-decider-floor.txt, pipe-site-floor.txt and bare-mktemp-floor.txt"

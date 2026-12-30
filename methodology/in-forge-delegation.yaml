@@ -14,6 +14,17 @@ in_forge_delegation:
     Delegates therefore run ONLY inside tillandsias forges, where each
     project has its own git-mirror and the stack supports concurrent lanes.
 
+  local_experts_first: >
+    Operator direction 2026-12-16 (order 2886-b77f). The Local Experts are THE
+    fastest way to build context in a forge, for every lane and every project:
+    an agent asks them (experts_retrieve, spec_answer, methodology_ask) before
+    it greps or reads whole files, and so does every sub-agent. A parent does
+    not pass its full context down; it tells the sub-agent "ask the Local
+    Experts for <X>". The text agents see lives in
+    images/default/config-overlay/mcp/forge-agent-guidance.md (every harness),
+    the opencode agent prompts and the forge quick intro. Measured by
+    scripts/lua/expert-queries-per-turn.lua over a lane's logs.
+
   validation_by_destruction: >
     The best validation of the ephemeral contract is blowing the stack up
     and running it again from scratch. Every delegation cycle is therefore
@@ -46,29 +57,34 @@ in_forge_delegation:
   disposition_channel:
     # Order 690-2kwd. A stage-0 delegate runs in an ephemeral forge and can
     # vanish with no trace; the host loop must still read its terminal
-    # disposition at cycle end. scripts/delegate-outcome.sh is that channel.
-    tool: scripts/delegate-outcome.sh
+    # disposition at cycle end. scripts/lua/delegate-outcome.lua is that channel.
+    tool: scripts/lua/delegate-outcome.lua
+    # The short name delegate-outcome.lua below stands for this command.
+    command: "tillandsias-plan script run scripts/lua/delegate-outcome.lua -- <register|reconcile|sweep|token|local-record>"
     how_it_works: >
       Two halves. (1) A DURABLE HOST-OWNED registry (under
       $TILLANDSIAS_DELEGATE_STATE, default ~/.local/state/tillandsias/
       delegate-runs) that survives forge teardown and the per-cycle boundary
-      tmp sweep: `delegate-outcome.sh register --id <id> --order <assigned>`
+      tmp sweep: `delegate-outcome.lua register --id <id> --order <assigned>`
       at launch. (2) A HOST-GREPPABLE ledger TOKEN the delegate writes as its
       mandatory exit evidence: an event on its assigned order whose summary
       contains `delegate-outcome:<id>:<disposition>` (the exact string
-      `delegate-outcome.sh token <id> <disposition>` prints). Because the token
+      `delegate-outcome.lua token <id> <disposition>` prints). Because the token
       rides the ledger, it reaches the host by ordinary `git fetch` — the host
       NEVER live-queries the delegate's churning forge stack to learn the
       outcome (this is the criterion-3 isolation: host live-checks run against
       the host-owned stack; delegate reconcile reads the fetched ledger + a
       cheap local liveness probe, never the delegate's recycled containers).
     dispositions: >
-      `delegate-outcome.sh reconcile --id <id>` prints exactly one of:
+      `delegate-outcome.lua reconcile --id <id>` prints exactly one of:
       `outcome:finished-with-evidence <id> <order> <disp>` (token present),
       `outcome:still-running <id> <order>` (no token, liveness probe passes),
-      `outcome:died-without-outcome <id> <order>` (no token, not alive). It
-      ALWAYS exits 0 and always prints — a missing token is the whole point of
-      the died path and must never be silent (pinned by
+      `outcome:died-without-outcome <id> <order>` (no token, not alive). Each
+      is followed by the verdict line `ok:delegate-outcome:<disposition>` and
+      exit 0. It always prints: when the ledger or the process list cannot be
+      read it answers `could-not-run:delegate-outcome:<reason>` (exit 3), which
+      is NOT a death; fix the cause and ask again. A missing token
+      is the whole point of the died path and must never be silent (pinned by
       litmus:delegate-outcome-disposition-not-silent-shape).
     surgical_prompt_requirement: >
       The delegate's one-directive prompt MUST instruct it to end by emitting
@@ -82,9 +98,9 @@ in_forge_delegation:
     # and its containers; the delegate owns exactly its one directive.
     steps:
       - "CYCLE START: if a fresh tray build was staged by the previous cycle, the relaunch this cycle picks it up — never launch a delegate on a stack whose binary and containers disagree (version-skew killed a forge launch in ~2s on 2026-08-11; a refresh must be WHOLE)."
-      - "DELEGATE CHECK: reconcile the previous delegate via `scripts/delegate-outcome.sh reconcile --id <id>` (see disposition_channel). still-running -> let it run, SKIP launching. finished-with-evidence -> harvest the token's ledger evidence, terminate instances, stage rebuild+relaunch. died-without-outcome -> it is auto-filed by the cycle-end sweep, terminate any residue, relaunch. If none is running, launch one with a surgical prompt AND `delegate-outcome.sh register --id <id> --order <assigned>` it first."
+      - "DELEGATE CHECK: reconcile the previous delegate via `tillandsias-plan script run scripts/lua/delegate-outcome.lua -- reconcile --id <id>` (see disposition_channel). still-running -> let it run, SKIP launching. finished-with-evidence -> harvest the token's ledger evidence, terminate instances, stage rebuild+relaunch. died-without-outcome -> it is auto-filed by the cycle-end sweep, terminate any residue, relaunch. If none is running, launch one with a surgical prompt AND `delegate-outcome.lua register --id <id> --order <assigned>` it first."
       - "HOST WORK: run the host's own meta-orchestration cycle in parallel with the delegate."
-      - "CYCLE END: run `scripts/delegate-outcome.sh sweep` — it reconciles every registered delegate and AUTO-FILES a died-without-outcome as a ledger fragment within this one cycle, so a silent death is never mistaken for a clean finish. Then stage the fresh build for the next cycle: TILLANDSIAS_SKIP_VERSION_BUMP=1 ./build.sh --install (skip flag mandatory on non-main branches until 671-jvcg lands, so the tree stays byte-clean), so the next relaunch re-bundles CURRENT source — never rely on `--init` alone, it rebuilds from the binary's BUNDLED asset snapshot (683-g7p6)."
+      - "CYCLE END: run `tillandsias-plan script run scripts/lua/delegate-outcome.lua -- sweep` — it reconciles every registered delegate and AUTO-FILES a died-without-outcome as a ledger fragment within this one cycle, so a silent death is never mistaken for a clean finish. Then stage the fresh build for the next cycle: TILLANDSIAS_SKIP_VERSION_BUMP=1 ./build.sh --install (skip flag mandatory on non-main branches until 671-jvcg lands, so the tree stays byte-clean), so the next relaunch re-bundles CURRENT source — never rely on `--init` alone, it rebuilds from the binary's BUNDLED asset snapshot (683-g7p6)."
     concurrency: >
       Stage 0: at most TWO orchestration flows on this host — the host loop
       plus ONE in-forge delegate. Raising this is a stage lift under
@@ -182,7 +198,7 @@ in_forge_delegation:
 
       - id: G4-delegate-deaths
         metric: "delegate sessions ending without recorded evidence"
-        source: "scripts/delegate-outcome.sh sweep  (per cycle-end, per cycle_protocol above)"
+        source: "scripts/lua/delegate-outcome.lua sweep  (per cycle-end, per cycle_protocol above)"
         threshold: >
           ZERO `died-without-outcome` dispositions in the window. This is the
           one gate with no tolerance: a silent mid-task delegate death is the
@@ -197,7 +213,7 @@ in_forge_delegation:
           for every id, so died-without-outcome could never fire and this gate
           could never have failed. Fixed as 943-3xyf and pinned by two new
           litmus arms. Measured after the fix, 2026-08-30:
-          `delegate-outcome.sh sweep` → `sweep:no-registered-runs`, printing
+          `delegate-outcome.lua sweep` → `sweep:no-registered-runs`, printing
           and exiting 0 as litmus:delegate-outcome-disposition-not-silent-shape
           requires. The channel works; nothing has been registered through it
           on this host. An empty registry is NOT a passing G4 — it is an

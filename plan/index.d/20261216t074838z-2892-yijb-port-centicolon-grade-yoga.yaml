@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-centicolon-grade-to-lua
+    order: 2892-yijb
+    title: "Port centicolon-grade.sh to Lua with the same artifacts and verdicts, and retire the .sh"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/centicolon-grade.lua
+      - scripts/centicolon-grade.sh
+      - scripts/lua/test-centicolon-grade.lua
+      - scripts/lua/check-centicolon-ratchet.lua
+      - scripts/lua/test-centicolon-ratchet.lua
+      - observatorium/metrics/collect.mjs
+    unscoreable: "fixture-scored"
+    context: |
+      Shell-to-Lua debt (yoga fleet pass 2026-12-16). The .sh is glue around three Lua predicates. Three callers: the
+      ratchet, the observatorium collector (which the release cut runs) and the fixture.
+    exit_criteria:
+      - "obligations.json, static.json, results.jsonl and grade.json are byte-identical to the .sh output on this repository"
+      - "a timing log larger than the runner's default capture is graded whole or refused, never clipped"
+      - "the observatorium collector runs the Lua, its node suite is green, and a real --grade collection gives the same residual"
+      - "the .sh is deleted"

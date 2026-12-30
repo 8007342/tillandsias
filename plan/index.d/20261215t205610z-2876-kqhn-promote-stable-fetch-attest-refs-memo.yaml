@@ -1,0 +1,21 @@
+packets:
+  - packet_id: promote-stable-fetches-attest-refs-before-judging
+    order: 2876-kqhn
+    status: ready
+    kind: bug
+    priority: p2
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [release, promote-stable, attestation, linux]
+    related: [2802-uqt4, 2252-ck7h]
+    title: "promote-stable.sh fetches refs/attest/smoke/* from origin before check-smoke-attested judges; a failed fetch refuses by name"
+    context: |
+      coordinator-reported 2026-12-15. check-smoke-attested.lua reads LOCAL refs/attest/smoke/*; a peer's attest ref
+      pushed after the coordinator's last fetch read as darwin=missing and promotion was refused until a manual fetch.
+    next_action: "promote-stable fetches +refs/attest/smoke/*:refs/attest/smoke/* from origin before the evidence block; fetch failure -> refused:promote-stable:attest-fetch-failed:<why>; arms in test-promote-stable-attest-evidence.lua."
+    exit_criteria:
+      - "a ref only on origin is fetched and judged present (RED on the prior promote-stable.sh)"
+      - "an unreachable origin refuses with refused:promote-stable:attest-fetch-failed, not a verdict"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus:promote-stable-attest-evidence gains the arms in the fix commit"
+    events:
+    - {type: filed, ts: "2026-12-15T20:56:10Z", host: memo, summary: "coordinator-reported 2026-12-15"}

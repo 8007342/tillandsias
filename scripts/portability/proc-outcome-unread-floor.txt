@@ -1,7 +1,6 @@
 # 2768-ys8s: deciders that call proc.run and never read .ok/.status (shrink-only;
 # scripts/lua/check-proc-outcome-ratchet.lua). Fix one by adopting common.proc, then delete its line.
 scripts/lua/census-sigpipe-verdict-pipelines.lua
-scripts/lua/check-append-vs-origin-fold.lua
 scripts/lua/check-build-cache-sweep.lua
 scripts/lua/check-ca-bind-migration.lua
 scripts/lua/check-carry-forward.lua
@@ -21,7 +20,6 @@ scripts/lua/check-ledger-distillation.lua
 scripts/lua/check-lemonade-relay-policy.lua
 scripts/lua/check-mcp-live-build.lua
 scripts/lua/check-mcp-surface.lua
-scripts/lua/check-mo-full-attestations.lua
 scripts/lua/check-native-lint-attested.lua
 scripts/lua/check-no-tracked-binaries.lua
 scripts/lua/check-order-citations-resolve.lua

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1310-rec6, order:2234-gmmc
 --
 -- test-mirror-relay-state.lua — images/git/publish-relay-state.sh decides
@@ -16,7 +17,7 @@
 --
 -- Verdict: ok:mirror-relay-state:4 arms | violation:mirror-relay-state:<n> failed
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local PUB = root .. "/images/git/publish-relay-state.sh"
 local failn, pass = 0, 0
 local function ok(m) out.line("ok:   " .. m); pass = pass + 1 end

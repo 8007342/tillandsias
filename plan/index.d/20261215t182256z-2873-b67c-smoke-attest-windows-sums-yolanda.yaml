@@ -1,0 +1,30 @@
+packets:
+  - packet_id: smoke-attest-windows-sums-exact-name-and-host
+    order: 2873-b67c
+    status: in_progress
+    kind: docs
+    priority: p2
+    desired_release: v0.5
+    owner_host: yolanda
+    pickup_role: windows
+    capability_tags: [smoke, release, skill-text]
+    title: "Smoke §5a attest block: per-platform sums file, exactly-one-line match, TILLANDSIAS_SMOKE_HOST"
+    context: |
+      Found on the v56.12.15.1 Windows in-place smoke (2026-12-15, attested pass). Three gaps in
+      skills/smoke-curl-install-and-test-e2e/SKILL.md §5a step 3: (1) the asset digest is read from
+      SHA256SUMS, but the Windows zip is listed only in SHA256SUMS-windows (macOS in -macos), so the
+      block yields an empty digest; (2) the sums file lists the versioned zip and an alias with the same
+      digest, so any match looser than exact-name returns two hashes and attest-smoke refuses
+      bad-asset-sha256; the block should refuse unless exactly one line matches; (3) attest-smoke refuses
+      no-host unless TILLANDSIAS_SMOKE_HOST is set when the hostname is not the host's fleet name.
+      Coordinator asked for one tiny skill-text PR, landing by train.
+    next_action: "Edit §5a step 3 text and both code blocks; hand off on salvage for relay onto work/2873-b67c."
+    exit_criteria:
+      - "§5a reads the digest from the platform's SHA256SUMS[-platform] file"
+      - "§5a refuses unless exactly one sums line names the asset"
+      - "§5a names TILLANDSIAS_SMOKE_HOST"
+    verifiable_closure: "skill text review"
+    unscoreable: "skill text; exercised by the next Windows smoke attest"
+    events:
+    - {type: filed, ts: "2026-12-15T18:22:56Z", host: yolanda, summary: "filed from coordinator ask after the v56.12.15.1 Windows smoke"}
+    - {type: claim, ts: "2026-12-15T18:22:56Z", host: yolanda, summary: "claimed by yolanda at filing"}

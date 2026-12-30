@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: port-test-host-tools-to-lua-2799
+    order: 2799-xwtv
+    title: "test-host-tools.sh to Lua (#2327) — superseded by 2855-d4w3 (#2413); #2327 closed unmerged"
+    status: obsoleted
+    superseded_by: port-test-host-tools-to-lua
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    unscoreable: "closed by a coordinator ruling, not by evidence; no work of its own lands"
+    context: |
+      Filed after the fact: #2327 cited order 2799-xwtv and never filed this row. It ported
+      scripts/test-host-tools.sh to Lua and retired the .sh, the same deliverable as 2855-d4w3
+      (#2413). run316 evicted #2413 as carried-paid-but-taken:shell-to-lua because #2327 had
+      paid the same item. Coordinator ruling (macuahuitl-fedora, 2026-12-13): #2413 wins;
+      #2327 closed with a tombstone pointing at #2413, its ref kept. This row records that.
+    exit_criteria:
+      - "#2327 is closed unmerged and its tombstone names #2413"

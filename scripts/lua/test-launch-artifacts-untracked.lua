@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:forge-as-only-runtime, order:444, order:1598-kgra
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -20,7 +21,7 @@
 --
 -- Usage: TILLANDSIAS_PLAN_BIN=<bin> tillandsias-plan script run scripts/lua/test-launch-artifacts-untracked.lua
 
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary()
 if PLAN == "" then
     verdict.emit("skip:launch-artifacts-untracked-fixture:no-script-runner — set TILLANDSIAS_PLAN_BIN", 0)
 end

@@ -79,6 +79,13 @@ pub(crate) struct PreloadSet {
     pub max_resident: usize,
     pub chat: Vec<String>,
     pub chat_ctx_size: u64,
+    /// 2875-3w9v: a chat model's own ctx_size from its default (not
+    /// `_treatment`) param_set, which overrides `chat_ctx_size` for that model
+    /// (linux-cuda: Qwen4-35B-A3B at 131072, Qwen3-4B at 32768). Without it a
+    /// reload after an eviction re-sized the 4B to the profile default.
+    pub chat_ctx: std::collections::BTreeMap<String, u64>,
+    /// 2963-qydd: each model's llama.cpp arguments, from `llamacpp_args`.
+    pub llamacpp_args: std::collections::BTreeMap<String, String>,
     /// The profile's pinned models (`pin`, else its EMBED models): loaded
     /// with `"pinned": true` when the host Lemonade supports it and
     /// `max_resident >= 2` (order 2689-b2tf).
@@ -126,13 +133,55 @@ pub(crate) fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, Strin
         }
     }
     let pin = warmth_policy(json, profile)?.pin;
+    let chat_ctx = model_ctx_sizes(p, &chat);
     Ok(PreloadSet {
         models,
         max_resident: usize::try_from(max_resident).map_err(|e| e.to_string())?,
         chat,
         chat_ctx_size,
+        chat_ctx,
+        llamacpp_args: tillandsias_lemonade_relay::chat::profile_llamacpp_args(p),
         pin,
     })
+}
+
+/// 2875-3w9v: each chat model's ctx_size from its default param_set (an entry
+/// without `"_treatment": true`). A model with none, or a non-positive one,
+/// is absent and loads at the profile's `chat_ctx_size`.
+fn model_ctx_sizes(
+    p: &serde_json::Value,
+    chat: &[String],
+) -> std::collections::BTreeMap<String, u64> {
+    let mut out = std::collections::BTreeMap::new();
+    for f in p
+        .get("param_sets")
+        .and_then(|s| s.as_object())
+        .into_iter()
+        .flat_map(|s| s.values())
+    {
+        if f.get("_treatment").and_then(|t| t.as_bool()) == Some(true) {
+            continue;
+        }
+        let (Some(m), Some(ctx)) = (
+            f.get("model").and_then(|m| m.as_str()),
+            f.get("ctx_size")
+                .and_then(|c| c.as_u64())
+                .filter(|c| *c > 0),
+        ) else {
+            continue;
+        };
+        if chat.iter().any(|c| c == m) {
+            out.insert(m.to_string(), ctx);
+        }
+    }
+    out
+}
+
+impl PreloadSet {
+    /// The ctx_size a chat model is loaded with: its own, else the profile's.
+    pub(crate) fn ctx_for(&self, id: &str) -> u64 {
+        self.chat_ctx.get(id).copied().unwrap_or(self.chat_ctx_size)
+    }
 }
 
 /// The design's defaults for a profile with no `pin`/`evict_order`
@@ -361,9 +410,17 @@ fn pool_usage(
 /// `save_options`: pins are runtime state warmth owns, never saved options.
 pub(crate) fn load_body_with(id: &str, set: &PreloadSet, pinned: Option<bool>) -> String {
     let mut v = if EMBED_MODELS.contains(&id) {
-        serde_json::json!({ "model_name": id, "llamacpp_args": EMBED_LLAMACPP_ARGS })
+        serde_json::json!({
+            "model_name": id,
+            "ctx_size": tillandsias_lemonade_relay::embed::EMBED_CTX_SIZE,
+            "llamacpp_args": EMBED_LLAMACPP_ARGS,
+        })
     } else if set.chat.iter().any(|c| c == id) {
-        serde_json::json!({ "model_name": id, "ctx_size": set.chat_ctx_size })
+        let mut v = serde_json::json!({ "model_name": id, "ctx_size": set.ctx_for(id) });
+        if let Some(args) = set.llamacpp_args.get(id) {
+            v["llamacpp_args"] = args.as_str().into();
+        }
+        v
     } else {
         serde_json::json!({ "model_name": id })
     };
@@ -567,6 +624,8 @@ pub(crate) fn preload_roles(
 pub(crate) struct HostAdmin {
     host: String,
     port: u16,
+    /// Who the spans of its loads and unloads name (3080-fcmw).
+    who: &'static str,
 }
 
 impl HostAdmin {
@@ -574,7 +633,22 @@ impl HostAdmin {
         Self {
             host: crate::lemonade_host::PROBE_HOST.to_string(),
             port: crate::lemonade_host::PROBE_PORT,
+            who: "preload",
         }
+    }
+    /// An admin for a lemond at `host:port` (tests).
+    #[cfg(test)]
+    pub(crate) fn at(host: &str, port: u16) -> Self {
+        Self {
+            host: host.to_string(),
+            port,
+            who: "preload",
+        }
+    }
+    /// The same admin, its spans naming `who` (3080-fcmw).
+    pub(crate) fn with_who(mut self, who: &'static str) -> Self {
+        self.who = who;
+        self
     }
     fn get(&self, path: &str) -> Result<String, String> {
         match crate::lemonade_host::http_call(
@@ -599,23 +673,35 @@ impl PreloadAdmin for HostAdmin {
         self.get("/api/v1/health")
     }
     fn load(&self, body: &str) -> Result<(), String> {
-        match crate::lemonade_host::http_call(
-            &self.host,
-            self.port,
-            "POST",
-            "/api/v1/load",
-            Some(body),
-            Duration::from_secs(180),
-        )? {
-            (200, _) => Ok(()),
-            // The body names the error type (409 slots_pinned_error).
-            (c, b) => Err(format!(
-                "host Lemonade answered HTTP {c} on /api/v1/load: {b}"
-            )),
+        let call = || {
+            match crate::lemonade_host::http_call(
+                &self.host,
+                self.port,
+                "POST",
+                "/api/v1/load",
+                Some(body),
+                Duration::from_secs(180),
+            )? {
+                (200, _) => Ok(()),
+                // The body names the error type (409 slots_pinned_error).
+                (c, b) => Err(format!(
+                    "host Lemonade answered HTTP {c} on /api/v1/load: {b}"
+                )),
+            }
+        };
+        match crate::model_load_spans::load_target(body) {
+            Some((m, ctx)) => crate::model_load_spans::timed(
+                crate::model_load_spans::Op::Load,
+                self.who,
+                &m,
+                ctx,
+                call,
+            ),
+            None => call(),
         }
     }
     fn unload(&self, body: &str) -> Result<(), String> {
-        match crate::lemonade_host::http_call(
+        let call = || match crate::lemonade_host::http_call(
             &self.host,
             self.port,
             "POST",
@@ -625,6 +711,16 @@ impl PreloadAdmin for HostAdmin {
         )? {
             (200, _) => Ok(()),
             (c, _) => Err(format!("host Lemonade answered HTTP {c} on /api/v1/unload")),
+        };
+        match crate::model_load_spans::unload_target(body) {
+            Some(m) => crate::model_load_spans::timed(
+                crate::model_load_spans::Op::Unload,
+                self.who,
+                &m,
+                None,
+                call,
+            ),
+            None => call(),
         }
     }
 }
@@ -805,7 +901,14 @@ pub(crate) fn tray_preload_roles() -> RolePreload {
         _ => preload_set(ROLE_MAP_JSON, &profile),
     };
     let set = match set {
-        Ok(s) => s,
+        // 2825-pfzq: a model the download could not verify is never loaded.
+        Ok(mut s) => {
+            crate::experts_download::drop_unverified(
+                [&mut s.models, &mut s.chat, &mut s.pin],
+                &crate::experts_download::unverified_dir(),
+            );
+            s
+        }
         Err(e) => {
             tracing::warn!(%e, "lemonade role preload: role map unreadable; nothing loaded");
             return RolePreload::Unavailable(e);

@@ -61,6 +61,17 @@ function M.posix_shell(default)
     return GIT_BASH or default or "bash"
 end
 
+-- ORDER 2974-q53a. The shell for a fixture that puts a stub of a real tool first on PATH, or
+-- reads how a child was killed. Git's bin/bash.exe, which posix_shell() answers, is a launcher:
+-- it puts /usr/bin back in front of the PATH it is given, so a stub `uname` or `curl` never
+-- runs, and it reports a child killed by SIGSEGV as 0. usr/bin/bash.exe is the shell itself.
+-- The same as posix_shell() everywhere but native Windows.
+function M.direct_shell(default)
+    local sh = M.posix_shell(default)
+    if not GIT_BASH then return sh end
+    return (GIT_BASH:gsub("/bin/bash%.exe$", "/usr/bin/bash.exe"))
+end
+
 -- ORDER 2257-qnt7. Where PATH finds a tool, or nil. Never spawn `which`: it is a
 -- package of its own, absent in the WSL builder, where a spawn failure read as
 -- "the tool is missing". `type -P` is bash's own PATH search: no function,
@@ -71,7 +82,12 @@ end
 function M.which(tool, path)
     -- The PATH is set inside the shell: a narrow one must not stop it starting.
     local r = proc.run{ argv = { M.posix_shell(), "-s", "--", tool, path }, timeout_ms = 10000,
-        stdin = '[ $# -lt 2 ] || P="$2"\nhit="$(PATH="${P-$PATH}"; type -P -- "$1")" || exit 1\n'
+        -- 2974-q53a: to Git's bash, C:/x in a PATH list is two entries and a native C:\x;C:\y
+        -- list is none it can search, so a tool that was there read as absent.
+        stdin = '[ $# -lt 2 ] || P="$2"\n'
+            .. 'if [ $# -ge 2 ] && command -v cygpath >/dev/null 2>&1; then\n'
+            .. '  case "$P" in (*";"*) P="$(cygpath -u -p -- "$P")" ;; esac\n'
+            .. '  P="$(printf "%s\\n" "$P" | sed -E "s#(^|:)([A-Za-z]):/#\\1/\\2/#g")"\nfi\nhit="$(PATH="${P-$PATH}"; type -P -- "$1")" || exit 1\n'
             .. 'if command -v cygpath >/dev/null 2>&1; then\n'
             .. '  case "$hit" in (*.exe) ;; (*) [ ! -f "$hit.exe" ] || hit="$hit.exe" ;; esac\n'
             .. '  hit="$(cygpath -m -- "$hit")" || exit 1\nfi\nprintf "%s\\n" "$hit"\n' }
@@ -100,20 +116,136 @@ function M.native_path(p)
     return p
 end
 
--- ORDER 2246-fkea. The plan binary for a fixture to spawn: the probe
--- (scripts/plan-binary-probe.sh) run under posix_shell(), its answer joined
--- to repo_root() when relative and made native with native_path(). "" when
--- the probe resolves nothing. Never build "$PWD/..." inside the probe's
--- shell: under Git bash that is /c/..., which a native spawn cannot resolve.
-function M.plan_binary()
+-- ORDER 2246-fkea, 2815-heta. The plan binary for a script or fixture to
+-- spawn: THE one resolver (scripts/lua/check-no-direct-plan-bin-env.lua
+-- refuses any other reader of TILLANDSIAS_PLAN_BIN). In order:
+--   1. TILLANDSIAS_PLAN_BIN, when set: the caller naming the binary. Honoured
+--      on existence alone, as scripts/plan-binary-probe.sh does (704-zcgi): a
+--      litmus stub must not be run to be judged, and a named path that is
+--      missing is "" -- never silently replaced by another binary.
+--   2. TILLANDSIAS_SCRIPT_RUNNER_BIN, when it runs (`--version` exits): the
+--      runner build.sh's _run_lua_decider resolved and handed down (1570-mxcg).
+--      A worktree with no target/ has nothing else (2813-xihx).
+--   3. the probe (scripts/plan-binary-probe.sh) run under posix_shell(), its
+--      answer joined to repo_root() when relative and made native with
+--      native_path(). Never build "$PWD/..." inside the probe's shell: under
+--      Git bash that is /c/..., which a native spawn cannot resolve.
+-- "" when nothing resolves. A caller declares both variables in its -- @env
+-- header (env.get refuses an undeclared name); an undeclared one is read as
+-- unset here, because the probe's shell still sees the process environment
+-- and every pre-2815 caller of this function declared neither.
+local function declared_env(k)
+    local ok, v = pcall(env.get, k)
+    if not ok then return "" end
+    return v or ""
+end
+
+local function plan_probe()
     local root = M.repo_root()
     local r = proc.run{ argv = { M.posix_shell(), "-s" }, cwd = root, timeout_ms = 60000,
         stdin = '. scripts/plan-binary-probe.sh\np="$(resolve_plan_binary 2>/dev/null)" || p=""\nprintf "%s" "$p"\n' }
+    if r.status ~= "exited" then return "" end
     local p = text.trim(r.stdout or "")
     if p == "" then return "" end
     if p:sub(1, 2) == "./" then p = root .. "/" .. p:sub(3)
     elseif not (p:sub(1, 1) == "/" or p:find("^%a:[/\\]")) then p = root .. "/" .. p end
     return M.native_path(p)
+end
+
+local function is_file(p)
+    local r = proc.run{ argv = { M.posix_shell(), "-s", "--", p }, timeout_ms = 10000,
+        stdin = '[ -f "$1" ] || [ -f "$1.exe" ]\n' }
+    return r.status == "exited" and r.code == 0
+end
+
+local function runs(p)
+    if p == "" then return false end
+    local r = proc.run{ argv = { p, "--version" }, timeout_ms = 30000 }
+    return r.status == "exited"
+end
+
+local PLAN_CACHE = {}
+function M.plan_binary()
+    local named = declared_env("TILLANDSIAS_PLAN_BIN")
+    local runner = declared_env("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+    local key = named .. "\0" .. runner
+    if PLAN_CACHE[key] then return PLAN_CACHE[key] end
+    local p
+    if named ~= "" then
+        p = is_file(named) and named or ""
+    elseif runs(runner) then
+        p = runner
+    else
+        p = plan_probe()
+    end
+    PLAN_CACHE[key] = p
+    return p
+end
+
+-- ORDER 2815-heta. The binary the CALLER named, for a decider whose contract
+-- is "named, never searched" (a run with none is could-not-run, and a named
+-- path that does not run is the decider's own stale/no-binary verdict):
+-- TILLANDSIAS_PLAN_BIN verbatim, else TILLANDSIAS_SCRIPT_RUNNER_BIN verbatim
+-- (what build.sh's _run_lua_decider names, 1570-mxcg), else nil. Nothing is
+-- probed or run here; that is plan_binary()'s job. This is the env.get
+-- contract the 2815-heta sweep replaced, plus the runner a fresh worktree
+-- has when it has no target/ (2813-xihx).
+function M.named_plan_binary()
+    local p = declared_env("TILLANDSIAS_PLAN_BIN")
+    if p == "" then p = declared_env("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
+    if p == "" then return nil end
+    return p
+end
+
+-- ORDER 2884-shbl. The binary running this script: arg[-1], which
+-- `tillandsias-plan script run` sets to its own absolute path (script_run.rs
+-- runner_self_path). nil when unset, relative, or not a file: never a guess.
+function M.running_plan_binary()
+    local p = (arg or {})[-1]
+    if not M.is_abs(p) then return nil end
+    if not is_file(p) then return nil end
+    return p
+end
+
+-- ORDER 2884-shbl. THE plan-binary lookup for the thin shims over plan
+-- subcommands (check-shell-ratchet.lua, check-bash-dialect.lua,
+-- check-mo-full-attestations.lua), one copy instead of three. In order:
+--   1. a NAMED binary, verbatim (a caller pinning a binary, and the shims'
+--      STALE-BINARY arms, must be obeyed): opts.runner_first puts
+--      TILLANDSIAS_SCRIPT_RUNNER_BIN before TILLANDSIAS_PLAN_BIN (the ratchet
+--      and dialect order), else named_plan_binary()'s order (mo-full's)
+--   2. the RUNNING binary (running_plan_binary): what makes a stripped
+--      regime work with nothing named and no target/ anywhere
+--   3. the checkout's builds, target/{release,debug} under the repo root
+--   4. the builds beside the script's own checkout (arg[0] absolute), asked
+--      of test(1) since fs.exists refuses a path outside a scratch root
+--   5. the probe, plan_binary()
+-- nil when nothing resolves; the shim then emits its own
+-- could-not-run:<check>:no-plan-binary. A tree with no lib/lua (a lane or
+-- preflight scratch copy) cannot load this: each shim keeps a floor of rungs
+-- 1 and 2 for that case.
+function M.shim_plan_binary(opts)
+    opts = opts or {}
+    local function nz(k) local v = declared_env(k); if v ~= "" then return v end return nil end
+    local p
+    if opts.runner_first then p = nz("TILLANDSIAS_SCRIPT_RUNNER_BIN") or M.named_plan_binary()
+    else p = M.named_plan_binary() end
+    if p then return p end
+    p = M.running_plan_binary()
+    if p then return p end
+    for _, c in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
+        if fs.exists(c) then return c end
+    end
+    local co = ((arg or {})[0] or ""):match("^(.*)/scripts/lua/[^/]+%.lua$")
+    if co and M.is_abs(co) then
+        for _, c in ipairs({ co .. "/target/release/tillandsias-plan", co .. "/target/debug/tillandsias-plan" }) do
+            local t = proc.run{ argv = { "test", "-x", c }, timeout_ms = 5000 }
+            if t.status == "exited" and t.code == 0 then return c end
+        end
+    end
+    p = M.plan_binary()
+    if p and p ~= "" then return p end
+    return nil
 end
 
 -- ORDER 2253-j2at. An absolute path in either spelling the fleet produces:
@@ -143,6 +275,33 @@ end
 -- Declare the kit's scratch root once (a no-op when already declared).
 local function scratch_root()
     if not scratch.root() then scratch.declare(SCRATCH) end
+end
+
+-- ORDER 2974-q53a. What this host's files can do, for an arm that needs it to name its skip.
+-- makes_links(): `ln -s` makes a link, dangling or not. Git for Windows copies the target.
+-- keeps_modes(): a file reads back the mode chmod gave it. Git for Windows ignores chmod.
+local function in_probe_dir(what, body)
+    scratch_root()
+    local leaf = "fixture-" .. what .. "-" .. tostring(time.now_ms())
+    local ok = body(M.plain_path(scratch.mkdir(leaf)))
+    scratch.rm(leaf)
+    return ok
+end
+function M.makes_links()
+    return in_probe_dir("links", function(d)
+        proc.run{ argv = { "ln", "-s", "absent", d .. "/l" }, timeout_ms = 10000 }
+        return proc.run{ argv = { "test", "-L", d .. "/l" }, timeout_ms = 10000 }.code == 0
+    end)
+end
+function M.keeps_modes()
+    return in_probe_dir("modes", function(d)
+        proc.run{ argv = { "touch", d .. "/f" }, timeout_ms = 10000 }
+        proc.run{ argv = { "chmod", "755", d .. "/f" }, timeout_ms = 10000 }
+        local x = proc.run{ argv = { "test", "-x", d .. "/f" }, timeout_ms = 10000 }.code
+        proc.run{ argv = { "chmod", "600", d .. "/f" }, timeout_ms = 10000 }
+        local ls = proc.run{ argv = { "ls", "-l", d .. "/f" }, timeout_ms = 10000 }.stdout or ""
+        return x == 0 and ls:sub(1, 10) == "-rw-------"
+    end)
 end
 
 local T = {}

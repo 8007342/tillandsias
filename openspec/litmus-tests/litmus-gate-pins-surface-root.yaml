@@ -15,7 +15,7 @@ severity: high
 size: quick
 preconditions:
   - workspace contains scripts/lua/test-gate-pins-surface-root.lua
-  - workspace contains scripts/test-claims-fleet-visible.sh
+  - workspace contains scripts/lua/test-claims-fleet-visible.lua
 
 critical_path:
   - step: "a shared target inside an older checkout refuses unpinned, and the gate's pin makes claims-fleet-visible pass"

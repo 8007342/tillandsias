@@ -116,12 +116,12 @@ test('an unmeasured CentiColon grade is a visible gap, never a residual value (1
   try {
     execFileSync('git', ['init', '-q', repo]);
     mkdirSync(join(repo, 'scripts'));
-    const fake = (grade) => writeFileSync(join(repo, 'scripts/centicolon-grade.sh'),
-      `mkdir -p "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR"\nprintf '%s' '${JSON.stringify(grade)}' > "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR/grade.json"\n`);
+    const fake = (grade) => writeFileSync(join(repo, 'scripts/fake-plan'),
+      `#!/bin/sh\n[ "$1 $2 $3" = "script run scripts/lua/centicolon-grade.lua" ] || exit 1\nmkdir -p "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR"\nprintf '%s' '${JSON.stringify(grade)}' > "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR/grade.json"\n`, {mode: 0o755});
     fake({schema: 'centicolon-grade-observed/1', measured: false, unmeasured_reason: 'zero-resolved-requirement-keys', R: 4, denominator: 4, satisfied: 0, records: 0});
     execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.']);
     execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']);
-    process.env.TILLANDSIAS_PLAN_BIN = join(repo, 'absent-plan-tool');
+    process.env.TILLANDSIAS_PLAN_BIN = join(repo, 'scripts/fake-plan');
     const unmeasured = collect(repo, {grade: true});
     assert.equal(unmeasured.current.residual.value, null, 'an unmeasured R is not a value');
     assert.equal(unmeasured.current.residual.unmeasured, true);
@@ -162,20 +162,20 @@ test('the release cut refuses to append an unmeasured grade (1661-vckd)', () => 
   try {
     execFileSync('git', ['init', '-q', repo]);
     mkdirSync(join(repo, 'scripts'));
-    const fake = (grade) => writeFileSync(join(repo, 'scripts/centicolon-grade.sh'),
-      `mkdir -p "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR"\nprintf '%s' '${JSON.stringify(grade)}' > "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR/grade.json"\n`);
+    const fake = (grade) => writeFileSync(join(repo, 'scripts/fake-plan'),
+      `#!/bin/sh\n[ "$1 $2 $3" = "script run scripts/lua/centicolon-grade.lua" ] || exit 1\nmkdir -p "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR"\nprintf '%s' '${JSON.stringify(grade)}' > "$TILLANDSIAS_REPO_ROOT/$TILLANDSIAS_CENTICOLON_DIR/grade.json"\n`, {mode: 0o755});
     fake({schema: 'centicolon-grade-observed/1', measured: false, unmeasured_reason: 'zero-resolved-requirement-keys', R: 4, denominator: 4, satisfied: 0, records: 0});
     execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.']);
     execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']);
     const history = join(repo, 'history.jsonl');
-    const cut = () => execFileSync(process.execPath, [new URL('./collect.mjs', import.meta.url).pathname, '--root', repo, '--output', join(repo, 'out.json'), '--history', history, '--release', 'v56.10.13.1', '--grade'], {stdio: 'pipe', env: {...process.env, TILLANDSIAS_PLAN_BIN: join(repo, 'absent')}});
+    const cut = () => execFileSync(process.execPath, [new URL('./collect.mjs', import.meta.url).pathname, '--root', repo, '--output', join(repo, 'out.json'), '--history', history, '--release', 'v56.10.13.1', '--grade'], {stdio: 'pipe', env: {...process.env, TILLANDSIAS_PLAN_BIN: join(repo, 'scripts/fake-plan')}});
     assert.throws(cut, /Refusing the v56.10.13.1 release snapshot/);
     assert.equal(existsSync(history), false, 'nothing appended');
     fake({schema: 'centicolon-grade-observed/1', measured: true, R: 4, denominator: 4, satisfied: 0, records: 0, histogram: {traced: 4, positively_tested: 0}});
     assert.throws(cut, /not a measurement over recorded litmus results/, 'a measured grade with no recorded results is refused too');
     fake({schema: 'centicolon-grade-observed/1', measured: true, R: 3, denominator: 4, satisfied: 1, records: 7, histogram: {traced: 3, positively_tested: 1}});
     writeFileSync(join(repo, '.gitignore'), 'target/\nout.json\nhistory.jsonl\n');
-    execFileSync('git', ['-C', repo, 'add', 'scripts/centicolon-grade.sh', '.gitignore']);
+    execFileSync('git', ['-C', repo, 'add', 'scripts/fake-plan', '.gitignore']);
     execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'record fixture grade']);
     cut();
     const line = JSON.parse(readFileSync(history, 'utf8').trim());

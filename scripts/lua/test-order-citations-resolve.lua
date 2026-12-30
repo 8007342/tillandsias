@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace order:1234-zade, order:1283-tpd5, order:1611-imnj, order:2704-s7k5
 --
@@ -31,7 +32,7 @@ local G = ROOT .. "/" .. G_REL
 local ok_g, GBODY = pcall(fs.read, G_REL)
 if not ok_g or not GBODY then verdict.could_not_run(NAME, "cannot read " .. G_REL) end
 
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN")
+local PLAN = fixture.named_plan_binary()
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then PLAN = fixture.plan_binary() end
 if not PLAN or PLAN == "" then verdict.could_not_run(NAME, "no plan binary") end

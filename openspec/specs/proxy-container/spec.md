@@ -125,38 +125,39 @@ on a spliced connection.
 - **THEN** it is self-signed, with an issuer that is not the enclave CA
 - **AND** it differs after every container start
 
-### Requirement: Ephemeral CA chain (per-launch generation)
+### Requirement: Enclave CA (one self-signed certificate, reused across launches)
 <!-- req-id: 14883356 -->
-The system SHALL generate a fresh two-level CA chain on every proxy launch. The chain SHALL consist of a self-signed Root CA and an Intermediate CA signed by the root, both using EC P-256 keys. All key material SHALL be stored on tmpfs (`$XDG_RUNTIME_DIR/tillandsias/proxy-certs/`) and SHALL be destroyed when the session ends (logout/reboot). No CA keys SHALL persist to disk.
+The enclave SHALL have one CA: a single self-signed RSA 2048 certificate, valid for 365 days, with no separate root and no chain. A launch SHALL reuse it. A launch SHALL mint a new certificate and key together only when either is missing, when the two do not match, or when fewer than 60 days of validity remain (1762-bano). The certificate rests on durable disk; where the key lives is spec:tillandsias-vault's (1118-fqfk): never on durable disk in the clear.
 
-The chain is the enclave's local certificate chain. Since order 2609-gt7x the proxy is not one of its consumers: generation and rotation are unchanged, and only the delivery to Squid is removed.
+Since order 2609-gt7x the proxy is not one of the CA's consumers and receives no CA material.
 
 @trace spec:proxy-container
 
-#### Files generated
+#### Files
 | File | Purpose | Lifetime |
 |------|---------|----------|
-| `root.crt` | Root CA certificate, injected into forge containers for trust | Session (tmpfs) |
-| `intermediate.crt` | Intermediate (enclave) CA cert, issuer of the local chain's leaves | Session (tmpfs) |
-| `intermediate.key` | Intermediate CA private key, mode 0600, never delivered to the proxy | Session (tmpfs) |
-| `ca-chain.crt` | Concatenated chain (intermediate + root), for client trust | Session (tmpfs) |
+| `intermediate.crt` | The enclave CA certificate. It is self-signed; the name is historical | Durable, reused until minted again |
+| `intermediate.key` | Its private key, mode 0600, never delivered to the proxy | Per spec:tillandsias-vault (1118-fqfk) |
+| `ca-trust/intermediate.crt` | A copy of the certificate alone, the only CA file a forge is given | Refreshed whenever the certificate changes |
 
-#### Scenario: Cert generation on proxy launch
-- **WHEN** `ensure_proxy_running` is called
-- **THEN** `generate_ephemeral_certs()` SHALL create root + intermediate CA certs on tmpfs
-- **AND** the intermediate cert/key SHALL NOT be mounted into the proxy container
-- **AND** the operation SHALL complete in under 10ms (EC P-256 key generation)
+#### Scenario: A launch reuses a valid CA
+- **WHEN** a launch needs the CA, the certificate and key match, and at least 60 days remain
+- **THEN** both SHALL be kept unchanged
+- **AND** a proxy restart SHALL NOT change them
 
-#### Scenario: Cert rotation on restart
-- **WHEN** the proxy container is restarted (e.g., version upgrade)
-- **THEN** a completely new CA chain SHALL be generated
-- **AND** the old chain SHALL be overwritten on tmpfs
-- **AND** running forge containers SHALL continue working until restarted (they hold the old chain in memory)
+#### Scenario: A launch replaces a CA that cannot be used
+- **WHEN** the certificate or key is missing, they do not match, or fewer than 60 days remain
+- **THEN** a new certificate and key SHALL be minted together, valid for 365 days
+- **AND** neither SHALL be mounted into the proxy container
 
-#### Scenario: Session end destroys all key material
-- **WHEN** the user logs out or reboots
-- **THEN** all CA files on tmpfs SHALL be destroyed by the OS
-- **AND** no CA keys SHALL remain on any persistent storage
+#### Scenario: Doubt never replaces a valid CA
+- **WHEN** the certificate is still valid and its key is missing only because the keyring could not be asked
+- **THEN** the launch SHALL refuse instead of minting (2007-ckun)
+- **AND** a certificate and key that cannot be compared SHALL be kept; only a proven mismatch replaces them
+
+#### Scenario: A running tray never swaps the CA
+- **WHEN** the CA drops below 60 days while the tray is running
+- **THEN** it SHALL be replaced at a later launch, not mid-session, because running containers fixed their trust at start
 
 ### Requirement: Dual-port architecture
 <!-- req-id: 25da0ed6 -->
@@ -199,24 +200,24 @@ any client.
 - **THEN** forge image builds SHALL still succeed (they bypass the proxy)
 - **AND** the tray SHALL notify the user of degraded mode
 
-### Requirement: CA chain injection into forge containers
+### Requirement: CA certificate injection into forge containers
 <!-- req-id: db8f87ba -->
-Runtime containers (forge, terminal) SHALL have the ephemeral CA chain bind-mounted once. The shared rootless initializer SHALL incorporate it into the image's system-default bundle before clients start. This enables these containers to verify enclave-local HTTPS services whose leaves the enclave CA signs, without per-client CA path overrides. The injection is unchanged by order 2609-gt7x; the proxy no longer presents certificates signed by this chain.
+Runtime containers (forge, terminal) SHALL have the directory holding only the enclave CA certificate bind-mounted once, read-only. The shared rootless initializer SHALL incorporate the certificate into the image's system-default bundle before clients start. This enables these containers to verify enclave-local HTTPS services whose leaves the enclave CA signs, without per-client CA path overrides. The injection is unchanged by order 2609-gt7x; the proxy no longer presents certificates signed by this CA.
 
 @trace spec:proxy-container
 
 #### Injection mechanism
 | Mount/Image path | Value | Consumer |
 |------------------|-------|----------|
-| Bind mount | `ca-chain.crt` -> `/run/tillandsias/ca-chain.crt:ro` | Shared initializer |
+| Bind mount | `ca-trust/` -> `/run/tillandsias/ca` (read-only) | Shared initializer |
 | Immutable image path | `/usr/local/share/tillandsias/vendor-ca-bundle.crt` | Shared initializer |
 | Fedora system-default bundle | `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` -> `/run/tillandsias/ca-bundle.crt` | Git, curl, Node system-CA mode, Python/Requests |
 
 #### Scenario: Forge container trusts the enclave CA
 - **WHEN** a forge container is launched
-- **THEN** the launcher SHALL add only the CA chain bind-mount
+- **THEN** the launcher SHALL add only the CA certificate directory bind-mount
 - **AND** `lib-common.sh` SHALL initialize the system-default bundle atomically
-- **AND** tools inside the container SHALL be able to verify certificates signed by the ephemeral intermediate CA
+- **AND** tools inside the container SHALL be able to verify certificates signed by the enclave CA
 
 ### Requirement: Generous developer-focused domain allowlist
 <!-- req-id: b74fc1ff -->

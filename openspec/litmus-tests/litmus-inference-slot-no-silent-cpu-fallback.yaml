@@ -1,0 +1,38 @@
+# @trace spec:inference-engine-slots, order:2975-a53i
+#
+# Measured on macuahuitl 2026-12-19: `--internal-inference-slot ensure
+# ~/.cache/tillandsias/ca` with that dir empty failed the bind mount of
+# intermediate.crt, then retried WITHOUT the GPU with no note: a CPU fallback
+# nobody asked for. Hermetic: the podman runner is a stub closure; nothing on
+# the host is created, removed or loaded.
+name: litmus:inference-slot-no-silent-cpu-fallback
+spec: inference-engine-slots
+phase: pre-build
+description: an empty ca dir is refused:inference-slot:ca-missing:<path> with a remedy and podman is never asked (no GPU-less retry), and a non-GPU start failure is never retried on CPU; a GPU device or CDI error falls back once with note:inference-slot:cpu-fallback:<cause>; control - CA present and GPU starting keeps one call and the GPU
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless/src/main.rs
+  - cargo is available in PATH
+
+critical_path:
+  - step: "empty ca -> refused, no retry; gpu device error -> fallback with note; control: normal path unchanged"
+    command: "TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 cargo test -p tillandsias-headless --bin tillandsias -- tests::inference_slot_empty_ca_dir_is_refused_with_no_cpu_retry tests::inference_slot_gpu_device_error_falls_back_with_the_note tests::inference_slot_normal_path_is_unchanged"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:inference-engine-slots"
+  expected_log: "test result: ok. 3 passed"
+  log_fields:
+    spec: "inference-engine-slots"
+    test: "inference-slot-no-silent-cpu-fallback"
+
+failure_modes:
+  - "an empty ca dir reaches podman, or its failure is retried without the GPU"
+  - "a GPU fallback happens without note:inference-slot:cpu-fallback:<cause> on stderr"
+
+rollback:
+  on_failure: "inspect the guard and the fallback in crates/tillandsias-headless/src/main.rs"
+  command: "grep -n 'fn inference_ca_guard\\|fn gpu_failure_cause\\|fn start_inference_with\\|fn start_inference_checked' crates/tillandsias-headless/src/main.rs"

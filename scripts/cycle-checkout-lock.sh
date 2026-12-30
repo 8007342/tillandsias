@@ -50,6 +50,8 @@
 # Grammar (last line on stdout):
 #   ok:checkout-lock:acquired:<lane>:<pid>
 #   ok:checkout-lock:released
+#   ok:checkout-lock:nothing-held           (release, when no lock was held here)
+#   ok:checkout-lock:nothing-held-here:held-in=<worktree>[,<worktree>...]
 #   ok:checkout-lock:free            (status mode)
 #   skip:overlap-lock-held:<holder-description>
 #   fail:checkout-lock:<reason>
@@ -416,8 +418,29 @@ case "$cmd" in
                 exit 1
             fi
             rm -rf "$LOCKD" 2>/dev/null || true
+            echo "ok:checkout-lock:released"
+            exit 0
         fi
-        echo "ok:checkout-lock:released"
+        # NOTHING WAS HELD HERE, so "released" would be false (2928-2ifn). The
+        # lock lives in each worktree's own git dir: a release run from a linked
+        # worktree used to report success while the main checkout stayed locked
+        # for 48 minutes (yoga 2026-12-17). Name where this holder's lock is.
+        # Still exit 0, so a cleanup that runs twice does not fail.
+        elsewhere=""
+        while IFS= read -r wt_line; do
+            case "$wt_line" in "worktree "*) wt="${wt_line#worktree }" ;; *) continue ;; esac
+            wt_dir="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || continue
+            [ "$(cat "$wt_dir/tillandsias-cycle.lock.d/pid" 2>/dev/null)" = "$HOLDER_PID" ] || continue
+            elsewhere="${elsewhere:+$elsewhere,}$wt"
+        done <<WORKTREES
+$(git -C "$ROOT" worktree list --porcelain 2>/dev/null)
+WORKTREES
+        if [ -n "$elsewhere" ]; then
+            echo "  this holder's lock is in another worktree; run release from there: $elsewhere" >&2
+            echo "ok:checkout-lock:nothing-held-here:held-in=$elsewhere"
+        else
+            echo "ok:checkout-lock:nothing-held"
+        fi
         ;;
     mark-attested)
         # Called by `mo-full-attest.lua record` once the verified marker is in

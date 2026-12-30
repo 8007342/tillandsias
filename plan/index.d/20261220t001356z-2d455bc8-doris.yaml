@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-wsl-bash-cheatsheet-stops-telling-agents-to-use-podman-machine
+    field: status
+    value: in_progress
+    ts: "2026-12-20T00:13:56Z"
+    host: doris
+
+events:
+  - packet_id: the-wsl-bash-cheatsheet-stops-telling-agents-to-use-podman-machine
+    event:
+      type: note
+      ts: "2026-12-20T00:13:56Z"
+      host: doris
+      summary: |-
+        claimed: rewrite the sheet's Windows path around the project's own WSL2 distro

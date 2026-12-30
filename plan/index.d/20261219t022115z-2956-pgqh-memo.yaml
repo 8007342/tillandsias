@@ -1,0 +1,27 @@
+packets:
+  - packet_id: router-queue-relay-lane-cap-and-stale-probes
+    order: 2956-pgqh
+    status: ready
+    kind: bug
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, inference, router, lemonade]
+    related: [2953-e8fk, 2943-f7su]
+    title: "doris 2026-12-19: relay lane-concurrency-cap/probe timeout surfaced as 503 unreachable; router must queue"
+    verifiable_closure: "litmus:router-upstream-busy-queue (5 arms) plus every inference-policy-router litmus green"
+    context: |
+      doris (Windows) 2026-12-19: four simultaneous turns through the router to the host relay; three answered 503
+      "Lemonade is unreachable" after 5, 10 and 15 s. The relay's refresh_lanes lock stalls every request while the
+      host->guest connection hangs, then releases them together into lane-concurrency-cap. Router half (memo): queue a
+      429 lane-concurrency-cap per model with a bounded wait and a final router_refused_final; probe timeouts use the
+      last good /health and /models; coalesce concurrent probes. Relay half stays with doris.
+    next_action: "On work/2956-pgqh: opencode-router.mjs queue + stale probes + coalescing, litmus router-upstream-busy-queue."
+    exit_criteria:
+      - "a 429 lane-concurrency-cap is queued and retried, never surfaced; past the bound a final non-retryable error"
+      - "a /health or /models probe timeout does not answer 503 unreachable while a fresh probe result exists"
+      - "concurrent turns share one in-flight /health and /models probe"
+    events:
+    - {type: filed, ts: "2026-12-19T02:21:15Z", host: memo, summary: "p2 bug: peer-requested router half of doris's relay lane-cap/probe-timeout 503s"}

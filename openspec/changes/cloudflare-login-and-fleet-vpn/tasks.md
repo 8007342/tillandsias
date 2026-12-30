@@ -89,6 +89,14 @@ closure is the fixture named in its packet's `verifiable_closure`.
       mode is excluded by the Mesh documentation; the measurement is WARP
       mode in the rootless sidecar, five outcomes.
 
+- [ ] 7.4 `--mesh-login`: dashboard link, no-echo token prompt, token in
+      Vault only, `tillandsias-warp` from digest-pinned `cloudflare/mesh`
+      in its own namespace, firewall before connect, `mesh_ip` in the peer
+      file; `--mesh-logout`, `--mesh-status`; fixtures on fake podman and
+      fake Vault [3009-tau8]
+- [ ] 7.5 Live join on yoga with the operator's token; record the 1506-euvq
+      outcome and the post-enrolment firewall check [3009-tau8]
+
 ## 8. Fleet experts
 
 - [ ] 8.1 Serve [1505-br88, opus]: `expert-serve --bind --bearer-file`

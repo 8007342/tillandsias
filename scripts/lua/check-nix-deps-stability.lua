@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME USER LOGNAME TMPDIR XDG_RUNTIME_DIR XDG_CACHE_HOME XDG_CONFIG_HOME NIX_PATH NIX_CONFIG NIX_REMOTE NIX_SSL_CERT_FILE SSL_CERT_FILE CARGO_HOME RUSTUP_HOME TOOLBOX_PATH container
 -- @trace order:765-8hc3, order:1993-cver, order:2818-nk9b, spec:ci-release
 --

@@ -134,3 +134,46 @@ Both children carry `release_target: socket-audit-master`,
 (no-poll-remains + subscribe-to-event + a litmus assertion). Filed in fragment
 `plan/index.d/20260811t045000z-156-audit-children-linux-mutable.yaml`, which also
 carries the `progress` event on packet 156. Packet 156 remains `ready`.
+
+## Trunk re-grade, 2026-12-12 (yoga, order 2829-we6q, trunk fe8bcdda4)
+
+The 2026-08-11 grades below were taken before orders 153/230/231 gave the
+headless vsock connection a long-lived reader and server-push topics. Re-read at
+trunk, **per transport**: the two transports now grade differently, and the old
+table blurred them. Paths are under `crates/tillandsias-headless/src/`. Line
+numbers are source claims at fe8bcdda4. Every PASS that rests on a measurement
+names its test.
+
+Measurement, yoga 2026-12-12:
+`scripts/with-tillandsias-builder.sh cargo test -p tillandsias-headless --features listen-vsock -- set_phase_pushes_vm_status_on_change slow_client_1000ms_lag_does_not_delay_fast_client pty_write_wedge_kills_session`
+gave `3 passed; 0 failed`.
+
+| SC | Headless vsock (`vsock_server.rs`) | Tray unix socket (`tray/mod.rs`) |
+|----|-----|-----|
+| SC-06 | **PASS.** One reader task per connection: it is spawned once at `:1302` and loops on `read_framed_envelope` until EOF or an error. | **PARTIAL, unchanged.** `handle_control_connection` (`:1187`) reads ONE envelope. Only `Hello` keeps the stream, as a broadcast subscriber. Request/reply variants are served on a fresh connection each. |
+| SC-08 | **PASS.** `'connection: loop` (`:1352`) runs until shutdown, EOF or a failed write. | **PARTIAL, unchanged.** Same site as SC-06. |
+| SC-09 | **PASS, was VIOLATED.** `VmStatusPush` is broadcast on every phase change. The test `set_phase_pushes_vm_status_on_change` (`:2715`) checks that the push is queued immediately, but NOT that it arrives on the wire within 500ms. The wire bound is measured by the SC-10 test. | **N/A.** The tray is the phase source, so it pushes nothing to itself. |
+| SC-10 | **PASS (measured).** `slow_client_1000ms_lag_does_not_delay_fast_client` (`:3675`): a client that stops reading for 1000ms does not delay a second client past 500ms. **Reading note:** each subscriber has its own `broadcast` receiver, capacity 16 (`:291`). A receiver that falls more than 16 frames behind SKIPS the missed frames (`Lagged`), and the next frame carries the full current state. The producer drops nothing; the slow consumer loses intermediate transitions by design. | **PASS (source claim, unmeasured), with a fairness gap.** `broadcast_control_envelope` (`:680`) writes to subscribers one after another, blocking, under one lock. Each write has a 5s deadline (`:650`, 832-me6z), and a subscriber that misses it is dropped with a warn. So a 1000ms-slow subscriber delays delivery to every subscriber after it by up to 1000ms. No test measures this. |
+| SC-15 | **PASS.** A failed write ends the connection (e.g. `:1393`), and a lagging receiver skips rather than blocking the producer. | **PASS.** The blocking write is the backpressure, and a dead or late peer is dropped from `retain` with a warn. |
+
+Still open for 156: SC-07, SC-11 and SC-14 (SC-14 relaxed 2026-12-05), plus
+the four-agent verification. The unix SC-06/SC-08 partial stays a deliberate
+non-child (see 2026-08-11 above). The unix SC-10 fairness gap has no row: it
+is a source reading, and a measurement should come before a row.
+
+## SC-07, SC-11, SC-14 at trunk, 2026-12-12 (yoga, order 2833-4sqx, trunk 391056c52)
+
+| SC | Grade | Evidence |
+|----|-------|----------|
+| SC-07 | **PASS** (unchanged) | No Linux code sends `VmStatusRequest`. The only non-test senders are the macOS tray (`crates/tillandsias-macos-tray/src/action_host.rs` `poll_vm_status_once` and `run_push_listener`); the Windows sender is a test (`hvsocket.rs` `e2e_vm_status_over_hvsocket`). On Linux it is only served: `tray/mod.rs` `handle_control_connection` and `vsock_server.rs` `serve_ready_stream`. |
+| SC-11 | **VIOLATED (measured)**, was "PASS (numeric)" | Measured below; filed as **2834-hr7z** (p2). |
+| SC-14 | **PASS** under the 2026-12-05 relaxed reading, with one wording correction | **Tray:** `tray/mod.rs` (the GitHub-login task calling `await_github_login_confirmation`) waits for the login CLI's `GithubLoginStored` notify under one 120 s deadline, then makes ONE presence check; the 120×1 s loop is gone (679-rp9m). **Headless:** the login probe in `main.rs` `maybe_spawn_vsock_listener` is the single Vault presence reader, gated on presence rather than validity, and re-validates on a heavy tick (995-srbf). **Correction:** the relaxed text says the parked probe makes "zero wakeups when nothing subscribes". It actually parks on `subscriber_nudge` with a 60 s timeout backstop (same loop, its park branch), so it wakes once a minute while idle. That is negligible, but it is not zero. |
+
+**SC-11 measurement.** The subject was tray pid 2741322: `tillandsias --tray`, v56.12.6.1, binary built 2026-12-08T08:44, up about 52 h, 29 threads, no session active. It predates trunk, so this measures a shipped build, not trunk.
+
+- **Whole process:** `awk '{print $14+$15}' /proc/2741322/stat`, read before and after `sleep 300`. It went from 201739 to 202050 ticks at CLK_TCK=100 over 300.003 s wall, which is **1.03 % of one core**. The criterion is < 0.1 %.
+- **Per thread:** the same reading on each `/proc/2741322/task/*` over a further 60 s gave 57 ticks (about 0.95 %). tid 2741396, comm `tillandsias`, took 40 of them. The rest: `lane-adoption` 5, `lane-freshness` 4, two other `tillandsias` threads 4 and 3, `memory-stall` 1.
+- **Wait channel:** tid 2741396's `wchan` read `hrtimer_nanosleep` in 6 of 6 samples. It is a sleep loop, i.e. a timer poll, and it is unnamed, so `/proc` cannot attribute it to a source location.
+- **August grade:** the 2026-08-11 "PASS (numeric)" was arithmetic about wakeups and was never measured.
+
+Still open for 156: the four-agent verification, plus whatever 2834-hr7z finds.

@@ -1,0 +1,118 @@
+# Follow-ups of 1469-vhuk: its three source-reviewed findings, verified by
+# reading the cited code on trunk 15c6d44e5, plus a Windows red found while
+# running test-centicolon-grade.lua. Filed by yolanda 2026-12-13.
+packets:
+  - packet_id: a-litmus-pass-record-witnesses-advisory-and-skipped-steps-the-grader-then-credits
+    order: 2860-994d
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [centicolon, litmus, grader, evidence]
+    related: [1469-vhuk, 1309-fhxb, 1395-88tp]
+    title: "run-litmus-test.sh writes a per-test record status=pass for an ADVISORY test (verdict 3) and for a test whose steps partly skipped, so the CentiColon grader credits a requirement named by a step that never asserted"
+    context: |
+      Verified by reading (1469-vhuk follow-up): scripts/run-litmus-test.sh maps the test verdict
+      with case "$_lt_verdict" in 0|3) _lt_status=pass (around line 2693), and its verdict helper
+      returns PASSED (0) for "some passing and some skipped steps" (around line 2500). The per-test
+      record is file-level, and centicolon-grade-static.lua attaches a requirement to the STEP that
+      names it, so a pass record for the file credits a step that was skipped or advisory.
+    next_action: >-
+      Emit a per-step outcome (or a per-test list of the steps that asserted) in the record, and
+      make the observed grader credit a candidate step only when that step passed. Fixture first:
+      a litmus file with one passing step and one skipped step naming another requirement; red
+      while the skipped step's requirement is credited.
+    exit_criteria:
+      - "a skipped step's requirement is not positively_tested by its file's pass"
+      - "an advisory step's requirement is not positively_tested"
+      - "a passing step's requirement still is (negative control)"
+    verifiable_closure: "scripts/lua/test-centicolon-grader-attribution.lua gains the arms, ok on trunk"
+    unscoreable: "unpinnable-until-the-guard-exists: its arms join litmus-centicolon-grader-attribution.yaml, which lands with 1469-vhuk (#2417)"
+    notes: "size: M. Not executed yet; the mechanism is read from source."
+    events:
+    - {type: filed, ts: "2026-12-13T22:31:21Z", host: yolanda, summary: "1469-vhuk finding 1, verified by reading"}
+  - packet_id: centicolon-run-records-carry-no-implementation-identity
+    order: 2860-rp42
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [centicolon, litmus, grader, evidence]
+    related: [1469-vhuk, 1395-88tp]
+    title: "a CentiColon run record names the litmus and spec bytes but not the implementation it ran against, so a pass on unrelated code cannot be told apart"
+    context: |
+      Verified by reading: run-litmus-test.sh's _pt_files/_pt_digests hash only each litmus file and
+      openspec/specs/<spec>/spec.md (the 765-dfry/1395-88tp block before metrics-emit timing-batch).
+      1469-vhuk's wrong-subject rule therefore checks the spec only; the research doc's "unrelated
+      implementation revision" case is unjudgeable until the record carries an implementation
+      identity (a source revision, or digests of the files the litmus exercises).
+    next_action: >-
+      Decide the identity (cheapest: the tree's source revision, as tillandsias-plan source-revision
+      prints), write it into each record, and have the observed grader refuse a pass whose identity
+      differs from the graded tree's as wrong-subject.
+    exit_criteria:
+      - "a record carries an implementation identity"
+      - "a green record for another identity is wrong-subject; the same identity credits"
+    verifiable_closure: "an arm in scripts/lua/test-centicolon-grader-attribution.lua, ok on trunk"
+    unscoreable: "unpinnable-until-the-guard-exists: its arm joins litmus-centicolon-grader-attribution.yaml, which lands with 1469-vhuk (#2417)"
+    notes: "size: M. Choosing per-file digests over a revision is a design call for the picker."
+    events:
+    - {type: filed, ts: "2026-12-13T22:31:21Z", host: yolanda, summary: "1469-vhuk finding 2, verified by reading"}
+  - packet_id: centicolon-ratchet-forgets-lost-credit-after-one-run
+    order: 2860-wp5r
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [centicolon, ratchet]
+    related: [1469-vhuk]
+    title: "check-centicolon-ratchet.lua rewrites last.txt even when it reports lost credit, so the loss is warned once and then becomes the new baseline"
+    context: |
+      Verified by reading: scripts/lua/check-centicolon-ratchet.lua computes lost = vanished + down
+      and warns (warn:centicolon-ratchet:lost=...), then writes OUT/last.txt from the current
+      snapshot unconditionally (if snapshot then fs.write(...)). The next run compares against the
+      already-lowered baseline and reports nothing.
+    next_action: >-
+      Do not advance last.txt over a loss (keep the higher-water entries), or record the loss so it
+      is repeated until restored or acknowledged. Fixture: two runs with a credit removed between
+      them; the second and a third run must both still name the loss.
+    exit_criteria:
+      - "a lost credit is reported on every run until it is restored or explicitly acknowledged"
+      - "a run with no loss still advances last.txt (negative control)"
+    verifiable_closure: "scripts/lua/test-centicolon-ratchet.lua gains the arm, ok on trunk"
+    unscoreable: "pinned by a new arm in the existing Lua fixture scripts/lua/test-centicolon-ratchet.lua, not a new litmus"
+    notes: "size: S. Advisory today, so nothing gates on it yet."
+    events:
+    - {type: filed, ts: "2026-12-13T22:31:21Z", host: yolanda, summary: "1469-vhuk finding 3, verified by reading"}
+  - packet_id: centicolon-grade-out-dir-check-misreads-windows-paths
+    order: 2860-2xge
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [centicolon, windows, msys]
+    related: [1572-nqx5, 1469-vhuk]
+    title: "on MSYS, centicolon-grade.sh's out-dir-outside-root check compares /c/... against the C:/... dir the fixture passes, so an outside dir is not refused and test-centicolon-grade.lua's O arms fail"
+    context: |
+      Executed on yolanda (Windows, trunk 15c6d44e5, graders unchanged): test-centicolon-grade.lua
+      arms O ("an out dir outside the root is refused before anything is written" and "its remedy
+      clears it") FAIL with rc=1 and the static stage blocked on "fs.read: refused, path
+      'C:/Users/.../outside-out/obligations.json' is outside repository root", followed by a
+      json.parse EOF script error. ROOT="$(pwd)" in centicolon-grade.sh is /c/..., while the
+      fixture passes a C:/... absolute dir, so the case "$ROOT"/* match misses and the refusal never
+      fires; the predicate refuses later instead. Pre-existing; identical with or without 1469-vhuk.
+    next_action: >-
+      Normalise both sides before the case match (cygpath -m where present, or compare via the plan
+      binary's notion of the root), and make the fixture's trailing json.parse tolerate a missing
+      grade.json so a FAIL is not reported as a script error.
+    exit_criteria:
+      - "test-centicolon-grade.lua is all ok on MSYS and Linux"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-centicolon-grade.lua ok on a Windows host"
+    unscoreable: "pinned by the existing O arms of scripts/lua/test-centicolon-grade.lua, red today on MSYS; no new litmus"
+    notes: "size: S."
+    events:
+    - {type: filed, ts: "2026-12-13T22:31:21Z", host: yolanda, summary: "MSYS red found while verifying 1469-vhuk"}

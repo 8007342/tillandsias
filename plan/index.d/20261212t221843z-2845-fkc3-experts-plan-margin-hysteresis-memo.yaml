@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: experts-plan-margin-hysteresis
+    order: 2845-fkc3
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, experts-plan, downloads]
+    related: [2844-8bbc, 2825-pfzq]
+    title: "experts plan admits main beside the embedder with 57 MiB to spare, so a small drop in available RAM flips the plan; explainers that cannot fit are still proposed for download"
+    context: |
+      macbookair darwin 2026-12-12 (#2401 at 92a406f1c + #2400): main=Ternary-Bonsai-2-9B (3893 MiB) beside the embedder
+      (934 MiB) with room 57 MiB of 6522 available. Available RAM is live (vm_stat), so the next plan can flip main or drop
+      the embedder as apps open. needs_download also lists explain-large Qwen3.5-2B and explain-small Qwen3.5-0.8B, which
+      cannot be admitted at 57 MiB room; with auto-download (2825-pfzq) they would be fetched to sit unused.
+    next_action: "keep a minimum room margin after admission (sized from the existing swap floor / pool headroom, not a new constant) and hysteresis: keep the previous plan's main and embedder unless the new budget forces a change or a strictly better rung becomes reachable by a margin; the downloader proposes a role only if that role would be admitted under the current budget"
+    exit_criteria:
+      - "a budget wobble of a few hundred MiB does not change main or the embedder"
+      - "no download is proposed for a role that would not be admitted now"
+    verifiable_closure: "fixture: the darwin figures with available RAM ±300 MiB keep the same main and embedder; a role that cannot be admitted yields no would-start (negative control: with room it does)"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S. From macbookair's darwin verification of #2401.
+    events:
+    - {type: filed, ts: "2026-12-12T22:18:43Z", host: memo, summary: "thin room and unadmittable explainer downloads"}

@@ -29,7 +29,7 @@ preconditions:
   - workspace contains scripts/lua/generate-evidence-bundle.lua
   - workspace contains scripts/release-preflight-local.sh
   - workspace contains scripts/lua/test-convergence-dashboard.lua
-  - workspace contains scripts/update-convergence-dashboard.sh
+  - workspace contains scripts/lua/update-convergence-dashboard.lua
   - workspace contains openspec/specs/observability-convergence/spec.md
   - shell utilities (grep, wc) are available in PATH
 
@@ -37,7 +37,7 @@ critical_path:
   - step: "Req trace: @trace spec:observability-convergence on all 5 scripts"
     # Spec § Observability mandates each convergence script carry
     # the spec trace. Pin all 5 active shell surfaces.
-    command: "for f in scripts/lua/check-convergence-velocity.lua scripts/lua/generate-evidence-bundle.lua scripts/release-preflight-local.sh scripts/lua/test-convergence-dashboard.lua scripts/update-convergence-dashboard.sh; do grep -Fq 'spec:observability-convergence' \"$f\" || { echo \"FAIL: $f missing@trace\"; exit 1; }; done && echo \"ok: 5 scripts traced\""
+    command: "for f in scripts/lua/check-convergence-velocity.lua scripts/lua/generate-evidence-bundle.lua scripts/release-preflight-local.sh scripts/lua/test-convergence-dashboard.lua scripts/lua/update-convergence-dashboard.lua; do grep -Fq 'spec:observability-convergence' \"$f\" || { echo \"FAIL: $f missing@trace\"; exit 1; }; done && echo \"ok: 5 scripts traced\""
     timeout_ms: 5000
     expected_behavior: "ok: 5 scripts traced"
 
@@ -107,7 +107,7 @@ rollback:
     Restore: @trace spec:observability-convergence on all 5 active
     script surfaces (lua/check-convergence-velocity.lua, generate-
     evidence-bundle.sh, release-preflight-local.sh, test-
-    convergence-dashboard.sh, update-convergence-dashboard.sh);
+    convergence-dashboard.lua, update-convergence-dashboard.lua);
     check-convergence-velocity's `could-not-run:convergence-velocity:no-rust-checker`
     verdict (order 831-ezea — it must NOT go back to a green no-op);
     generate-evidence-bundle.lua 4 exit codes; the fixture

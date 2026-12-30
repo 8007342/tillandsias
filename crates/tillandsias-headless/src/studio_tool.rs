@@ -78,6 +78,23 @@ fn is_save_class(class: &str) -> bool {
     SAVE_CLASSES.contains(&class)
 }
 
+/// 3097-amdi: the first output node that makes a picture or a video. A picture
+/// of a sound (TillandsiasAudioScope) needs no GPU and does not count.
+fn picture_output(workflow: &Value) -> Option<&str> {
+    let nodes = workflow.as_object()?;
+    nodes.values().find_map(|n| {
+        let class = n["class_type"].as_str()?;
+        let picture =
+            class == "PreviewImage" || (is_save_class(class) && !class.starts_with("SaveAudio"));
+        let scope = n["inputs"]["images"][0].as_str().is_some_and(|id| {
+            nodes
+                .get(id)
+                .is_some_and(|s| s["class_type"] == "TillandsiasAudioScope")
+        });
+        (picture && !scope).then_some(class)
+    })
+}
+
 pub const MODEL_INPUTS: &[&str] = &[
     "ckpt_name",
     "unet_name",
@@ -510,6 +527,9 @@ pub struct Plan {
     pub models: Vec<ModelFile>,
     pub inputs: Vec<BoundInput>,
     pub seed: u64,
+    /// 3034-i563: whether a node receives `seed` (a `$seed` title, or a workflow
+    /// seed found on a sampler). False: outputs record a null seed.
+    pub seed_applied: bool,
     pub prompt: Option<String>,
     pub negative_prompt: Option<String>,
     pub count: u32,
@@ -593,6 +613,23 @@ fn input_categories(class: &str, key: &str) -> &'static [&'static str] {
 /// recursively), so I1/sdxl-full/x under the `I1` root is `sdxl-full/x`.
 /// The bare basename and `<tier>/<file>` are accepted too.
 fn listed_names(m: &ModelFile, folders: &[String]) -> Vec<String> {
+    let mut names = comfyui_listed_names(m, folders);
+    // 3035-i0fq: every trailing part of the tier path names it too ("sdxl-vae/x" for
+    // tier I1/sdxl-vae), the form macron.dev's committed workflows use, even where
+    // ComfyUI lists only the bare name (validate rewrites it to that). Only names
+    // built here match, so "..", an absolute path or a folder outside the store never does.
+    let parts: Vec<&str> = m.tier.split('/').collect();
+    for i in 1..parts.len() {
+        let n = format!("{}/{}", parts[i..].join("/"), m.cache_name());
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    names
+}
+
+/// The names ComfyUI itself lists `m` under, for these folders (see [`listed_names`]).
+fn comfyui_listed_names(m: &ModelFile, folders: &[String]) -> Vec<String> {
     let mut names = vec![
         m.cache_name().to_string(),
         format!("{}/{}", m.tier, m.cache_name()),
@@ -726,6 +763,8 @@ pub fn validate(
     // 3. Every model file is a pinned, admitted row.
     let mut models: Vec<ModelFile> = Vec::new();
     let mut loader_inputs: Vec<(String, String, String, String, ModelFile)> = Vec::new();
+    // 3035-i0fq: (node, input, bare name) for folder-qualified names, rewritten below.
+    let mut renames: Vec<(String, String, String)> = Vec::new();
     for (id, node) in nodes {
         let inputs = node["inputs"].as_object().expect("checked above");
         let class = node["class_type"].as_str().unwrap_or("");
@@ -778,6 +817,19 @@ pub fn validate(
                     )
                 })?;
                 imagegen_models::register_admits(register, row)?;
+                // 3035-i0fq: a folder-qualified name ("sdxl-full/x") reaches ComfyUI as the bare
+                // name its loader lists, when that name is unambiguous in the input's folders.
+                let folders: Vec<String> = cats.iter().flat_map(|c| model_folders(c)).collect();
+                let named = if !comfyui_listed_names(row, &folders)
+                    .iter()
+                    .any(|n| n == named)
+                    && pinned_model_matches(manifest, row.cache_name(), Some(cats)).len() == 1
+                {
+                    renames.push((id.clone(), key.to_string(), row.cache_name().to_string()));
+                    row.cache_name()
+                } else {
+                    named
+                };
                 loader_inputs.push((
                     id.clone(),
                     class.to_string(),
@@ -790,6 +842,9 @@ pub fn validate(
                 }
             }
         }
+    }
+    for (id, key, bare) in renames {
+        wf[&id]["inputs"][&key] = json!(bare);
     }
     // 4. Every bound input exists; placeholders bind and are rewritten to the
     // studio's view of the volume (D2).
@@ -907,12 +962,38 @@ pub fn validate(
     if req.overrides.seed.is_some() && seed_nodes == 0 {
         return Err("invalid_arguments: overrides.seed given, but no node is titled $seed".into());
     }
-    let seed = req.overrides.seed.or(base_seed).unwrap_or_else(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64 % 4_294_967_296)
-            .unwrap_or(42)
-    });
+    // 3034-i563: without a $seed node nothing varies the seed per item, so every
+    // item of a batch draws the same picture while the record named seed+1, +2
+    // (lenovinha 2026-12-21: three identical images, three different seeds recorded).
+    if seed_nodes == 0 && req.count > 1 {
+        return Err(format!(
+            "invalid_arguments: count={} needs a node titled $seed: without one every item runs with \
+             the same seed and draws the same output. Title the sampler $seed (a \"$node:<id>.seed\" \
+             override sets one item's seed, not a batch's)",
+            req.count
+        ));
+    }
+    // The seed actually used: a $seed node's (overridden or written), else the one a
+    // node of the workflow carries ($node overrides included); none means none.
+    let written_seed = || {
+        wf.as_object().and_then(|m| {
+            m.values().find_map(|n| {
+                let inp = n.get("inputs")?;
+                inp.get("seed").or_else(|| inp.get("noise_seed"))?.as_u64()
+            })
+        })
+    };
+    let (seed, seed_applied) = if seed_nodes > 0 {
+        let s = req.overrides.seed.or(base_seed).unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64 % 4_294_967_296)
+                .unwrap_or(42)
+        });
+        (s, true)
+    } else {
+        written_seed().map_or((0, false), |s| (s, true))
+    };
     Ok(Plan {
         workflow: wf,
         workflow_path: req.workflow.clone(),
@@ -920,6 +1001,7 @@ pub fn validate(
         models,
         inputs,
         seed,
+        seed_applied,
         prompt: req.overrides.prompt.clone(),
         negative_prompt: req.overrides.negative_prompt.clone(),
         count: req.count,
@@ -1101,6 +1183,12 @@ pub trait StudioEngine: Send + Sync {
         None
     }
 
+    /// 3097-amdi: what the engine computes on (`cpu`, `cuda`), asked before a
+    /// job. `None`: it cannot say (a fixture, or no answer).
+    fn device(&self) -> Option<String> {
+        None
+    }
+
     /// 1986-snpx: where this engine's pinned files live (`None` for a
     /// fixture, which skips the on-disk check).
     fn models_dir(&self) -> Option<PathBuf> {
@@ -1203,6 +1291,113 @@ pub fn precheck_models(engine: &dyn StudioEngine, plan: &Plan) -> Result<(), Str
     }
     Ok(())
 }
+
+/// 3042-ramx: what ComfyUI holds in host RAM on top of the weights it could
+/// not place on the GPU (Python, torch, CUDA context, decoded images),
+/// measured at about 2 GiB on lenovinha.
+const STUDIO_RAM_OVERHEAD: u64 = 2 << 30;
+
+/// Host RAM a job needs: its weights beyond free VRAM, plus the overhead. A
+/// host whose VRAM cannot be measured counts every weight in RAM.
+fn studio_ram_need(need: u64, vram_free: Option<u64>) -> u64 {
+    need.saturating_sub(vram_free.unwrap_or(0)) + STUDIO_RAM_OVERHEAD
+}
+
+/// 3080-ia7n: a curated `studio.admission` span. `project` is sanitised to
+/// the curated token charset. Counts are in MiB and ms. No workflow, prompt
+/// or path ever enters it.
+pub(crate) fn admission_span(project: &str, outcome: &str, extra: &[(&str, Value)]) -> Value {
+    let token: String = project
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._:/+-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(128)
+        .collect();
+    let mut v = json!({
+        "v": 1, "kind": "studio.admission", "project": token, "outcome": outcome,
+        "ts_ms": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    });
+    for (k, val) in extra {
+        v[*k] = val.clone();
+    }
+    v
+}
+
+/// Bytes to whole MiB, for a span.
+pub(crate) fn mib(b: u64) -> u64 {
+    b >> 20
+}
+
+/// Test seam: spans are recorded here instead of being sent.
+#[cfg(test)]
+pub(crate) static SPAN_SEAM: Mutex<Option<Vec<Value>>> = Mutex::new(None);
+
+/// Send a `studio.admission` span to the tray's curated socket. Best effort:
+/// no socket (CLI lane, no tray) means no span, never an error.
+pub(crate) fn emit_admission(span: Value) {
+    #[cfg(test)]
+    {
+        if let Some(v) = SPAN_SEAM.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            v.push(span);
+            return;
+        }
+    }
+    #[cfg(all(unix, any(feature = "tray", feature = "listen-vsock")))]
+    {
+        let _ = crate::curated_socket::send(&span.to_string());
+    }
+    #[cfg(not(all(unix, any(feature = "tray", feature = "listen-vsock"))))]
+    {
+        let _ = span;
+    }
+}
+
+fn gib(b: u64) -> f64 {
+    b as f64 / f64::from(1u32 << 30)
+}
+
+/// MemAvailable, MemTotal and free VRAM now, in bytes.
+fn host_memory_now() -> (Option<u64>, Option<u64>, Option<u64>) {
+    // Under test the host is unknown (which admits) unless a test sets it.
+    #[cfg(test)]
+    return TEST_HOST_MEMORY
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .unwrap_or((None, None, None));
+    #[cfg(not(test))]
+    {
+        let field = |key: &str| {
+            std::fs::read_to_string("/proc/meminfo")
+                .ok()?
+                .lines()
+                .find(|l| l.starts_with(key))?
+                .split_whitespace()
+                .nth(1)?
+                .parse::<u64>()
+                .ok()
+                .map(|kib| kib * 1024)
+        };
+        (
+            field("MemAvailable:"),
+            field("MemTotal:"),
+            gpu_queue::arbiter().meter.free_bytes(),
+        )
+    }
+}
+
+/// Test seam for [`host_memory_now`]: (MemAvailable, MemTotal, free VRAM).
+#[cfg(test)]
+#[allow(clippy::type_complexity)]
+pub(crate) static TEST_HOST_MEMORY: Mutex<Option<(Option<u64>, Option<u64>, Option<u64>)>> =
+    Mutex::new(None);
 
 /// Fixture seam: a stub engine, a scratch root and a project checkout.
 pub struct Seam {
@@ -1409,6 +1604,16 @@ pub fn call(
         let spec = read_checkout_file(project, instance, fam)?;
         plan.family = Some((fam.clone(), provenance::sha256_hex(spec.as_bytes())));
     }
+    // 3097-amdi: before any download or GPU turn. The studio's own guard
+    // refuses the same for a call that does not come through here.
+    if let Some(class) = picture_output(&plan.workflow)
+        && engine.device().as_deref() == Some("cpu")
+    {
+        return Err(format!(
+            "{} (this workflow has {class})",
+            crate::imagegen_studio::no_gpu_refusal()
+        ));
+    }
     stages.mark("read_validate");
     // Admitted files the cache lacks are fetched now, before the GPU turn.
     engine.ensure_models(&plan.models, progress)?;
@@ -1419,17 +1624,66 @@ pub fn call(
 
     let job = job_id();
     let t0 = Instant::now();
+    // What the job needs: the workflow's weights plus 1 GiB.
+    let need: u64 = plan.models.iter().map(|m| m.bytes).sum::<u64>() + (1 << 30);
     // D3: one GPU queue per host; the turn covers the prompts, then /free.
-    let turn = gpu_queue::wait_for_gpu(&mut |position| progress(Progress::Queued { position }));
+    let turn = gpu_queue::wait_for_gpu(Some(need), &mut |position| {
+        progress(Progress::Queued { position })
+    });
     stages.mark("gpu_wait");
     // 1971-3erz: a studio job takes the device; the resident image engine yields.
     #[cfg(feature = "host-services")]
     crate::imagegen_warm::release("a studio job takes the GPU");
-    // 1957-emar: room for the workflow's weights plus 1 GiB, evicting a
-    // resident LLM when free VRAM is short.
-    let need: u64 = plan.models.iter().map(|m| m.bytes).sum::<u64>() + (1 << 30);
+    // 1957-emar: make room, evicting a resident LLM when free VRAM is short.
     let evicted = gpu_queue::arbiter().admit(need);
     stages.mark("vram_admit");
+    // 3042-ramx: the weights that do not fit in free VRAM stay in host RAM.
+    // A job whose share does not fit MemAvailable (and the lean one-shots'
+    // reservations) waits instead: lenovinha 2026-12-21, 13.5 GB, had the
+    // studio OOM-killed mid-job.
+    let (available, total, vram_free) = host_memory_now();
+    let ram_need = studio_ram_need(need, vram_free);
+    // 3080-ia7n: the figures the admission decides on, read before it.
+    let reserved = crate::toolchain_exec::one_shot_reserved_now();
+    let figures = |outcome: &str, reason: Option<&str>| {
+        let mut extra = vec![
+            ("job", json!(job)),
+            ("wait_ms", json!(t0.elapsed().as_millis() as u64)),
+            ("need_mb", json!(mib(ram_need))),
+            ("reserved_mb", json!(mib(reserved))),
+        ];
+        if let Some(a) = available {
+            extra.push(("available_mb", json!(mib(a))));
+        }
+        if let Some(t) = total {
+            extra.push(("total_mb", json!(mib(t))));
+            extra.push(("cap_mb", json!(mib(t / 4 * 3))));
+        }
+        if let Some(v) = vram_free {
+            extra.push(("vram_free_mb", json!(mib(v))));
+        }
+        if let Some(r) = reason {
+            extra.push(("reason", json!(r)));
+            extra.push((
+                "retry_after_s",
+                json!(crate::toolchain_exec::ONE_SHOT_RETRY_AFTER_S),
+            ));
+        }
+        admission_span(project, outcome, &extra)
+    };
+    let Some(_ram) = crate::toolchain_exec::admit_one_shot_at(ram_need, available, total) else {
+        emit_admission(figures("refused", Some("runtime_busy")));
+        drop(turn);
+        return Err(format!(
+            "runtime_busy: this job needs about {:.1} GiB of host RAM beside the GPU (its weights that do not fit in \
+             free VRAM, plus the studio's own), and {:.1} GiB is available; retry_after_s={}. \
+             Close other heavy work, or use a workflow with fewer or smaller models",
+            gib(ram_need),
+            gib(available.unwrap_or(0)),
+            crate::toolchain_exec::ONE_SHOT_RETRY_AFTER_S
+        ));
+    };
+    emit_admission(figures("granted", None));
     let mut produced: Vec<(u32, String, String)> = Vec::new();
     let mut placement = String::from("unknown");
     let mut failure = None;
@@ -1496,7 +1750,7 @@ pub fn call(
                     sha256: b.sha256.clone(),
                 })
                 .collect(),
-            seed: plan.seed + u64::from(*i),
+            seed: plan.seed_applied.then(|| plan.seed + u64::from(*i)),
             prompt: plan.prompt.clone().unwrap_or_default(),
             negative_prompt: plan.negative_prompt.clone().unwrap_or_default(),
             tier: plan.tier.clone(),
@@ -1509,7 +1763,7 @@ pub fn call(
         let forge = format!("{FORGE_SCRATCH}/{sub}/{file}");
         let mut out = json!({
             "path": forge,
-            "seed": plan.seed + u64::from(*i),
+            "seed": plan.seed_applied.then(|| plan.seed + u64::from(*i)),
             "provenance_path": format!("{forge}.provenance.json"),
         });
         match kind {
@@ -1553,7 +1807,7 @@ pub fn call(
             "why": "the studio ran the model on the CPU (or partly): the GPU was absent or short of memory; \
                     the output is valid but slow. Free GPU memory and retry for a full GPU run."
         })),
-        "seed": plan.seed,
+        "seed": plan.seed_applied.then_some(plan.seed),
         "count": plan.count,
         "tier": plan.tier,
         "elapsed_s": (elapsed * 100.0).round() / 100.0,
@@ -1826,6 +2080,10 @@ impl StudioEngine for HttpStudio {
         Some(self.models_dir.clone())
     }
 
+    fn device(&self) -> Option<String> {
+        Some(self.placement())
+    }
+
     /// `/object_info/<class>`: the option list of `input` (required or
     /// optional), ComfyUI's own view of what the loader can load.
     fn loader_options(&self, class: &str, input: &str) -> Option<Result<Vec<String>, String>> {
@@ -1995,6 +2253,16 @@ mod tests {
         two["11"] =
             json!({"class_type":"SaveImage","inputs":{"filename_prefix":"b","images":["8",0]}});
         std::fs::write(wf.join("two_saves.api.json"), two.to_string()).unwrap();
+        // 3034-i563: the sampler is titled $strength, as in the lean art run, so no node takes $seed.
+        let mut unseeded = serde_json::from_str::<Value>(&workflow(I1_CKPT, None)).unwrap();
+        unseeded["5"]["_meta"]["title"] = json!("$strength");
+        std::fs::write(wf.join("unseeded.api.json"), unseeded.to_string()).unwrap();
+        let mut seedless = unseeded.clone();
+        seedless["5"]["inputs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("seed");
+        std::fs::write(wf.join("seedless.api.json"), seedless.to_string()).unwrap();
         // 1986-snpx: LayerDiffuse picks its weights by config value.
         let mut layer = serde_json::from_str::<Value>(&workflow(I1_CKPT, None)).unwrap();
         layer["14"] = json!({"class_type":"LayeredDiffusionApply","inputs":{"model":["1",0],"config":"SDXL, Conv Injection","weight":1.0}});
@@ -2336,6 +2604,76 @@ mod tests {
         assert!(pinned_model_in(&manifest, "lora/pixel-art-xl.safetensors", cats).is_none());
     }
 
+    /// 3035-i0fq: lenovinha 2026-12-21 ran a macron.dev-style workflow with
+    /// vae_name "sdxl-vae/sdxl_vae.safetensors" and got model_refused: the vae
+    /// folders do not include the I1 root, so only the bare name matched. Every
+    /// trailing part of a pinned file's tier path now names it; nothing outside
+    /// the store does.
+    #[test]
+    fn folder_qualified_names_inside_the_store_resolve_and_nothing_else_does() {
+        let manifest = imagegen_models::manifest();
+        let vae = Some(input_categories("VAELoader", "vae_name"));
+        let ckpt = Some(input_categories("CheckpointLoaderSimple", "ckpt_name"));
+        assert_eq!(
+            pinned_model_in(&manifest, "sdxl-vae/sdxl_vae.safetensors", vae)
+                .map(|m| m.tier.as_str()),
+            Some("I1/sdxl-vae"),
+            "red on linux-next before 3035-i0fq"
+        );
+        assert!(pinned_model_in(&manifest, "sdxl-full/sd_xl_base_1.0.safetensors", ckpt).is_some());
+        for bad in [
+            "../sdxl-vae/sdxl_vae.safetensors",
+            "/models/I1/sdxl-vae/sdxl_vae.safetensors",
+            "elsewhere/sdxl_vae.safetensors",
+            "sdxl-vae/../sdxl-vae/sdxl_vae.safetensors",
+        ] {
+            assert!(
+                pinned_model_in(&manifest, bad, vae).is_none(),
+                "{bad} must stay refused"
+            );
+        }
+    }
+
+    /// 3035-i0fq: the folder-qualified VAE reaches the studio as the bare name its
+    /// loader lists; a checkpoint name ComfyUI lists as written is left as written.
+    #[test]
+    fn a_folder_qualified_vae_is_sent_to_the_studio_by_its_listed_name() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture("i0fq-proj", "a");
+        let mut wf = serde_json::from_str::<Value>(&workflow(I1_CKPT, None)).unwrap();
+        wf["1"]["inputs"]["ckpt_name"] = json!("sdxl-full/sd_xl_base_1.0.safetensors");
+        wf["12"] =
+            json!({"class_type":"VAELoader","inputs":{"vae_name":"sdxl-vae/sdxl_vae.safetensors"}});
+        wf["8"]["inputs"]["vae"] = json!(["12", 0]);
+        std::fs::write(
+            fx.project
+                .path()
+                .join("tool/art/workflows/qualified.api.json"),
+            wf.to_string(),
+        )
+        .unwrap();
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let r = call(
+            "i0fq-proj",
+            "a",
+            &json!({"workflow":"tool/art/workflows/qualified.api.json","inputs":{"pose":pose}}),
+            &mut |_| {},
+        );
+        let prompts = engine.prompts.lock().unwrap().clone();
+        install_seam(None);
+        r.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            prompts[0]["12"]["inputs"]["vae_name"],
+            "sdxl_vae.safetensors"
+        );
+        assert_eq!(
+            prompts[0]["1"]["inputs"]["ckpt_name"], "sdxl-full/sd_xl_base_1.0.safetensors",
+            "a name ComfyUI lists as written is not rewritten"
+        );
+    }
+
     /// ORDER 1986-snpx: a LayerDiffuse workflow fetches the weights its config
     /// values select and records them in provenance; an unpinned config is
     /// refused. Pre-fix: FAILS, config-selected weights were never seen.
@@ -2420,6 +2758,33 @@ mod tests {
         assert!(
             kinds.contains(&"image") && kinds.contains(&"video"),
             "{kinds:?}"
+        );
+    }
+
+    /// 3097-amdi: pictures and video need a GPU; sound does not, and neither
+    /// does the picture of a sound.
+    #[test]
+    fn only_picture_outputs_need_a_gpu() {
+        let one = |class: &str| json!({"1": {"class_type": class, "inputs": {"images": ["2", 0]}}});
+        for c in ["SaveImage", "PreviewImage", "SaveVideo", "SaveWEBM"] {
+            assert_eq!(picture_output(&one(c)), Some(c));
+        }
+        for c in [
+            "SaveAudio",
+            "SaveAudioMP3",
+            "PreviewAudio",
+            "TillandsiasSaveLoopWAV",
+        ] {
+            assert_eq!(picture_output(&one(c)), None);
+        }
+        let mut scope = one("SaveImage");
+        scope["2"] = json!({"class_type": "TillandsiasAudioScope", "inputs": {}});
+        assert_eq!(picture_output(&scope), None);
+        scope["3"] = json!({"class_type": "SaveImage", "inputs": {"images": ["4", 0]}});
+        assert_eq!(
+            picture_output(&scope),
+            Some("SaveImage"),
+            "one real picture is enough"
         );
     }
 
@@ -2867,6 +3232,163 @@ mod tests {
         );
         std::fs::write(dir.path().join("frame.finish.json"), b"{}").unwrap();
         assert!(crate::provenance::parent_of(&png).is_some());
+    }
+
+    /// 3042-ramx: lenovinha 2026-12-21 (13.5 GB RAM) had the studio OOM-killed
+    /// mid-job: admission checked only VRAM. A job whose weights beyond free
+    /// VRAM, plus the studio's own 2 GiB, exceed MemAvailable is now refused
+    /// runtime_busy with retry_after_s before any prompt is queued; one that
+    /// fits runs.
+    #[test]
+    fn a_studio_job_that_does_not_fit_host_ram_waits_runtime_busy() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture("ramx-proj", "a");
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let args = json!({"workflow": "tool/art/workflows/ok.api.json", "inputs": {"pose": pose}});
+        const G: u64 = 1 << 30;
+        let set = |m| *TEST_HOST_MEMORY.lock().unwrap() = m;
+        set(Some((Some(2 * G), Some(13 * G), Some(0))));
+        let short = call("ramx-proj", "a", &args, &mut |_| {});
+        let queued_short = engine.prompts.lock().unwrap().len();
+        set(Some((Some(12 * G), Some(16 * G), Some(0))));
+        let fits = call("ramx-proj", "a", &args, &mut |_| {});
+        set(None);
+        install_seam(None);
+        let e = short.unwrap_err();
+        assert!(
+            e.starts_with("runtime_busy:"),
+            "red on linux-next before 3042-ramx: {e}"
+        );
+        assert!(e.contains("retry_after_s=60"), "{e}");
+        assert_eq!(queued_short, 0, "nothing queued for the refused job");
+        fits.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(engine.prompts.lock().unwrap().len(), 1);
+        assert!(
+            studio_ram_need(5 * G, Some(8 * G)) == 2 * G,
+            "weights on the GPU cost no RAM"
+        );
+        assert!(
+            studio_ram_need(5 * G, None) == 7 * G,
+            "unmeasured VRAM counts every weight"
+        );
+    }
+
+    /// 3080-ia7n: a refused admission and a granted one each leave a
+    /// studio.admission span with the figures behind them, and the curated
+    /// digest admits both. Pre-fix: no span at all.
+    #[test]
+    fn each_studio_admission_leaves_a_curated_span_with_its_figures() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *SPAN_SEAM.lock().unwrap() = Some(Vec::new());
+        let fx = fixture("tel-proj", "a");
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let args = json!({"workflow": "tool/art/workflows/ok.api.json", "inputs": {"pose": pose}});
+        const G: u64 = 1 << 30;
+        let set = |m| *TEST_HOST_MEMORY.lock().unwrap() = m;
+        set(Some((Some(2 * G), Some(13 * G), Some(0))));
+        let _ = call("tel-proj", "a", &args, &mut |_| {});
+        set(Some((Some(12 * G), Some(16 * G), Some(0))));
+        let _ = call("tel-proj", "a", &args, &mut |_| {});
+        set(None);
+        install_seam(None);
+        let spans = SPAN_SEAM.lock().unwrap().take().unwrap();
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        let (refused, granted) = (&spans[0], &spans[1]);
+        assert_eq!(refused["outcome"], "refused");
+        assert_eq!(refused["reason"], "runtime_busy");
+        assert_eq!(refused["available_mb"], 2048);
+        assert_eq!(refused["total_mb"], 13 * 1024);
+        assert_eq!(refused["cap_mb"], (13 * G / 4 * 3) >> 20);
+        assert!(refused["need_mb"].as_u64().unwrap() > 2048, "{refused}");
+        assert!(refused.get("reserved_mb").is_some() && refused.get("wait_ms").is_some());
+        assert_eq!(granted["outcome"], "granted");
+        assert_eq!(granted["available_mb"], 12 * 1024);
+        let dir = tempfile::tempdir().unwrap();
+        let digest = tillandsias_metrics::curated_digest::Digest::open(dir.path()).unwrap();
+        for s in &spans {
+            assert_eq!(
+                digest.handle_line(&s.to_string()),
+                "ok:curated-event:studio.admission",
+                "{s}"
+            );
+        }
+    }
+
+    /// 3034-i563: lenovinha 2026-12-21 ran count=3 on a workflow whose sampler was
+    /// titled $strength: three identical images, three different seeds recorded.
+    /// Now a batch without a $seed node is refused before anything is queued, a
+    /// single run records the seed the sampler actually carries ($node overrides
+    /// included), and a workflow with no seed at all records null.
+    #[test]
+    fn a_batch_without_a_seed_node_is_refused_and_records_name_only_used_seeds() {
+        let _g = SEAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture("seed-proj", "a");
+        let engine = Arc::new(Stub::default());
+        install(&fx, engine.clone());
+        let pose = format!("{FORGE_SCRATCH}/in/gk/left_hand.png");
+        let run = |wf: &str, extra: Value| {
+            let mut args =
+                json!({"workflow": format!("tool/art/workflows/{wf}"), "inputs": {"pose": pose}});
+            for (k, v) in extra.as_object().unwrap() {
+                args[k] = v.clone();
+            }
+            call("seed-proj", "a", &args, &mut |_| {})
+        };
+        let batch = run("unseeded.api.json", json!({"count": 3}));
+        let single = run(
+            "unseeded.api.json",
+            json!({"overrides": {"$node:5.seed": 1084}}),
+        );
+        let none = run("seedless.api.json", json!({}));
+        let titled = run(
+            "ok.api.json",
+            json!({"count": 2, "overrides": {"seed": 40}}),
+        );
+        let queued = engine.prompts.lock().unwrap().len();
+        install_seam(None);
+
+        let e = batch.unwrap_err();
+        assert!(
+            e.starts_with("invalid_arguments: count=3 needs a node titled $seed"),
+            "{e}"
+        );
+        assert_eq!(
+            queued, 4,
+            "the refused batch queued nothing (1 + 1 + 2 runs)"
+        );
+
+        let s = single.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(s["seed"], 1084, "the seed node 5 received: {s}");
+        assert_eq!(s["outputs"][0]["seed"], 1084);
+        let host = fx.lane_dir.join(
+            s["outputs"][0]["provenance_path"]
+                .as_str()
+                .unwrap()
+                .strip_prefix(&format!("{FORGE_SCRATCH}/"))
+                .unwrap(),
+        );
+        let prov: Value = serde_json::from_slice(&std::fs::read(host).unwrap()).unwrap();
+        assert_eq!(
+            prov["seed"], 1084,
+            "the sidecar names the same seed: {prov}"
+        );
+
+        let n = none.unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            n["seed"].is_null() && n["outputs"][0]["seed"].is_null(),
+            "no node took a seed: {n}"
+        );
+
+        let t = titled.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(t["outputs"][0]["seed"], 40);
+        assert_eq!(
+            t["outputs"][1]["seed"], 41,
+            "a $seed node still steps the batch: {t}"
+        );
     }
 
     /// ORDER 1995-nodo: `$node:<id>.<input>` reaches any node input beside the

@@ -1,0 +1,23 @@
+# @trace spec:ci-release, order:2828-wdvt
+name: litmus:windows-release-extract-without-unzip
+spec: ci-release
+phase: pre-build
+description: The release workflow's Windows alias step extracts tillandsias-tray.exe with scripts/extract-zip-entry.ps1 (pwsh + .NET ZipFile), never unzip, which the windows runner image dropped (v56.12.12.1 shipped no Windows assets). Where pwsh exists the helper's behaviour fixture runs too.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/extract-zip-entry.ps1
+  - workspace contains scripts/test-extract-zip-entry.ps1
+  - workspace contains scripts/lua/test-windows-release-extract-without-unzip.lua
+
+critical_path:
+  - step: "the alias step calls the pwsh helper and no unzip"
+    command: "tillandsias-plan script run scripts/lua/test-windows-release-extract-without-unzip.lua"
+    timeout_ms: 3000
+    expected_behavior: "ok:windows-release-extract-without-unzip:"
+
+  - step: "the helper extracts, flattens, overwrites and refuses absent/missing/ambiguous (pwsh hosts only)"
+    command: "if command -v pwsh >/dev/null 2>&1; then pwsh -NoProfile -File scripts/test-extract-zip-entry.ps1; else echo 'ok:extract-zip-entry:skipped no pwsh on this host'; fi"
+    timeout_ms: 60000
+    expected_behavior: "ok:extract-zip-entry:"

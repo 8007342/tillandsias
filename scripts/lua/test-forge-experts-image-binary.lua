@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:2683-3q5h, spec:expert-serve-grounded-pipeline
 --
@@ -21,6 +22,10 @@
 --  11 NEGATIVE CONTROL spec-index-ensure without the rule (pre-2683) picks the checkout build
 --  12 the stager (record_source_commit, plus .stamp and tillandsias-plan) leaves git status --porcelain images/ empty
 --  13 NEGATIVE CONTROL the same with the source-commit ignore line removed shows the file untracked
+--  14 a project without the crate is ready on the image binary, no cargo (3073-dxh5)
+--  15 the same with an image binary that cannot answer is degraded(no-plan-crate)
+--  16 a newer crate on a 4 GiB guest: no build, the image binary serves (2764-kezp)
+--  17 CONTROL the same guest with FORGE_EXPERTS_BUILD_MIN_MEM_MB=0 builds
 --  The rule itself is ONE module, images/default/lua/plan-image-bin.lua, run for real here.
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-forge-experts-image-binary.lua
@@ -62,7 +67,7 @@ local HELPER = ROOT .. "/images/default/lua/plan-image-bin.lua"
 -- A fresh checkout whose image was built at its first commit, then `mutate`, then `body`.
 local n = 0
 local function setup(w, mutate)
-    return "set -u\nW='" .. w .. "'\nexport REAL_PLAN='" .. REAL_PLAN .. "' FORGE_PLAN_IMAGE_BIN_LUA='" .. HELPER .. "'\n" .. [[
+    return "set -u\nmkdir -p '" .. w .. "'\nW=\"$(cd '" .. w .. "' && pwd)\"\nexport REAL_PLAN='" .. REAL_PLAN .. "' FORGE_PLAN_IMAGE_BIN_LUA='" .. HELPER .. "'\n" .. [[
 mkdir -p "$W/bin" "$W/img" "$W/home" "$W/state" "$W/cache" "$W/target/release"
 P="$W/proj"
 git init -q -b main "$P"
@@ -93,6 +98,7 @@ export EVENTS="$W/events" PATH="$W/bin:$PATH" HOME="$W/home"
 export FORGE_EXPERTS_BIN_DIR="$W/home/.local/bin" FORGE_EXPERTS_STATE_DIR="$W/state"
 export FORGE_IMAGE_PLAN_BIN="$W/img/tillandsias-plan" FORGE_IMAGE_PLAN_COMMIT_FILE="$W/img/source-commit"
 export FORGE_EXPERTS_CACHE_DIR="$W/cache" TILLANDSIAS_EXPERT_SERVE_PORT=1 FORGE_EXPERT_CORPUS_SH="$W/none"
+printf 'MemTotal: 16000000 kB\n' > "$W/meminfo"; export FORGE_EXPERTS_MEMINFO="$W/meminfo"
 : > "$EVENTS"
 trace_lifecycle() { printf '[%s] %s\n' "$1" "$2" >> "$W/trace"; }
 tail() { :; }
@@ -145,7 +151,7 @@ arm("1 unchanged checkout: image binary, no cargo", "rc=0 cargo=0 serve=local or
 arm("2 an unrelated commit is unchanged", "rc=0 cargo=0 serve=local order=serve",
     scenario([[printf 'x\n' >> README; git commit -qam docs]]))
 arm("3 a newer crate commit builds in the background, serve not blocked", "rc=1 cargo=1 serve=image order=serve-cargo",
-    scenario(CRATE_COMMIT .. "\ncat > \"$W/bin/cargo\" <<'X'\n#!/bin/sh\nsleep 1\necho \"cargo $*\" >> \"$EVENTS\"\nexit 1\nX"))
+    scenario(CRATE_COMMIT .. "\ncat > \"$W/bin/cargo\" <<'X'\n#!/bin/sh\ni=0; while ! grep -q ^serve \"$EVENTS\" && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done\necho \"cargo $*\" >> \"$EVENTS\"\nexit 1\nX"))
 arm("4 uncommitted crate changes are newer", "rc=1 cargo=1",
     scenario([[printf '// dirty\n' >> crates/tillandsias-plan/src/main.rs]]):match("^rc=%d cargo=%d"))
 arm("5 no recorded commit is newer", "rc=1 cargo=1",
@@ -158,6 +164,11 @@ _forge_experts_source_hash "$P/crates/tillandsias-plan" "$P" > "$W/cache/source-
 ]] }))
 arm("9 spec-index-ensure on an unchanged checkout: the image binary, no cargo", "bin=image cargo=0", sie())
 arm("10 spec-index-ensure on a newer crate: the checkout's build", "bin=target cargo=0", sie(CRATE_COMMIT))
+-- 16/17 LOW MEMORY (2764-kezp): a 4 GiB guest never starts the build; the floor is adjustable.
+local SMALL = CRATE_COMMIT .. "\nprintf 'MemTotal: 3979264 kB\\n' > \"$W/meminfo\""
+arm("16 a newer crate on a 4 GiB guest: no cargo, served by the image binary", "rc=1 cargo=0 serve=image order=serve", scenario(SMALL))
+arm("17 CONTROL the same guest with the memory floor at 0 does build", "rc=1 cargo=1",
+    scenario(SMALL .. "\nexport FORGE_EXPERTS_BUILD_MIN_MEM_MB=0"):match("^rc=%d cargo=%d"))
 
 -- NEGATIVE CONTROLS: the same fixture must go red when the rule is removed.
 arm("7 MUTATION the pre-2683 lane (synchronous build) invokes cargo before serve",
@@ -177,7 +188,7 @@ arm("11 MUTATION spec-index-ensure without the image rule (pre-2683) takes the c
 -- 12/13 THE STAGER LEAVES NO UNTRACKED IMAGE SOURCE (land run 268): record_source_commit, cut
 -- from scripts/build-forge-plan-bin.sh, runs in a scratch checkout carrying this tree's real
 -- .gitignore, next to the other files the stager (and flake.nix stagePlanBin) writes under
--- images/. `git status --porcelain images/` must be empty, or hash-image-sources.sh refuses
+-- images/. `git status --porcelain images/` must be empty, or hash-image-sources.lua refuses
 -- every later candidate on the landing host. The negative control drops the ignore line.
 local STAGER_SRC = "\n" .. fs.read("scripts/build-forge-plan-bin.sh"):gsub("\r\n", "\n")
 local RSC = (function()
@@ -215,5 +226,19 @@ local without, hits = GITIGNORE:gsub("\nimages/default/policy%-bin/source%-commi
 if hits ~= 1 then T:refuse("mutation-anchor-missing", "images/default/policy-bin/source-commit in .gitignore") end
 arm("13 MUTATION without the source-commit ignore line the file is left untracked",
     "porcelain=[?? images/default/policy-bin/source-commit]", stage_porcelain(without))
+
+-- 3073-dxh5: most projects have no plan crate. The image's binary is their expert, so that is
+-- a healthy state; it is degraded only when that binary cannot answer.
+local NO_CRATE = "git rm -rq crates; git commit -qm nocrate; rm -rf crates\n"
+local function state(mutate)
+    n = n + 1
+    return sh(setup(W.abs .. "/s" .. n, NO_CRATE .. (mutate or "")) .. FNS .. [[
+ensure_forge_experts >/dev/null 2>&1
+echo "state=$(cat "$W/state/state") cargo=$(grep -c '^cargo' "$EVENTS")"
+]])
+end
+arm("14 no plan crate, image binary answers: ready, no cargo", "state=ready cargo=0", state())
+arm("15 no plan crate, image binary cannot answer: degraded(no-plan-crate)", "state=degraded:no-plan-crate cargo=0",
+    state([[printf '#!/bin/sh\nexit 2\n' > "$W/img/tillandsias-plan"]]))
 
 T:finish()

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: macos-release-builds-on-hosted-intel-mac
+    order: 3095-ce5n
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: macos
+    capability_tags: [macos, release, ci, tray]
+    related: [1238-b825, 723-ji4v, 1084-x8ya]
+    title: "Releases ship no macOS tray because GitHub has no arm64 Mac runner; build it on a hosted Intel Mac"
+    context: |
+      The macOS job of runs 48355060290 (2026-12-09), 51164805794 (12-22), 51349782792 (12-23) and 51854528288 (12-25, and
+      its re-run on 12-26) was cancelled after 15 minutes with 0 steps. GitHub's annotations on the four runs say "The job
+      was not acquired by Runner of type hosted even after multiple attempts" and "Due to capacity constraints, jobs
+      targeting macOS arm64 runners may experience longer queue times". Both macos-latest and macos-15 failed. The
+      repo's Actions settings and release.yml cancel nothing. The coordinator relayed the operator's approval of building on
+      GitHub's Intel Macs. Capacity for macos-15-intel has not been measured.
+      A second defect would have followed the move: scripts/build-sidecar.sh derives the router sidecar's target from
+      uname -m, so an Intel host would embed an x86-64 sidecar that the aarch64 guest cannot exec. The build pins it.
+    next_action: "Land the PR, then read the next cut's macOS job and smoke its tray on an Apple Silicon Mac."
+    exit_criteria:
+      - "build-macos-tray.sh accepts an x86_64 Mac and refuses a tray binary that is not arm64"
+      - "a cut's macOS job on macos-15-intel publishes the tray, and that tray passes an in-place smoke on Apple Silicon"
+    verifiable_closure: "litmus:macos-tray-build-host"
+    events:
+      - {type: filed, ts: "2026-12-26T22:52:23Z", host: tlatoanis-macbook-air, summary: "filed with its change, at macuahuitl-fedora's request"}

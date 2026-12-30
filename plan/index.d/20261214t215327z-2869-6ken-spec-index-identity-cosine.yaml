@@ -1,0 +1,34 @@
+packets:
+  - packet_id: spec-index-delta-identity-compares-by-cosine-not-bytes
+    order: 2869-6ken
+    status: implemented
+    kind: bug
+    priority: p1
+    size: S
+    desired_release: v0.5
+    release_target: forge-local-experts-milestone
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [local-experts, spec-index, embeddings]
+    related: [2685-wtgt, 2810-m76n]
+    title: "The spec-index delta identity probe refused a correct reused vector that differed from its re-embed in the last bits, so macuahuitl's index stayed stale"
+    context: |
+      macuahuitl 2026-12-14: host index 2 days stale; spec-index-ensure.sh refused with
+      blocked:spec-index:delta-identity-mismatch-at-chunk-1 (reused=32466 embed=694 of 33160), even into a fresh
+      store (reuse is seeded from the published generation). Measured there: published vs single re-embed cosine
+      0.999991 for chunk 1 and 1.000000 for chunks 2-8, batch==single now, nomic-embed-text, 768 dims, same .model
+      and .prefix. Same weights; the vector differs in the last bits from how it was produced at publish time.
+      Doris (Lemonade Qwen3-Embedding-0.6B): batch==single byte-identical; mis-joined pairs 0.17-0.55. Ruled out:
+      hash/text mis-join (content_hash = hash_hex(text)), MAX_CHARS drift (fixed 6000).
+      Fix: the identity probe compares by cosine >= 0.999 with equal length (TILLANDSIAS_SPEC_INDEX_IDENTITY_MIN_COS).
+    next_action: "Land; macuahuitl re-runs scripts/spec-index-ensure.sh on its host index and reports identity-verified."
+    exit_criteria:
+      - "a reused vector within cosine 0.999 of its re-embed is accepted (fixture arm 4: red on the parent, green here)"
+      - "a mis-joined or wrong-length reused vector is still refused (arms 3 and 5)"
+      - "macuahuitl's host index refreshes by delta without the refusal"
+    verifiable_closure: "tillandsias-plan script run scripts/lua/test-spec-index-delta-identity-uses-doc-prefix.lua prints ok:spec-index-delta-identity-uses-doc-prefix:5 arms (red on the parent: arm 4 fails)"
+    unscoreable: "pinned by gate step 845-spec-index-delta-identity-prefix (a Lua fixture, not a litmus)"
+    events:
+    - {type: filed, ts: "2026-12-14T21:53:27Z", host: doris, summary: "split from the operator's Local Experts freshness row (macuahuitl 2026-12-14); memo takes cadence and timestamps"}
+    - {type: claim, ts: "2026-12-14T21:53:27Z", host: doris, summary: "claimed by doris at filing"}
+    - {type: implemented, ts: "2026-12-14T21:53:27Z", host: doris, summary: "cosine >= 0.999 identity compare; fixture 5 arms, red on parent (arm 4)"}

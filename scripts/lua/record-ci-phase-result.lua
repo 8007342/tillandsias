@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env TILLANDSIAS_CHECK_LOG_INDEX
 -- @trace spec:ci-release, order:888-vgs8, order:1185-9qx6, order:2741-u47a
 --

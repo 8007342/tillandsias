@@ -1,4 +1,5 @@
--- @trace order:1941-rlim
+#!/usr/bin/env -S tillandsias-plan script run
+-- @trace order:1941-rlim, order:3095-dnsi
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-provider-usage-limit.lua — a provider usage limit is reported as
@@ -83,7 +84,7 @@ else
     local PATH0 = env.get("PATH") or "/usr/bin:/bin"
     -- 2706-2aqu: the library's clock runs on the plan binary's helper runner, named
     -- explicitly so a host without tillandsias-plan on PATH still has one.
-    local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local PLAN = require("common.fixture").plan_binary() or ""
     if PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or "" end
 
     local function bash(case, body, extra_env)
@@ -101,8 +102,8 @@ else
         local r = proc.run({ argv = { require("common.fixture").posix_shell(), dir .. "/run.sh" }, env = e, timeout_ms = 30000 })
         return r, dir
     end
-    local function record_of(dir)
-        local p = (dir:sub(#ROOT + 2)) .. "/limits/opencode"
+    local function record_of(dir, provider)
+        local p = (dir:sub(#ROOT + 2)) .. "/limits/" .. (provider or "opencode")
         if not fs.exists(p) then return nil end
         local s = fs.read(p)
         if not s then return nil end
@@ -127,6 +128,22 @@ else
     local until1 = record_of(dir)
     arm("record: the deadline is the provider's own Retry-After (78443 s)",
         until1 and math.abs(until1 - now - 78443) <= 10, until1 and (until1 - now))
+
+    -- agy (3095-dnsi): Antigravity's quota line, measured on macuahuitl 2026-12-27, records
+    -- its own reset, and the record is mirrored into the forge's message lane.
+    local AGY_LINE = "HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached for this model. Resets in 3h8m1s."
+    r, dir = bash("agy", table.concat({
+        "mkdir -p \"$HOME/lane\"",
+        "export TILLANDSIAS_MSG_FORGE_MOUNT=\"$HOME/lane\"",
+        "provider_limit_watch_line antigravity " .. string.format("%q", AGY_LINE),
+    }, "\n"))
+    local until_agy = record_of(dir, "antigravity")
+    arm("agy: the RESOURCE_EXHAUSTED line holds for its own 'Resets in 3h8m1s' (11281 s)",
+        until_agy and math.abs(until_agy - now - 11281) <= 10, until_agy and (until_agy - now))
+    local lane_p = dir:sub(#ROOT + 2) .. "/lane/provider-limit"
+    local lane_rec = fs.exists(lane_p) and (fs.read(lane_p) or "") or ""
+    arm("agy: the record is mirrored at the top of the lane for the mover",
+        until_agy and lane_rec:match("^(%d+)") == tostring(until_agy) and lane_rec:find(" antigravity", 1, true) ~= nil, lane_rec)
 
     -- default
     r, dir = bash("default", "provider_limit_watch_line opencode " .. string.format("%q", LIMIT_LINE))
@@ -196,7 +213,7 @@ else
     local L = ROOT .. "/images/default/lua/provider-limit.lua"
     local bad = {}
     for _, ep in ipairs({ 0, 951782400, 1709164800, 1796734921, 4107542399 }) do
-        local got = text.trim(proc.run({ argv = { PLAN ~= "" and PLAN or "tillandsias-plan", "script", "run", "--helper", L, "--", "utc", tostring(ep) }, timeout_ms = 30000 }).stdout or "")
+        local got = text.trim(proc.run({ argv = { PLAN ~= "" and PLAN or require("common.fixture").plan_binary(), "script", "run", "--helper", L, "--", "utc", tostring(ep) }, timeout_ms = 30000 }).stdout or "")
         local d = proc.run({ argv = { "date", "-u", "-d", "@" .. ep, "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 5000 })
         if d.code ~= 0 then d = proc.run({ argv = { "date", "-u", "-r", tostring(ep), "+%Y-%m-%dT%H:%M:%SZ" }, timeout_ms = 5000 }) end
         local want = text.trim(d.stdout or "")
@@ -223,4 +240,4 @@ end
 if #failed > 0 then
     verdict.emit("violation:" .. NAME .. ":" .. #failed .. "-failed", 1)
 end
-verdict.ok(NAME, "static + record + default + control + refuse + supervise + clock + noclock arms")
+verdict.ok(NAME, "static + record + agy + default + control + refuse + supervise + clock + noclock arms")

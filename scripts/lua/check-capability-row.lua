@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME HOSTNAME OSTYPE TMPDIR CARGO_TARGET_DIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_WORKSTATION TILLANDSIAS_HOST_KIND TILLANDSIAS_AGENT TILLANDSIAS_AGENT_ID TILLANDSIAS_ETC_HOSTNAME TILLANDSIAS_FORGE_CONTEXT TILLANDSIAS_CAPABILITY_ROW_MAX_AGE TILLANDSIAS_CAPABILITY_ROW_NOW TILLANDSIAS_CAPABILITY_COMMITTED_MATRIX TILLANDSIAS_CAPABILITY_LIVE_MATRIX TILLANDSIAS_CAPABILITY_LIVE_UNRUNNABLE
 -- @trace order:850-bif2, order:859-b2zc, order:889-ewvt, order:1159-g96c, order:1165-xkjh, order:2790-6788, spec:accel-capability-probe
 --
@@ -92,7 +93,7 @@ local function live_matrix()
 d="$(mktemp -d)" || exit 1
 trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/plan/index.d" && printf 'packets: []\n' >"$d/plan/index.yaml" \
-  && bash scripts/host-capability-probe.sh --fragment >"$d/plan/index.d/live.yaml" 2>/dev/null \
+  && "$1" script run --helper scripts/lua/host-capability-probe.lua -- --fragment >"$d/plan/index.d/live.yaml" 2>/dev/null \
   && [ -s "$d/plan/index.d/live.yaml" ] || exit 1
 "$1" --index "$d/plan/index.yaml" capability-matrix 2>/dev/null
 ]==], { args = { PLAN }, strict = false, timeout_ms = 300000 })

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN LITMUS_PODMAN_MODE TILLANDSIAS_TIMING_LOG LITMUS_FAKE_PODMAN_FAIL_ON
 -- @trace spec:init-incremental-builds, spec:forge-staleness, spec:litmus-framework
 -- @trace order:677-33be, order:921-vtf4, order:776-cm74, order:2733-qi9z, order:611-kqpf, order:2765-38p7
@@ -109,7 +110,7 @@ local ok, err = pcall(function()
     end
 
     -- the live checkout's plan binary, absolute (the worktree has no target/)
-    local plan = env.get("TILLANDSIAS_PLAN_BIN") or ""
+    local plan = fixture.named_plan_binary() or ""
     if plan == "" then
         for _, p in ipairs({ "target/release/tillandsias-plan", "target/debug/tillandsias-plan" }) do
             if plan == "" and fs.exists(p) then plan = LIVE .. "/" .. p end

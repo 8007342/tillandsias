@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2707-pvj3, order:2707-3mve, spec:ci-release
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -32,7 +33,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("litmus-precondition-skips")
 local ROOT = fixture.repo_root()
-local PLAN = env.get("TILLANDSIAS_PLAN_BIN") or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
+local PLAN = fixture.named_plan_binary() or env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN")
 if PLAN == nil or PLAN == "" then PLAN = fixture.plan_binary() end
 if PLAN == "" then T:skip("no-plan-binary") end
 local S = T:scratch("lp")

@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: studio-batch-seeds-are-applied-or-refused-never-recorded-false
+    field: status
+    value: implemented
+    ts: "2026-12-21T20:36:48Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261221t203647z
+
+events:
+  - packet_id: studio-batch-seeds-are-applied-or-refused-never-recorded-false
+    event:
+      type: note
+      ts: "2026-12-21T20:36:48Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261221t203647z
+      summary: |-
+        landed in land run 405 at a604b09e4 (#2724)

@@ -4,7 +4,8 @@
 # up after the re-probe window (the Windows relay forwarder) still gets the
 # index built; the embed model is the role map's EMBED for the active profile;
 # a model Lemonade does not list is refused, typed, and nothing is embedded;
-# two embed models publish two separately marked entries. Red before
+# two embed models publish two separately marked entries; a busy relay lane is
+# waited out (2757-yndk). Red before
 # 2691-th2s: 3 of 4 arms (doris 2026-12-08).
 STEP_DESC="Checking the forge expert index retries a late endpoint and embeds only the role map's served model (2691-th2s)"
 STEP_LUA="scripts/lua/test-forge-expert-index-retry-and-role-embed.lua"

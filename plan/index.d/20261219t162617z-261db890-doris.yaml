@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: github-sign-in-state-flaps-after-a-successful-device-login
+    field: status
+    value: completed
+    ts: "2026-12-19T16:26:17Z"
+    host: doris
+
+events:
+  - packet_id: github-sign-in-state-flaps-after-a-successful-device-login
+    event:
+      type: completed
+      ts: "2026-12-19T16:26:17Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 98be4ebf4 cargo test a_sign_in_check_with_no_answer_keeps_the_known_state ok
+  - packet_id: github-sign-in-state-flaps-after-a-successful-device-login
+    event:
+      type: note
+      ts: "2026-12-19T16:26:17Z"
+      host: doris
+      summary: |-
+        A check that got no answer keeps the known sign-in state; a missing or refused token is still signed out.

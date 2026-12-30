@@ -15,19 +15,19 @@
 **Format**:
 ```json
 {
-  "version": "0.1.160.15",
-  "last_run": "1715000000",
-  "images": {
-    "proxy": {"status": "success", "tag": "tillandsias-proxy:v0.1.160.15"},
-    "forge": {"status": "failed", "tag": "tillandsias-forge:v0.1.160.15", "log_path": "/tmp/tillandsias-init-forge.log"}
-  }
+  "images": {"proxy": "success", "forge": "failed"},
+  "image_source_digests": {"proxy": "..."},
+  "image_identities": {},
+  "runtime_asset_manifest_digest": "...",
+  "timestamp": "2026-05-14T10:30:45.123456-07:00"
 }
 ```
 
 **Fields**:
-- `version`: Tillandsias version when state was saved
-- `last_run`: Unix timestamp of last init run
-- `images`: Per-image status (`success`, `failed`, `pending`)
+- `images`: status per image (`success` or `failed`)
+- `image_source_digests`, `image_identities`: what each image was built from, and its tags
+- `runtime_asset_manifest_digest`: the digest of the files the images are built from
+- `timestamp`: the last init run (RFC 3339)
 
 ## Usage
 
@@ -35,8 +35,9 @@
 ```bash
 tillandsias --init
 ```
-- Skips images that succeeded in a previous run (verifies with `podman image exists`)
-- Rebuilds images that failed or are missing
+- Skips an image when the store already has one built from the same content
+- Only moves the tags when the content is the same but the version changed
+- Builds images that failed, are missing, or whose content changed
 
 ### Force rebuild all
 ```bash
@@ -57,12 +58,10 @@ tillandsias --init --debug
 
 | Component | File | Trace |
 |------------|------|-------|
-| CLI parsing | `src-tauri/src/cli.rs:147` | `spec:init-incremental-builds` |
-| State structs | `src-tauri/src/init.rs:20-45` | `spec:init-incremental-builds` |
-| Load/Save state | `src-tauri/src/init.rs:48-85` | `spec:init-incremental-builds` |
-| Incremental logic | `src-tauri/src/init.rs:175-200` | `spec:init-incremental-builds` |
-| Debug log capture | `src-tauri/src/init.rs:230-250` | `spec:init-incremental-builds` |
-| Failed log display | `src-tauri/src/init.rs:380-395` | `spec:init-incremental-builds` |
+| Build loop | `run_init` in `crates/tillandsias-headless/src/main.rs` | `spec:init-incremental-builds` |
+| State file | `InitBuildState` in the same file | `spec:init-incremental-builds` |
+| Skip, retag or build | `decide_image_build` in `crates/tillandsias-core/src/image_builder.rs` | `spec:init-incremental-builds` |
+| Debug logs | `init_log_file`, `cleanup_init_logs` in `main.rs` | `spec:init-incremental-builds` |
 
 ## Troubleshooting
 
@@ -87,19 +86,18 @@ tail -50 /tmp/tillandsias-init-forge.log
 ```
 
 ### State file says "success" but image is missing
-The init command verifies with `podman image exists` before skipping. If the image was manually deleted, it will be rebuilt despite state saying "success".
+The init command looks in the image store before skipping. If the image was deleted by hand, it is rebuilt even though the state says "success".
 
 ## Log File Cleanup
 
-Debug logs in `/tmp/` are NOT automatically cleaned up. They persist until:
+Debug logs in `/tmp/` are removed when every image succeeds. After a failure they stay until:
 - Manual deletion: `rm /tmp/tillandsias-init-*.log`
 - System reboot (tmpfs/tmp cleanup)
 - Next `--init --debug` run (overwritten per image)
 
 ## Cross-Platform Notes
 
-- **Linux**: Uses `/home/user/.cache/tillandsias/`
-- **macOS**: Uses `~/Library/Caches/tillandsias/`
-- **Windows**: Uses `%LOCALAPPDATA%/tillandsias/` (via `dirs` crate)
+- The state file is in `$XDG_CACHE_HOME/tillandsias/`, or `~/.cache/tillandsias/` when that is not set.
+- On macOS and Windows, images are built inside the Linux guest, so the file is there, not on the host.
 
 Debug logs always use `/tmp/` regardless of platform (familiar to users, writable).

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1843-dex5, order:2080-zcur
 --
 -- test-builder-toolbox-exists.lua — _toolbox_exists in with-tillandsias-builder.sh

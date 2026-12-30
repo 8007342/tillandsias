@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PWD TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN TILLANDSIAS_CLOSURE_EVIDENCE_BASE TILLANDSIAS_GATE_DIFF_BASE
 -- @trace spec:ci-release, order:686-7qcm, order:702-68zj, order:1024-c3h3
 --
@@ -57,7 +58,11 @@ end
 
 local PLAN = nil
 for i = 1, #arg do if arg[i] == "--plan" then PLAN = arg[i + 1] end end
-if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end
+if not PLAN or PLAN == "" then
+    local ok, fx = pcall(require, "common.fixture")
+    if ok then PLAN = fx.named_plan_binary() end
+    if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_PLAN_BIN") end -- plan-bin-env-ok: copied into scratch trees without lib/lua/common
+end
 if not PLAN or PLAN == "" then PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") end
 if not PLAN or PLAN == "" then
     verdict.emit("ok:" .. NAME .. ":0 checked", 0,

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace spec:forge-git-identity-anonymization, order:1453-7rzd, order:1668-8jmq, order:2344-zk8r, order:2814-nxrf
 --
@@ -30,7 +31,7 @@ local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
 -- 2814-nxrf: arm 4 runs scripts/lua/fleet-activity.lua, by a plan binary resolved
 -- HERE: the arm's shell drops TILLANDSIAS_*, so it is handed down as RUNNER.
-local RUNNER = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local RUNNER = require("common.fixture").named_plan_binary() or ""
 if RUNNER == "" then RUNNER = fixture.plan_binary() end
 local W = T:scratch()
 

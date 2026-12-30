@@ -1,0 +1,18 @@
+packets:
+  - packet_id: preflight-runs-the-litmus-bindings-sort-check
+    order: 3038-5jga
+    title: "./build.sh --preflight runs check-litmus-bindings-sorted, so an unsorted binding is refused at the door, not evicted by the land queue"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [2793-69kq, 3036-4fey]
+    unscoreable: "the property is the door's own decider scan; measured by running ./build.sh --preflight on an unsorted tree, not a hermetic litmus"
+    verifiable_closure: "on a tree with two adjacent bindings swapped, ./build.sh --preflight exits 1 naming litmus-bindings-sorted; restored, it exits 0"
+    context: "Coordinator 2026-12-21: check-litmus-bindings-sorted ran only in litmus:litmus-bindings-sorted, which the door never runs; #2726 passed preflight unsorted and was evicted. Ref work/3038-5jga."
+    exit_criteria:
+      - "on today's preflight a swapped pair passes (measured on yoga: exit 0, no bindings-sorted line)"
+      - "after: the same tree is refused with violation:litmus-bindings-sorted, and the sorted tree passes"
+    events:
+    - {type: filed, ts: "2026-12-21T20:05:00Z", host: yoga, summary: "filed and claimed by yoga at the coordinator's request"}

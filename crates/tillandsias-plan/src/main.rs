@@ -31,8 +31,13 @@ use tillandsias_plan::{
 mod source_revision;
 // ORDER 2804-rvnj: the --emit-* writers of cycle-metrics.sh, as `metrics-emit`.
 mod metrics_emit;
+// ORDER 2872-79zg: check-bash-dialect.lua, ported in slices.
+mod bash_dialect;
+mod mo_full_attestations;
+mod shell_ratchet;
 // ORDER 1287-h6qn — the same file build.rs include!s, so the embedded hash and
 // the runtime hash are one implementation.
+mod self_rebuild;
 #[path = "validator_surface.rs"]
 mod validator_surface;
 
@@ -94,11 +99,13 @@ const DISPATCH_ARMS: &[&str] = &[
     "decompose",
     "disk-preflight",
     "discipline",
+    "roles",
     "policy",
     "expert-context-pack",
     "expert-serve",
     "experts-expand",
     "experts-retrieve",
+    "experts-retrieve-exact",
     "expire-claims",
     "plan-events",
     "fragment-event-packets",
@@ -115,10 +122,15 @@ const DISPATCH_ARMS: &[&str] = &[
     "loop-status-fragments",
     "loop-status-verify",
     "lua",
+    "mathlib-search",
     "methodology",
     "methodology-ask",
     "metrics-log-path",
     "metrics-emit",
+    "check-bash-dialect",
+    "check-mo-full-attestations",
+    "check-shell-ratchet",
+    "wip-check-added",
     "methodology-index",
     "msg",
     "next",
@@ -129,8 +141,10 @@ const DISPATCH_ARMS: &[&str] = &[
     "ask",
     "coord",
     "predicate",
+    "project-embed",
     "query",
     "ready",
+    "fold-at",
     "forgotten",
     "select-rows",
     "split-parents",
@@ -361,6 +375,7 @@ const USAGE: &str = concat!(
     "                                     packets each id blocks, counted over EVERY ready packet\n",
     "                                     rather than one role's, because a packet in another column\n",
     "                                     is frequently the thing this one waits on.\n",
+    "           fold-at <rev> <out.yaml>  write that commit's folded ledger as one file\n",
     "           forgotten [--limit N] [--min-age-days N] [--now-epoch S]\n",
     "                                     ORDER 718-jqt5. READY packets the fleet has stopped\n",
     "                                     noticing, as TSV: order, packet_id, age_days, leased,\n",
@@ -439,12 +454,24 @@ const USAGE: &str = concat!(
     "                                     ORDER 2685-jvp6. Expand an experts-retrieve id\n",
     "                                     (x1:<commit>:<a>-<b>:<path>) to its chunk text; a\n",
     "                                     typed stale: refusal when the index has moved on.\n",
-    "           experts-retrieve [--root D] [--index-dir D] <question...>\n",
+    "           mathlib-search [--root D] [--mode hybrid|name|vector|text] [--k N]\n",
+    "                          [--goal <binders : statement>] <query...>\n",
+    "                                     ORDER 3073-mlsr. The project's lean-search service\n",
+    "                                     (lean-finder fused in hybrid): ranked Mathlib hits\n",
+    "                                     {name, kind, signature, module, score, source} or a\n",
+    "                                     typed status with a remedy. The forge-plan MCP's\n",
+    "                                     mathlib_search tool.\n",
+    "           experts-retrieve [--root D] [--index-dir D] [--mode exact|survey]\n",
+    "                            [--max-results N] [--expand section|chunk] <question...>\n",
     "                                     ORDER 2677-iicq. Retrieve-only Local Experts for a\n",
     "                                     cloud agent: top-k {path, lines, key, kind, tier, score,\n",
     "                                     above_floor, excerpt} above-floor first + freshness,\n",
     "                                     excerpts <= 6000 chars, typed unsupported: (scores\n",
-    "                                     kept) under the floor, zero chat calls.\n",
+    "                                     kept) under the floor, zero chat calls. ORDER\n",
+    "                                     2886-v3eh: --mode exact answers ONE section in full\n",
+    "                                     (--expand chunk: the chunk alone), or ambiguous: with\n",
+    "                                     <= 3 names, never a list; --max-results caps survey.\n",
+    "                                     Capability token: experts-retrieve-exact.\n",
     "           expert-serve [--port N] [--root D]\n",
     "                                     ORDER 920-pxg6. OpenAI-compatible loopback front-end\n",
     "                                     over the SAME grounded pipeline: 127.0.0.1:11436 by\n",
@@ -492,6 +519,9 @@ const USAGE: &str = concat!(
     "                                     then answer it. Unrouted questions are unsupported.\n",
     "           methodology-index [--root D]\n",
     "                                     every indexed path with its file:line (the query surface)\n",
+    "           push-row <plan/index.d/FRAGMENT.yaml>...\n",
+    "                                     ORDER 2525-prow. Push fragments to trunk through the lane, and\n",
+    "                                     remove each untracked copy once trunk holds the same bytes.\n",
     "           lock run [--name N] [--timeout SECS|none] [--root DIR] [--log FILE] -- CMD...\n",
     "                                     ORDER 2115-jkdv. Run CMD under a host-wide named flock\n",
     "                                     (replaces scripts/with-smoke-lock.sh). CMD inherits the TTY and\n",
@@ -514,6 +544,10 @@ const USAGE: &str = concat!(
     "                                     enforcement, integration branch per platform, ref grammar.\n",
     "                                     No seed = level 0 advised: nothing is refused. check-ref exits\n",
     "                                     1 only when an ENFORCED rule refuses the ref.\n",
+    "           roles check [--root D]\n",
+    "                                     Check .tillandsias/agent-roles.yaml and show which limits each\n",
+    "                                     harness enforces.\n",
+    "           roles render --harness H --facts FILE [--root D]\n",
     "           policy eval [--host-kind bare-metal|forge|ci] [--regime R] [--caller C] [--cwd D]\n",
     "                       [--root D] [--seed F] -- <argv...>  |  policy show [--root D] [--seed F]\n",
     "                                     ORDER 1443-isrk. The command policy: allow | deny | consent for\n",
@@ -522,7 +556,7 @@ const USAGE: &str = concat!(
     "                                     force-push) plus .tillandsias/command-policies.yaml, which can\n",
     "                                     only tighten it. Token on stdout, why:/remedy: on stderr;\n",
     "                                     exit 0 allow, 1 deny, 4 consent.\n",
-    "           msg whoami|send|recv|list|status|lint|gc [--lane <lane>]\n",
+    "           msg whoami|send|recv|list|agents|status|lint|gc [--lane <lane>]\n",
     "                                     ORDER 1506-nvqt. The fleet message bus's LOCAL store: send\n",
     "                                     (body on stdin or --body-file, never argv) checks the 600-byte/\n",
     "                                     8-line shape, refuses secret-shaped bodies and out-of-bounds\n",
@@ -531,9 +565,21 @@ const USAGE: &str = concat!(
     "                                     status reads the receipt (pending | acked:<mailbox>@<ts> +\n",
     "                                     via:<rung> | undelivered:<reason>). There is no ack verb: the\n",
     "                                     ack is the infrastructure's. `msg` alone prints the grammar.\n",
+    "           check-bash-dialect\n",
+    "                                     ORDER 2872-79zg: the bash-3.2 / BSD-tool dialect check (was\n",
+    "                                     scripts/lua/check-bash-dialect.lua, now a shim): same verdicts, exit 0/1/3.\n",
+    "           check-mo-full-attestations [--host <label>]\n",
+    "                                     ORDER 2872-ntxp: the MO-FULL ledger check (was scripts/lua/\n",
+    "                                     check-mo-full-attestations.lua, now a shim); same verdict lines, exit 0/1.\n",
+    "           check-shell-ratchet [--dump-floors]\n",
+    "                                     ORDER 2872-847h: the shell ratchet (was scripts/lua/check-shell-ratchet.lua,\n",
+    "                                     now a shim): same verdict lines and exit codes 0/1/3.\n",
     "           metrics-emit [--root <dir>] <timing|context|timing-batch|tokens|flow> [key=value ...]\n",
     "                                     ORDER 2804-rvnj: append one metrics record (the cycle-metrics.sh\n",
     "                                     --emit-* writers, same bytes); always exits 0.\n",
+    "           wip-check-added <fragment.yaml>...\n",
+    "                                     ORDER 2806-gfdp: refuse added fragments that file a row at\n",
+    "                                     in_progress past its host's WIP limit (the set-field count).\n",
     "           metrics-log-path <basename> [repo-root]\n",
     "                                     ORDER 1125-92xa. Where THIS BINARY would put a metrics log:\n",
     "                                     <checkout>/.cache/metrics/<basename>, falling back to /tmp when\n",
@@ -565,7 +611,20 @@ const USAGE: &str = concat!(
     "                                     --envelope grades ONE case against an envelope captured\n",
     "                                     elsewhere (e.g. off the MCP server). Exit 1 = graded RED,\n",
     "                                     exit 2 = the harness could not run at all.\n",
-    "           spec-index --out <dir> [--root D]\n",
+    "           spec-index --out <dir> [--root D] [--project [--prev <dir>] [--repo <git dir>]]\n",
+    "                                     ORDER 2937-xdxy: chunks.jsonl = the existing tiers only;\n",
+    "                                     project.jsonl = the project queue in value order (prose,\n",
+    "                                     source newest-first by git log, tests, rest).\n",
+    "           project-embed --entry <dir> --endpoint <v1 base> --model M [--prefix P]\n",
+    "                         [--prev <dir>] [--health <base>] [--batch N] [--segment N]\n",
+    "                                     ORDER 2937-xdxy. Embed <entry>/project.jsonl in the\n",
+    "                                     background into atomically renamed segments/<seq>/;\n",
+    "                                     pauses while a chat turn runs (Lemonade /health), only\n",
+    "                                     with the embedder resident; resumable; reuses vectors.\n",
+    "                                     ORDER 2934-qdpy. --project: the whole project (source by\n",
+    "                                     symbol, plan rows, manifests by key, forge tier), files.jsonl\n",
+    "                                     + coverage.tsv beside chunks.jsonl, coverage lines on stderr;\n",
+    "                                     --prev reuses chunks of files whose sha256 is unchanged.\n",
     "                                     ORDER 547. Chunk the whole-spec corpus into <dir>/chunks.jsonl\n",
     "           spec-retrieve --index-dir <dir> --query-vec <f> [--query-text Q] [--k N]\n",
     "                                     network-free cosine top-k over caller-supplied embeddings\n",
@@ -579,7 +638,9 @@ const USAGE: &str = concat!(
     "                                     monotone band (a tombstone changes the denominator),\n",
     "                                     because a bare number cannot say which side it is on.\n",
     "                                     A malformed line REFUSES rather than scoring a partial\n",
-    "                                     denominator, which would raise the percentage.\n",
+    "                                     denominator, which would raise the percentage. So\n",
+    "                                     do a repeated id, a weight of 0, an overflow and an\n",
+    "                                     empty list (2996-8ddx): exit 2 and no score.\n",
     "           spec-refusal-calibrate --index-dir D --questions F [--k N]\n",
     "                                     ORDER 1820-m2kq. Embed a labelled question set\n",
     "                                     (JSONL {band,corpus,q} or a measure-bands TSV) against\n",
@@ -626,7 +687,7 @@ const USAGE: &str = concat!(
     "                                     capability_tags, depends_on, owned_files, related) with\n",
     "                                     the whole new list. The latest replace by (ts, host) is\n",
     "                                     the folded value; the declaration is never edited.\n",
-    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--reason TEXT]\n",
+    "           set-field <id|order> <field> <value> [--ts ISO] [--host H] [--agent A] [--reason TEXT]\n",
     "                                     ORDER 636-9m79. Correct a packet field by writing the LWW\n",
     "                                     channel as a NEW fragment. USE THIS instead of hand-authoring:\n",
     "                                     re-declaring a packet under `packets:` is a G-Set no-op that\n",
@@ -789,6 +850,17 @@ fn usage() -> ! {
 /// dump where it asked for an answer, and the capability probe in
 /// images/default/lib-expert-capability.sh loses its negative control.
 fn unknown_subcommand(name: &str) -> ! {
+    // ORDER 2870-5zz8: `--help`, `-h` and `help` are asking, not mistyping. A
+    // local-model agent in a forge ran `tillandsias-plan --help`, got "unknown
+    // subcommand '--help'" with rc 2 and spent turns working out the tool.
+    // Answer on stdout with rc 0; every other unknown name keeps the named
+    // failure below.
+    if matches!(name, "--help" | "-h" | "help") {
+        println!("{USAGE}");
+        println!("this binary can do: {}", capability_tokens().join(", "));
+        println!("run a Lua script: tillandsias-plan script run <scripts/lua/x.lua> [-- args]");
+        std::process::exit(0);
+    }
     eprintln!(
         "error: unknown subcommand '{name}' — this tillandsias-plan was built from sources \
          that do not provide it."
@@ -1274,7 +1346,10 @@ const CALLER_HEAD_ENV: &str = "TILLANDSIAS_CALLER_HEAD";
 /// exists.
 fn stamp_frame(envelope: answer::Envelope, root: &Path) -> answer::Envelope {
     let commit = envelope.freshness().source_commit().to_string();
-    let envelope = envelope.with_default_citation_commit(&commit);
+    // 2870-3339: every emitted answer states its age against this HEAD.
+    let envelope = envelope
+        .with_default_citation_commit(&commit)
+        .with_age_against(root);
     let Ok(caller_head) = std::env::var(CALLER_HEAD_ENV) else {
         return envelope;
     };
@@ -1523,6 +1598,33 @@ fn claim_story_of(
                 .map(|v| v.trim().to_string())
         })
         .filter(|v| !v.is_empty())
+}
+
+/// ORDER 2806-gfdp — the hosts that would exceed `cap` once the `added` rows
+/// (pid, order, host) are counted with what each host already `held` (loose,
+/// in_progress orders). Each refusal is (host, total, every order it would hold).
+fn wip_over_limit(
+    held: &std::collections::BTreeMap<String, Vec<String>>,
+    added: &[(String, String, String)],
+    cap: usize,
+) -> Vec<(String, usize, Vec<String>)> {
+    let mut by_host: std::collections::BTreeMap<&str, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (_, order, host) in added {
+        by_host
+            .entry(host.as_str())
+            .or_default()
+            .push(order.clone());
+    }
+    let mut out = Vec::new();
+    for (host, new) in by_host {
+        let mut all = held.get(host).cloned().unwrap_or_default();
+        all.extend(new);
+        if all.len() > cap {
+            out.push((host.to_string(), all.len(), all));
+        }
+    }
+    out
 }
 
 /// ORDER 1367-2sbc — the WIP limit lives in ONE place, the methodology rule
@@ -2322,7 +2424,7 @@ fn query_json_projection(packet: &serde_yaml::Value) -> serde_json::Value {
 ///   host linux,           requires linux-mutable   -> FALSE
 ///
 /// Separators are normalised because the fleet spells one role three ways:
-/// packets use hyphens, scripts/host-capability-probe.sh emits underscores,
+/// packets use hyphens, scripts/lua/host-capability-probe.lua emits underscores,
 /// and the worker skill's host table passes a bare platform.
 fn role_satisfies(requirement: &str, host_role: &str) -> bool {
     let req = requirement.trim().to_ascii_lowercase().replace('_', "-");
@@ -2557,7 +2659,7 @@ fn query_packets<'a>(
             //
             // SEPARATORS ARE NORMALISED because the fleet spells the same role
             // three ways: packets use hyphens (`linux-mutable`),
-            // scripts/host-capability-probe.sh emits underscores
+            // scripts/lua/host-capability-probe.lua emits underscores
             // (`linux_immutable`), and the worker skill's host table passes the
             // bare platform. Both spellings happened to give the right answer
             // here by coincidence of substring matching; folding `_` to `-`
@@ -4247,7 +4349,8 @@ fn json_query_dispatch(subcommand: &str, args: &[String]) {
                 }
                 s
             } else {
-                match std::fs::read_to_string(src) {
+                match std::fs::read_to_string(&*tillandsias_plan::lua_predicate::host_path_str(src))
+                {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("{subcommand} get: cannot read {src}: {e}");
@@ -5512,6 +5615,59 @@ fn run_predicate_cli(args: &[String]) {
     }
 }
 
+/// Order 3001-ff4f: `roles check [--root D]`, and 3001-bef6: `roles render
+/// --harness H --facts FILE [--root D]`. Exit 0 for a valid or absent file, 1
+/// for a refused one, 2 for usage or unusable facts. `render` prints JSON, and
+/// the launch notes on stderr.
+fn run_roles(args: &[String]) -> ! {
+    use tillandsias_plan::{agent_roles, agent_roles_render};
+    let here = || {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd)
+    };
+    let fail = |why: &str| -> ! {
+        eprintln!("{why}");
+        std::process::exit(2);
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (args, root) = match args[..] {
+        [ref rest @ .., "--root", root] => (rest.to_vec(), PathBuf::from(root)),
+        _ => (args, here()),
+    };
+    match args[..] {
+        ["check"] => {
+            let (out, code) = agent_roles::check(&root);
+            print!("{out}");
+            std::process::exit(code);
+        }
+        ["render", "--harness", harness, "--facts", file] => {
+            let facts = std::fs::read_to_string(file)
+                .map_err(|e| format!("facts: {file}: {e}"))
+                .and_then(|t| agent_roles_render::Facts::parse(&t, harness))
+                .unwrap_or_else(|why| fail(&why));
+            let roles = match agent_roles::load(&root) {
+                Ok(roles) => roles.unwrap_or_default(),
+                Err(refusal) => {
+                    eprintln!("{refusal}");
+                    std::process::exit(1);
+                }
+            };
+            let Some(r) = agent_roles_render::render(&roles, harness, &facts) else {
+                fail(&format!("unknown harness: {harness}"));
+            };
+            for note in &r.notes {
+                eprintln!("{note}");
+            }
+            println!("{}", r.value);
+            std::process::exit(0);
+        }
+        _ => fail(
+            "usage: tillandsias-plan roles check [--root D]\n       \
+             tillandsias-plan roles render --harness H --facts FILE [--root D]",
+        ),
+    }
+}
+
 /// ORDER 1443-w79y — `discipline show [--json] | target --platform <p> |
 /// check-ref <ref>`, each accepting `--root <dir>` and `--seed <path>`.
 /// Every answer names its source, level and the rule's enforcement. Exit 0
@@ -5859,13 +6015,33 @@ fn run_policy(args: &[String]) -> ! {
     use tillandsias_plan::command_policy as cp;
     let usage = || -> ! {
         eprintln!(
-            "usage: tillandsias-plan policy eval [--host-kind bare-metal|forge|ci] [--regime interactive|gate|fixture|hook|relay] [--caller c] [--cwd dir] [--root dir] [--seed path] -- <argv...>\n       tillandsias-plan policy show [--root dir] [--seed path]\n       tillandsias-plan policy audit [--since 24h|7d|30m] [--caller c] [--root dir]\n       tillandsias-plan policy consent grant <soft-reset|hard-reset|workspace-destroy|force-push> [--ttl 30m] [--root dir] -- <argv...>   (the OPERATOR, on the host)\n       tillandsias-plan policy classify-bash --hook | --status | --command <cmd>\n       tillandsias-plan policy host-kind   (read-only: the detected host kind and its evidence)"
+            "usage: tillandsias-plan policy eval [--host-kind bare-metal|forge|ci] [--regime interactive|gate|fixture|hook|relay] [--caller c] [--cwd dir] [--root dir] [--seed path] -- <argv...>\n       tillandsias-plan policy show [--root dir] [--seed path]\n       tillandsias-plan policy audit [--since 24h|7d|30m] [--caller c] [--root dir]\n       tillandsias-plan policy consent grant <soft-reset|hard-reset|workspace-destroy|force-push> [--ttl 30m] [--root dir] -- <argv...>   (the OPERATOR, on the host)\n       tillandsias-plan policy classify-bash --hook | --status | --command <cmd>\n       tillandsias-plan policy session-start --hook   (forge SessionStart: plan/resume.md's first section, or nothing)\n       tillandsias-plan policy host-kind   (read-only: the detected host kind and its evidence)"
         );
         std::process::exit(2);
     };
     let Some(verb) = args.first() else { usage() };
     if verb == "classify-bash" {
         run_classify_bash(&args[1..]);
+    }
+    // ORDER 3074-nr74 — `policy session-start --hook`: the forge SessionStart
+    // hook. Reads the hook JSON for cwd, finds the project root, and prints the
+    // additionalContext answer, or nothing (exit 0 either way: a start hook
+    // never blocks a session).
+    if verb == "session-start" {
+        let mut input = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+        let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+        let cwd = v
+            .get("cwd")
+            .and_then(|x| x.as_str())
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let root = tillandsias_plan::branch_discipline::find_root(&cwd).unwrap_or(cwd);
+        if let Some(answer) = tillandsias_plan::session_start::hook_json(&root) {
+            println!("{answer}");
+        }
+        std::process::exit(0);
     }
     // ORDER 2444-vn38 — `policy host-kind`: what the policy engine reads as
     // this host's kind, and the evidence behind it (marker, launch record,
@@ -6435,7 +6611,9 @@ fn main() {
         if args.is_empty() {
             usage();
         }
-        index = PathBuf::from(args.remove(0));
+        index = PathBuf::from(&*tillandsias_plan::lua_predicate::host_path_str(
+            &args.remove(0),
+        ));
         index_explicit = true;
     }
     if args.is_empty() {
@@ -6491,6 +6669,10 @@ fn main() {
     if args[0] == "lock" {
         std::process::exit(tillandsias_plan::lock_run::main(&args[1..]));
     }
+    // ORDER 2525-prow — `push-row`: the lane reads the ledger, this does not.
+    if args[0] == "push-row" {
+        std::process::exit(tillandsias_plan::push_row::main(&args[1..]));
+    }
     if args[0] == "session-tokens" {
         let mut since = std::env::var("TILLANDSIAS_CYCLE_START_TS")
             .ok()
@@ -6542,6 +6724,10 @@ fn main() {
     if args[0] == "discipline" {
         run_discipline(&args[1..], index_explicit.then_some(index.as_path()));
     }
+    // Order 3001-ff4f: early, like discipline: it reads one project file.
+    if args[0] == "roles" {
+        run_roles(&args[1..]);
+    }
     // ORDER 1443-isrk — the command policy evaluator. Early, like discipline: it
     // reads a seed and the host's evidence, never the ledger.
     if args[0] == "policy" {
@@ -6551,6 +6737,21 @@ fn main() {
     // metrics write must never fail (or slow) the step it measures.
     if args[0] == "metrics-emit" {
         metrics_emit::run(&args[1..]);
+    }
+    // ORDER 2872-79zg: the dialect check, ported from Lua. Early: it reads
+    // the tree, never the ledger.
+    if args[0] == "check-bash-dialect" {
+        bash_dialect::run(&args[1..]);
+    }
+    // ORDER 2872-ntxp: the MO-FULL ledger check, ported from Lua. Early: it
+    // reads plan/mo-full-attestations.d and git, never the ledger index.
+    if args[0] == "check-mo-full-attestations" {
+        mo_full_attestations::run(&args[1..]);
+    }
+    // ORDER 2872-847h: the shell ratchet, ported from Lua. Early: it reads the
+    // tree and the floor files' git history, never the ledger.
+    if args[0] == "check-shell-ratchet" {
+        shell_ratchet::run(&args[1..]);
     }
     if args[0] == "metrics-log-path" {
         let base = args.get(1).map(String::as_str).unwrap_or("");
@@ -6647,6 +6848,52 @@ fn main() {
                  absence (order 583-dv9n)."
             );
         }
+        return;
+    }
+
+    // 3073-dxh5: both run BEFORE the ledger loads. In a project with no
+    // plan/index.yaml (most forge projects) `build-id` exited 1 on the missing
+    // ledger, and the capability line reported a current binary as one that
+    // "cannot report which sources it was built from".
+    if args[0] == "build-id" {
+        // ORDER 984-i4k2. WHICH CODE IS THIS BINARY, as opposed to which
+        // subcommands does it have.
+        //
+        // The expert-capability skew line compares subcommand SETS, so a
+        // subcommand present in both the running binary and the checkout is
+        // invisible to it however much its behaviour changed. Measured
+        // 2026-09-03: four hosts' binaries predated 823e3ac0d and kept
+        // writing `append-event` output into plan/index.yaml rather than a
+        // fragment, while the skew line truthfully reported `skew=none`.
+        // Baked by build.rs from the sources actually compiled.
+        println!(
+            "{}+{}",
+            env!("CARGO_PKG_VERSION"),
+            env!("TILLANDSIAS_PLAN_REVISION")
+        );
+        return;
+    }
+    if args[0] == "source-revision" {
+        // The other half of the comparison: what a REBUILD from this
+        // checkout would bake. Same code as build.rs uses (one
+        // implementation, `include!`d there), so the two sides cannot
+        // drift into reporting skew forever or never.
+        let dir = args
+            .get(1)
+            .cloned()
+            .unwrap_or_else(|| "crates/tillandsias-plan".to_string());
+        let path = std::path::Path::new(&dir);
+        if !path.is_dir() {
+            eprintln!(
+                "error: source-revision needs the tillandsias-plan crate directory; '{dir}' is not a directory"
+            );
+            std::process::exit(2);
+        }
+        println!(
+            "{}+{}",
+            env!("CARGO_PKG_VERSION"),
+            source_revision::source_revision(path)
+        );
         return;
     }
 
@@ -6807,10 +7054,58 @@ fn main() {
         cmd_ask(&args, &index);
         return;
     }
-    if args[0] == "experts-retrieve" {
+    // `experts-retrieve-exact` is the capability token for targeted queries
+    // (2886-v3eh) and dispatches as `experts-retrieve --mode exact`, so the
+    // declared token is a real subcommand (capabilities.txt contract, 569).
+    // ORDER 3073-mlsr: the project's lean-search service (and its lean-finder
+    // layer) as one judged JSON object, for the forge-plan MCP's
+    // mathlib_search tool. Exit 0 with an answer (hits or a typed status), 2 on usage.
+    if args[0] == "mathlib-search" {
+        const USAGE: &str = "usage: tillandsias-plan mathlib-search [--root <dir>] [--mode hybrid|name|vector|text] [--k N] [--goal <binders : statement>] <query...>";
+        let mut root = root_for(&index);
+        let (mut mode, mut k, mut goal, mut words) = (None, None, None, Vec::<String>::new());
+        let mut i = 1;
+        while i < args.len() {
+            let flag = args[i].as_str();
+            let value = args.get(i + 1).cloned();
+            match flag {
+                "--root" | "--mode" | "--k" | "--goal" => {
+                    i += 1;
+                    match flag {
+                        "--root" => root = value.map(PathBuf::from).unwrap_or(root),
+                        "--mode" => mode = value,
+                        "--k" => k = value,
+                        _ => goal = value,
+                    }
+                }
+                "--" => {}
+                w => words.push(w.to_string()),
+            }
+            i += 1;
+        }
+        let req = match tillandsias_plan::mathlib_tier::Search::new(
+            &words.join(" "),
+            mode.as_deref(),
+            k.as_deref(),
+            goal.as_deref(),
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{e}\n{USAGE}");
+                std::process::exit(2);
+            }
+        };
+        println!("{}", tillandsias_plan::mathlib_tier::search(&root, &req));
+        return;
+    }
+    if args[0] == "experts-retrieve" || args[0] == "experts-retrieve-exact" {
         let mut root = root_for(&index);
         let mut index_dir: Option<String> = None;
         let mut words: Vec<String> = Vec::new();
+        let (mut mode, mut max_results, mut expand) = (None, None, None);
+        if args[0] == "experts-retrieve-exact" {
+            mode = Some("exact".to_string());
+        }
         let mut i = 1;
         while i < args.len() {
             match args[i].as_str() {
@@ -6824,16 +7119,39 @@ fn main() {
                     i += 1;
                     index_dir = args.get(i).cloned();
                 }
+                // ORDER 2886-v3eh: targeted queries.
+                "--mode" => {
+                    i += 1;
+                    mode = args.get(i).cloned();
+                }
+                "--max-results" => {
+                    i += 1;
+                    max_results = args.get(i).cloned();
+                }
+                "--expand" => {
+                    i += 1;
+                    expand = args.get(i).cloned();
+                }
                 "--" => {}
                 w => words.push(w.to_string()),
             }
             i += 1;
         }
+        const RETRIEVE_USAGE: &str = "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] [--mode exact|survey] [--max-results N] [--expand section|chunk] <question...>";
+        let opts = match tillandsias_plan::pipeline::RetrieveOptions::parse(
+            mode.as_deref(),
+            max_results.as_deref(),
+            expand.as_deref(),
+        ) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("{e}\n{RETRIEVE_USAGE}");
+                std::process::exit(2);
+            }
+        };
         let query = words.join(" ");
         if query.trim().is_empty() {
-            eprintln!(
-                "usage: tillandsias-plan experts-retrieve [--root <dir>] [--index-dir <dir>] <question...>"
-            );
+            eprintln!("{RETRIEVE_USAGE}");
             std::process::exit(2);
         }
         let resolved = index_dir.or_else(tillandsias_plan::spec_index::resolve_dir);
@@ -6852,7 +7170,7 @@ fn main() {
                     "{}",
                     serde_json::json!({
                         "confidence": "unsupported",
-                        "answer": "unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — scripts/spec-index-ensure.sh builds one",
+                        "answer": format!("unsupported: no rung of the spec-index resolution ladder names a usable index (vectors.jsonl) — {}", tillandsias_plan::spec_index::no_index_remedy()),
                         "query": query,
                         "results": [],
                     })
@@ -6873,7 +7191,7 @@ fn main() {
         let cfg = tillandsias_plan::pipeline::GroundedConfig::from_env(root);
         println!(
             "{}",
-            tillandsias_plan::pipeline::run_retrieve(&entry, &cfg, &query)
+            tillandsias_plan::pipeline::run_retrieve_with(&entry, &cfg, &query, &opts)
         );
         return;
     }
@@ -6978,63 +7296,22 @@ fn main() {
         // the shell through the model so there is ONE ranking function.
         //
         // INPUT is one `<check-id> <weight> <pass|fail>` per line on
-        // stdin, which is what local-ci.sh already has in hand. Each
-        // check becomes an obligation: a PASS establishes
-        // PositivelyTested, a FAIL leaves it Absent.
-        //
-        // WHY PositivelyTested AND NOT THE TOP OF THE CHAIN, which is
-        // the honest part: a green check witnesses that a test passed.
-        // It says nothing about RuntimeObserved or EvidenceBundled, and
-        // scoring it as though it did would be the model agreeing with
-        // whatever the shell already believed. The numbers are
-        // UNCHANGED today because every weight is earned at exactly the
-        // bar a passing check reaches — so this wiring is verifiable
-        // against the previous behaviour rather than a silent
-        // re-definition of what percent_closed means.
-        use tillandsias_plan::obligation::{
-            ObligationState, Regime, SpecState, Weights, centicolon_function,
-        };
-        let mut state = SpecState::new();
-        let mut weights = Weights::new();
-        let mut malformed = 0usize;
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match std::io::BufRead::read_line(&mut stdin.lock(), &mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let t = line.trim();
-            if t.is_empty() {
-                continue;
-            }
-            let parts: Vec<&str> = t.split_whitespace().collect();
-            if parts.len() != 3 {
-                malformed += 1;
-                continue;
-            }
-            let Ok(w) = parts[1].parse::<u64>() else {
-                malformed += 1;
-                continue;
-            };
-            weights = weights.with(parts[0], w, ObligationState::PositivelyTested);
-            if parts[2] == "pass" {
-                state.set(parts[0], ObligationState::PositivelyTested);
-            }
-        }
-        // A MALFORMED LINE IS NOT A ZERO. Silently dropping it would
-        // shrink the denominator and RAISE the percentage, which is the
-        // direction nobody audits.
-        if malformed > 0 {
-            eprintln!(
-                "blocked:score-checks:malformed-input:{malformed} line(s) were not \
-                     `<id> <weight> <pass|fail>` — refusing rather than scoring a \
-                     partial denominator"
-            );
+        // stdin, which is what local-ci.sh already has in hand.
+        // obligation::score_checks turns each line into an obligation, and
+        // refuses input that has no score (order 2996-8ddx).
+        use tillandsias_plan::obligation::{Regime, score_checks};
+        let mut input = Vec::new();
+        if let Err(e) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut input) {
+            eprintln!("blocked:score-checks:unreadable-input:{e}");
             std::process::exit(2);
         }
-        let score = centicolon_function(&state, &weights);
+        let score = match score_checks(&input) {
+            Ok(score) => score,
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(2);
+            }
+        };
         let regime = match &score.regime {
             Regime::Monotone => "monotone".to_string(),
             Regime::Broken(why) => format!("broken:{why}"),
@@ -7115,6 +7392,23 @@ fn main() {
         return;
     }
 
+    // ORDER 2971-4pq2. `fold-at <rev> <out.yaml>`: a commit's folded ledger as
+    // one index file. Before the ledger load, which reads the worktree's.
+    if args[0] == "fold-at" {
+        let (Some(rev), Some(out)) = (args.get(1), args.get(2)) else {
+            usage()
+        };
+        let out = tillandsias_plan::lua_predicate::host_path_str(out);
+        let done = fragments::fold_at(&root_for(&index), rev)
+            .and_then(|doc| std::fs::write(&*out, doc).map_err(|e| format!("write {out}: {e}")));
+        if let Err(e) = done {
+            eprintln!("could-not-run:fold-at: {e}");
+            std::process::exit(3);
+        }
+        println!("ok:fold-at:{rev}");
+        return;
+    }
+
     // ORDER 394c. The methodology corpus is a DIFFERENT corpus from the plan
     // ledger, so these subcommands run before (and independently of) the
     // ledger load — a checkout with a broken or absent plan/index.yaml must
@@ -7187,6 +7481,12 @@ fn main() {
         return;
     }
 
+    // ORDER 2937-xdxy. The background project embed: never blocks the forge
+    // or the experts (fail-soft; exit 0 = complete, 3 = stopped early).
+    if args[0] == "project-embed" {
+        std::process::exit(tillandsias_plan::project_embed::cli(&args[1..]));
+    }
+
     // ORDER 547. The whole-spec RAG corpus (openspec/specs + cheatsheets +
     // methodology) is a DIFFERENT corpus from the plan ledger, so — like
     // `methodology` — these run before (and independently of) the ledger load.
@@ -7215,6 +7515,13 @@ fn main() {
         // envelope would stamp the reader's own HEAD onto spans it never read
         // there, which is a worse lie than no stamp at all.
         let mut corpus_commit: Option<String> = None;
+        // ORDER 2934-qdpy: spec-index --project indexes the whole project
+        // (source by symbol, plan rows, manifests, a forge tier) with a
+        // per-directory coverage report; --prev <dir> reuses unchanged files.
+        let mut project = false;
+        let mut prev: Option<PathBuf> = None;
+        // ORDER 2937-xdxy: the git checkout whose log orders source by recency.
+        let mut repo: Option<PathBuf> = None;
         let mut k = 8usize;
         let mut i = 1;
         while i < args.len() {
@@ -7261,6 +7568,15 @@ fn main() {
                     i += 1;
                     corpus_commit = args.get(i).cloned();
                 }
+                "--project" => project = true,
+                "--prev" => {
+                    i += 1;
+                    prev = args.get(i).map(PathBuf::from);
+                }
+                "--repo" => {
+                    i += 1;
+                    repo = args.get(i).map(PathBuf::from);
+                }
                 "--k" => {
                     i += 1;
                     if let Some(v) = args.get(i) {
@@ -7284,6 +7600,55 @@ fn main() {
                 if let Err(e) = std::fs::create_dir_all(&out_dir) {
                     eprintln!("error: cannot create {}: {e}", out_dir.display());
                     std::process::exit(1);
+                }
+                if project {
+                    let t0 = std::time::Instant::now();
+                    let mut pc = tillandsias_plan::project_corpus::chunk_project_corpus(
+                        &root,
+                        prev.as_deref(),
+                    );
+                    // 2937-xdxy: the project queue in value order (prose
+                    // first, source newest-first, then tests, then the rest).
+                    let repo = repo
+                        .clone()
+                        .or_else(|| root.join(".git").exists().then(|| root.clone()));
+                    let recency = tillandsias_plan::project_corpus::file_recency(
+                        &root,
+                        repo.as_deref(),
+                        pc.chunks[pc.base_count..].iter().map(|c| c.path.as_str()),
+                    );
+                    tillandsias_plan::project_corpus::order_by_value(&mut pc, &recency);
+                    if let Err(e) = tillandsias_plan::project_corpus::write_outputs(&pc, &out_dir) {
+                        eprintln!("error: write {}: {e}", out_dir.display());
+                        std::process::exit(1);
+                    }
+                    // 2937-xdxy: the entry is born reporting its queue pending.
+                    let queue = &pc.chunks[pc.base_count.min(pc.chunks.len())..];
+                    if let Err(e) = tillandsias_plan::project_embed::write_progress(
+                        &out_dir,
+                        &tillandsias_plan::project_embed::initial_progress(queue),
+                    ) {
+                        eprintln!("error: write {}: {e}", out_dir.display());
+                        std::process::exit(1);
+                    }
+                    // The coverage report goes to stderr: the build log.
+                    for l in pc.coverage_lines() {
+                        eprintln!("{l}");
+                    }
+                    let bytes: usize = pc.chunks.iter().map(|c| c.text.len()).sum();
+                    eprintln!(
+                        "coverage:total chunks={} files={} reused_files={} text_bytes={bytes} ms={}",
+                        pc.chunks.len(),
+                        pc.files.len(),
+                        pc.reused_files,
+                        t0.elapsed().as_millis()
+                    );
+                    println!(
+                        "spec-index: {} chunks -> {}",
+                        pc.chunks.len(),
+                        out_dir.join("chunks.jsonl").display()
+                    );
+                    return;
                 }
                 let chunks = spec::chunk_corpus(&root);
                 let chunks_path = out_dir.join("chunks.jsonl");
@@ -7441,21 +7806,30 @@ fn main() {
                 // run_retrieve and resolve_embed_pair do, #2217): the query
                 // prefix and the floor must belong to the model that wrote
                 // the vectors. The env only fills in for a markerless index.
-                let model = marker(".model")
-                    .or_else(|| {
-                        std::env::var("TILLANDSIAS_EMBED_MODEL")
-                            .ok()
-                            .filter(|s| !s.is_empty())
-                    })
-                    .unwrap_or_else(|| "nomic-embed-text".to_string());
+                let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "http://localhost:11434/v1".to_string());
+                // 2844-7aax: the fallback follows the backend (a Lemonade
+                // endpoint gets a Lemonade id), and an ollama name against
+                // Lemonade is refused by name rather than sent to 404.
+                let requested = marker(".model").or_else(|| {
+                    std::env::var("TILLANDSIAS_EMBED_MODEL")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                });
+                let model = tillandsias_plan::spec_index::embed_model_for_endpoint(
+                    &base,
+                    requested.as_deref(),
+                )
+                .unwrap_or_else(|refusal| {
+                    eprintln!("error: {refusal} (endpoint {base})");
+                    std::process::exit(1);
+                });
                 let query_prefix = tillandsias_plan::spec_index::query_prefix_for(
                     &model,
                     marker(".prefix").as_deref(),
                 );
-                let base = std::env::var("TILLANDSIAS_EMBED_ENDPOINT")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string());
                 let text = std::fs::read_to_string(&qf).unwrap_or_else(|e| {
                     eprintln!("error: read {}: {e}", qf.display());
                     std::process::exit(1);
@@ -8367,52 +8741,16 @@ fn main() {
                 removed
             );
         }
-        "build-id" => {
-            // ORDER 984-i4k2. WHICH CODE IS THIS BINARY, as opposed to which
-            // subcommands does it have.
-            //
-            // The expert-capability skew line compares subcommand SETS, so a
-            // subcommand present in both the running binary and the checkout is
-            // invisible to it however much its behaviour changed. Measured
-            // 2026-09-03: four hosts' binaries predated 823e3ac0d and kept
-            // writing `append-event` output into plan/index.yaml rather than a
-            // fragment, while the skew line truthfully reported `skew=none`.
-            // Baked by build.rs from the sources actually compiled.
-            println!(
-                "{}+{}",
-                env!("CARGO_PKG_VERSION"),
-                env!("TILLANDSIAS_PLAN_REVISION")
-            );
-            return;
-        }
-        "source-revision" => {
-            // The other half of the comparison: what a REBUILD from this
-            // checkout would bake. Same code as build.rs uses (one
-            // implementation, `include!`d there), so the two sides cannot
-            // drift into reporting skew forever or never.
-            let dir = args
-                .get(1)
-                .cloned()
-                .unwrap_or_else(|| "crates/tillandsias-plan".to_string());
-            let path = std::path::Path::new(&dir);
-            if !path.is_dir() {
-                eprintln!(
-                    "error: source-revision needs the tillandsias-plan crate directory; '{dir}' is not a directory"
-                );
-                std::process::exit(2);
-            }
-            println!(
-                "{}+{}",
-                env!("CARGO_PKG_VERSION"),
-                source_revision::source_revision(path)
-            );
-            return;
-        }
         "next-order" => {
             // ORDER 1287-h6qn output (2): refuse to mint from a binary the lane
             // will refuse. Checked BEFORE any parsing, so a stale binary cannot
-            // hand out a token even on the flag paths.
+            // hand out a token even on the flag paths. ORDER 2527-pbin: when
+            // asked to, rebuild and let the fresh binary mint; otherwise refuse.
             if let Some(complaint) = plan_binary_currency_complaint() {
+                if let Some(code) = surface_root().and_then(|r| self_rebuild::rebuild_and_rerun(&r))
+                {
+                    std::process::exit(code);
+                }
                 eprintln!("{complaint}");
                 std::process::exit(3);
             }
@@ -8741,9 +9079,15 @@ fn main() {
             // build on a file they did not write. `--strict-fragments` arms the
             // refusal for callers that cannot tolerate a partial write.
             let dropped = tillandsias_plan::fragments::overlay_coverage_gaps(&index);
+            // ORDER 2509-qibr: a pending capability row is named apart and is not a
+            // loss, so one joining host does not refuse every host's plan push.
+            let mut dropped_entries = 0usize;
             for (path, gaps) in &dropped {
                 for gap in gaps {
-                    emit(&format!("dropped-entry: {}: {gap}", path.display()));
+                    let pending = tillandsias_plan::fragments::gap_is_pending(gap);
+                    dropped_entries += usize::from(!pending);
+                    let kind = if pending { "pending" } else { "dropped" };
+                    emit(&format!("{kind}-entry: {}: {gap}", path.display()));
                 }
             }
             // ORDER 920-eqjr. A fragment the fold can read NOTHING from is the
@@ -8786,7 +9130,6 @@ fn main() {
             // one is repaired by fixing a parse error, the other by rewriting an
             // entry the fold cannot use, and a reader who confuses them repairs
             // the wrong thing.
-            let dropped_entries: usize = dropped.iter().map(|(_, g)| g.len()).sum();
             if skipped.is_empty() && dropped_entries == 0 {
                 // `emit`, not `println!`: this line is routinely piped
                 // (litmus:parked-blocks-visibility-shape does `check | grep -q`),
@@ -9455,6 +9798,107 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                     std::process::exit(1);
                 }
             }
+        }
+        // ORDER 2806-gfdp — a row FILED at in_progress is a claim, so it meets
+        // the same WIP limit set-field enforces (1367-2sbc). The plan-only
+        // lane and the gate pass the fragments a push ADDS; see wip_over_limit.
+        "wip-check-added" => {
+            let frag_dir = fragments::fragment_dir(&index);
+            let (cap, cap_source) = wip_limit_of(&index);
+            let mut added: Vec<(String, String, String)> = Vec::new(); // (pid, order, host)
+            for path in &args[1..] {
+                let Ok(text) = std::fs::read_to_string(path) else {
+                    eprintln!("could-not-run:wip-check-added:unreadable:{path}");
+                    std::process::exit(2);
+                };
+                let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+                    continue;
+                };
+                let Some(pkts) = doc.get("packets").and_then(|v| v.as_sequence()) else {
+                    continue;
+                };
+                for pk in pkts {
+                    if pk.get("status").and_then(|v| v.as_str()) != Some("in_progress") {
+                        continue;
+                    }
+                    let Some(pid) = pk.get("packet_id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let order = pk
+                        .get("order")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(pid)
+                        .to_string();
+                    // The claiming host: the fold's own lease (as set-field reads it), else
+                    // the row's own `claimed` event, else nothing to count against.
+                    let host = ledger
+                        .status_lease_of(pid)
+                        .map(|(h, _)| h.to_string())
+                        .or_else(|| {
+                            pk.get("events")
+                                .and_then(|e| e.as_sequence())
+                                .and_then(|ev| {
+                                    ev.iter().rev().find_map(|e| {
+                                        (e.get("type").and_then(|t| t.as_str()) == Some("claimed"))
+                                            .then(|| {
+                                                e.get("host")
+                                                    .and_then(|h| h.as_str())
+                                                    .map(str::to_string)
+                                            })
+                                            .flatten()
+                                    })
+                                })
+                        });
+                    if let Some(h) = host
+                        && claim_story_of(&ledger, &frag_dir, pid).is_none()
+                        && pk.get("story").is_none()
+                    {
+                        added.push((pid.to_string(), order, h));
+                    }
+                }
+            }
+            let added_pids: std::collections::BTreeSet<&str> =
+                added.iter().map(|a| a.0.as_str()).collect();
+            let mut held: std::collections::BTreeMap<String, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for p in &ledger.packets {
+                let Some(pid) = str_field(p, "packet_id") else {
+                    continue;
+                };
+                if added_pids.contains(pid) || str_field(p, "status") != Some("in_progress") {
+                    continue;
+                }
+                let Some((h, _)) = ledger.status_lease_of(pid) else {
+                    continue;
+                };
+                if claim_story_of(&ledger, &frag_dir, pid).is_some() {
+                    continue;
+                }
+                held.entry(h.to_string())
+                    .or_default()
+                    .push(str_field(p, "order").unwrap_or(pid).to_string());
+            }
+            let refusals = wip_over_limit(&held, &added, cap);
+            if refusals.is_empty() {
+                println!(
+                    "ok:wip-check-added:{} added in_progress row(s) within the limit {cap}",
+                    added.len()
+                );
+                return;
+            }
+            for (host, n, orders) in &refusals {
+                println!(
+                    "refused:wip-check-added:wip-limit:{n}/{cap} — {host} would hold {n} in_progress packet(s) outside a story: {} (2806-gfdp; the limit is {cap}, from {cap_source}).",
+                    orders.join(", ")
+                );
+            }
+            eprintln!(
+                "  why: a row filed directly at in_progress is a claim, and set-field refuses a claim past the WIP limit (1367-2sbc)"
+            );
+            eprintln!(
+                "  remedy: file the row at ready and claim it with set-field once a held packet is terminal or released (set-field --over-wip \"<why>\" records an override)"
+            );
+            std::process::exit(1);
         }
         "status" => {
             let Some(reference) = args.get(1) else {
@@ -10879,6 +11323,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 "--value-file",
                 "--story",
                 "--over-wip",
+                "--agent",
             ];
             const BOOL_FLAGS: &[&str] = &["--append", "--replace", "--backfill"];
 
@@ -10902,7 +11347,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                                  \n\
                                  set-field accepts:\n\
                                    with a value: --ts --host --reason --evidence --reopen-evidence --value-file\n\
-                                                 --story --over-wip\n\
+                                                 --story --over-wip --agent\n\
                                    on their own: --append --replace --backfill\n\
                                  \n\
                                  For long prose use --value-file <path>, so no shell ever sees the text."
@@ -10927,6 +11372,13 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             // this reason; set-field offering only a positional <value> is what
             // pushed long-form writes through shell quoting in the first place,
             // and a long-form field is where a mangled value does the most harm.
+            // ORDER 2525-prow: optional, and held to append-event's grammar.
+            let agent = args.iter().any(|a| a == "--agent").then(|| {
+                writer_agent_from(flagged("--agent"), None).unwrap_or_else(|msg| {
+                    eprintln!("{msg}");
+                    std::process::exit(2);
+                })
+            });
             let value_file = flagged("--value-file");
             if let Some(ref vf) = value_file {
                 if positional.len() > 2 {
@@ -11379,6 +11831,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
                 body.push_str(&format!("      ts: \"{ts}\"\n"));
                 body.push_str(&format!("      host: {host}\n"));
                 body.push_str(&format!("      summary: {}", prose_block_scalar(&note, 8)));
+                let body = fragments::with_agent(&body, agent.as_deref());
                 if let Err(e) = std::fs::write(&path, body) {
                     eprintln!("error: write {}: {e}", path.display());
                     std::process::exit(1);
@@ -11675,6 +12128,7 @@ If this test is THIS packet's deliverable, do not delete the pin (977-448j then 
             }
             let body =
                 fragments::set_field_fragment_body(&pid, &field, &value, &ts, &host, &event_blocks);
+            let body = fragments::with_agent(&body, agent.as_deref());
             let body = match claim_story {
                 Some(ref st) => fragments::with_claim_story(&body, st),
                 None => body,
@@ -12837,7 +13291,7 @@ mod tests {
     }
 
     /// The fleet spells one role three ways — packets hyphenate,
-    /// host-capability-probe.sh underscores, the skill passes a bare platform.
+    /// host-capability-probe.lua underscores, the skill passes a bare platform.
     /// Agreement must be deliberate rather than a coincidence of substring
     /// matching.
     #[test]

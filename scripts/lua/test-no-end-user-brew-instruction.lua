@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:956-llei, order:1593-t8xx
 -- @env TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -23,7 +24,7 @@
 --
 -- Usage: TILLANDSIAS_PLAN_BIN=<bin> tillandsias-plan script run scripts/lua/test-no-end-user-brew-instruction.lua
 
-local PLAN = env.get("TILLANDSIAS_SCRIPT_RUNNER_BIN") or env.get("TILLANDSIAS_PLAN_BIN") or ""
+local PLAN = require("common.fixture").plan_binary()
 if PLAN == "" then
     verdict.emit("skip:no-end-user-brew-instruction-fixture:no-script-runner — set TILLANDSIAS_PLAN_BIN to a tillandsias-plan with `script run`", 0)
 end
@@ -44,8 +45,10 @@ local function guard(files, repo_root)
     return text.trim(r.stdout or ""), (r.status == "exited" and r.code or -1)
 end
 
-local o, rc = guard({ "scripts/tray-diagnose.sh", "scripts/diagnose-macos-provision.sh" })
-if rc == 0 and o == "ok:no-end-user-brew-instruction:2" then ok("current tree passes: " .. o)
+-- The shipped end-user scripts (2758-8dkc: diagnose-macos-provision.sh retired,
+-- the release-asset installers took its place in the population).
+local o, rc = guard({ "scripts/tray-diagnose.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/uninstall.sh", "scripts/verify.sh" })
+if rc == 0 and o == "ok:no-end-user-brew-instruction:5" then ok("current tree passes: " .. o)
 else bad("current tree passes (rc=" .. rc .. ": " .. o .. ")") end
 
 local base = fs.read("scripts/tray-diagnose.sh")

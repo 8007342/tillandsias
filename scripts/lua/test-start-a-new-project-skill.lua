@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:1705-bgen, order:2300-6m9m, spec:project-bootstrap-readme
 --
@@ -36,7 +37,9 @@ local links = prof.code == 0
 for _, d in ipairs{ ".claude", ".codex", ".config/opencode" } do
     links = links and proc.run{ argv = { "test", "-L", S.abs .. "/home/" .. d .. "/skills/start-a-new-project" }, timeout_ms = 10000 }.code == 0
 end
-T:arm("2 a forge on any project links it for Claude Code, Codex and OpenCode", links, "rc=" .. tostring(prof.code))
+if not fixture.makes_links() then
+    out.line("skip: 2 this host makes no symlinks (Windows)")
+else T:arm("2 a forge on any project links it for Claude Code, Codex and OpenCode", links, "rc=" .. tostring(prof.code)) end
 
 -- a PATH with no openspec CLI: only the tools the scaffold needs
 fs.mkdir(S.rel .. "/bin")

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
 -- @trace order:2720-b9aj, spec:default-image, spec:forge-environment-discoverability
 --

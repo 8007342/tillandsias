@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-ondemand-options-flag-is-turned-on-or-removed-by-its-deadline
+    field: status
+    value: completed
+    ts: "2026-12-20T23:50:58Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261220t235057z
+
+events:
+  - packet_id: the-ondemand-options-flag-is-turned-on-or-removed-by-its-deadline
+    event:
+      type: completed
+      ts: "2026-12-20T23:50:58Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261220t235057z
+      summary: |-
+        status 'completed' with evidence_refs: work/3020-2es6 default-on commit; arm 12 DEFAULT-ON
+  - packet_id: the-ondemand-options-flag-is-turned-on-or-removed-by-its-deadline
+    event:
+      type: note
+      ts: "2026-12-20T23:50:58Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261220t235057z
+      summary: |-
+        operator decided in the lenovinha session 2026-12-20: on by default now

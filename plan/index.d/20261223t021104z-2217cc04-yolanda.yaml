@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: the-puck-studio-edits-the-sites-own-puck-config-and-saves-one-commit-per-click
+    event:
+      type: note
+      ts: "2026-12-23T02:11:04Z"
+      agent_id: windows-yolanda-claude-20261223t021104z
+      host: yolanda
+      summary: |-
+        Status check: #1160 is a draft on work/2110-pk4s and stays a draft on the operator's word; the queue is not meant to land it. Blocker: the operator's go-ahead on the Puck studio.

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-forge-embed-endpoint-probe-resolves-to-the-lemonade-relay-not-ollama-11434
+    field: status
+    value: completed
+    ts: "2026-12-19T07:09:06Z"
+    host: windows
+
+events:
+  - packet_id: the-forge-embed-endpoint-probe-resolves-to-the-lemonade-relay-not-ollama-11434
+    event:
+      type: completed
+      ts: "2026-12-19T07:09:06Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: b5d4c96bc test-embed-endpoint-derivation.lua ok:embed-endpoint-derivation:14 arms
+  - packet_id: the-forge-embed-endpoint-probe-resolves-to-the-lemonade-relay-not-ollama-11434
+    event:
+      type: note
+      ts: "2026-12-19T07:09:06Z"
+      host: windows
+      summary: |-
+        Live on doris 2026-12-19: the forge lifecycle log names http://localhost:13305/api/v1 on the embed-endpoint and embed-pair lines. The first probe said unreachable, seconds before the forwarder answered; the embed pair was then ok.

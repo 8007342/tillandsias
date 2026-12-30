@@ -14,4 +14,4 @@ STEP_SECOND_REGIME="tlatoanis-macbook-air 2026-12-07 darwin ok:forge-swap-servic
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/forge-swap/** scripts/install-forge-swap-service.sh scripts/plan-binary-probe.sh scripts/lua/test-forge-swap-service.lua"
+STEP_READS="scripts/forge-swap/** crates/tillandsias-headless/src/swap_cmd.rs scripts/plan-binary-probe.sh scripts/lua/test-forge-swap-service.lua"

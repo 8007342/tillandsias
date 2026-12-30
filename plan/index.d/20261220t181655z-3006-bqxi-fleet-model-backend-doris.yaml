@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-model-backend-on-another-fleet-host-serves-the-lean-forge
+    order: 3006-bqxi
+    status: ready
+    kind: design
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [router, inference, fleet]
+    related: [2491-flet, 2999-w5cj, 1506-32k5, 2541-fprf]
+    owned_files: [openspec/changes/transparent-model-backends/design.md]
+    title: "a forge can use a model on another fleet host: doris serves Qwen4 to the Lean forge on macuahuitl"
+    context: |
+      On 2026-12-20 the operator approved sharing resources with the Lean forge and asked doris to work out the serving
+      with macuahuitl, between authenticated hosts. The design extends transparent-model-backends: the two routing
+      containers hold a link authenticated by pinned host keys, both dial out to a relay in the operator's Cloudflare account, and doris's Lemonade stays on loopback.
+    next_action: "The operator reads the draft PR and decides on the two open points in its Cloudflare section, and creates the relay Worker once. Then tasks 6.2 to 6.10 in the change."
+    exit_criteria:
+      - "the operator's decision on the design is recorded on this row"
+      - "a fixture shows that a host with no landed key is refused before any request byte is read"
+      - "a fixture shows that cancelling a turn stops the generation on the serving host"
+      - "one Lean proof turn on macuahuitl is answered by doris, with the peer, tokens and time recorded"
+    verifiable_closure: "litmus:fleet-model-backend"
+    notes: |
+      size: L
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T18:16:55Z", host: doris, summary: "filed on the operator's request, with the coordinator"}

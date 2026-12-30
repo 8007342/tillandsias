@@ -110,6 +110,12 @@ fn process_root() -> Option<PathBuf> {
     caller_root()
 }
 
+/// A path as a JSON string, quotes included. 2974-q53a: `C:\Users` pasted raw is not JSON, so
+/// no reader could parse a record written on Windows.
+fn json_string(s: &str) -> String {
+    serde_json::Value::from(s).to_string()
+}
+
 /// `metrics_root_fields <path>` from scripts/metrics-log-path.sh (1299-s2sv):
 /// where a record was written from, as a pre-rendered JSON fragment.
 pub(crate) fn root_fields(log: &Path) -> String {
@@ -123,10 +129,10 @@ pub(crate) fn root_fields(log: &Path) -> String {
         p = format!("/tmp/{rest}");
     }
     if let Some(i) = p.find("/.cache/metrics/") {
-        return format!(",\"root\":\"{}\"", &p[..i]);
+        return format!(",\"root\":{}", json_string(&p[..i]));
     }
     let of_process = || match process_root() {
-        Some(r) if is_checkout(&r) => format!(",\"root\":\"{}\"", r.display()),
+        Some(r) if is_checkout(&r) => format!(",\"root\":{}", json_string(&r.to_string_lossy())),
         _ => String::new(),
     };
     if let Some(rest) = p.strip_prefix("/tmp/") {
@@ -137,17 +143,17 @@ pub(crate) fn root_fields(log: &Path) -> String {
             None => ",\"root_unusable\":\"\",\"fallback_reason\":\"no-candidate-root\"".to_string(),
             Some(c) if !is_checkout(&c) => {
                 format!(
-                    ",\"root_unusable\":\"{}\",\"fallback_reason\":\"not-a-checkout\"",
-                    c.display()
+                    ",\"root_unusable\":{},\"fallback_reason\":\"not-a-checkout\"",
+                    json_string(&c.to_string_lossy())
                 )
             }
             Some(c) if std::fs::create_dir_all(c.join(".cache/metrics")).is_err() => format!(
-                ",\"root_unusable\":\"{}\",\"fallback_reason\":\"cache-dir-not-creatable\"",
-                c.display()
+                ",\"root_unusable\":{},\"fallback_reason\":\"cache-dir-not-creatable\"",
+                json_string(&c.to_string_lossy())
             ),
             Some(c) => format!(
-                ",\"root_unusable\":\"{}\",\"fallback_reason\":\"resolved-elsewhere-then-usable\"",
-                c.display()
+                ",\"root_unusable\":{},\"fallback_reason\":\"resolved-elsewhere-then-usable\"",
+                json_string(&c.to_string_lossy())
             ),
         };
     }
@@ -284,7 +290,8 @@ fn timing_batch() {
             strip(col(4))
         };
         let mut extra = String::new();
-        if matches!(col(5), "pass" | "fail" | "skip") {
+        // 2860-994d: `advisory` is its own status, never folded into pass.
+        if matches!(col(5), "pass" | "fail" | "skip" | "advisory") {
             extra += &format!(",\"status\":\"{}\"", col(5));
         }
         if is_digits(col(6)) {
@@ -312,6 +319,27 @@ fn timing_batch() {
         }
         if is_digits(col(11)) {
             extra += &format!(",\"wall_ms\":{}", col(11));
+        }
+        // 2860-994d: the steps that asserted and held, \x1f-joined; `-` is
+        // the runner's "none". Absent column = an older producer, no field.
+        if !col(12).is_empty() {
+            let names: Vec<String> = if col(12) == "-" {
+                Vec::new()
+            } else {
+                col(12)
+                    .split('\u{1f}')
+                    .filter(|n| !n.is_empty())
+                    .map(|n| {
+                        n.chars()
+                            .map(|c| if c.is_control() { '_' } else { c })
+                            .collect()
+                    })
+                    .collect()
+            };
+            extra += &format!(
+                ",\"passed_steps\":{}",
+                serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string())
+            );
         }
         extra += &runf;
         out += &format!(
@@ -535,6 +563,15 @@ mod tests {
             }
         }
         assert_eq!(got, fb.path().join("tillandsias-timing.jsonl"));
+    }
+
+    /// 2974-q53a.
+    #[test]
+    fn a_root_with_backslashes_is_valid_json() {
+        let log = Path::new(r"C:\Users\a b\repo/.cache/metrics/timing.jsonl");
+        let rec = format!("{{\"ts\":\"x\"{}}}", root_fields(log));
+        let v: serde_json::Value = serde_json::from_str(&rec).expect(&rec);
+        assert_eq!(v["root"], r"C:\Users\a b\repo");
     }
 
     #[test]

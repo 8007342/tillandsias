@@ -36,6 +36,64 @@ pub(crate) fn parse_meminfo(body: &str) -> Option<(u64, u64)> {
     Some((kib("MemTotal")? / 1024, kib("MemAvailable")? / 1024))
 }
 
+/// ORDER 2843-w5bq: darwin has no `/proc/meminfo`. Build the same two lines
+/// from `sysctl -n hw.memsize` (bytes) and `vm_stat` (pages), so
+/// [`parse_meminfo`] and everything after it is unchanged. Available is
+/// free + inactive + speculative pages: what macOS can hand out without
+/// swapping (wired, active and compressed are not). None when either input
+/// does not parse.
+pub(crate) fn darwin_meminfo(memsize: &str, vm_stat: &str) -> Option<String> {
+    let total = memsize.trim().parse::<u64>().ok().filter(|b| *b > 0)?;
+    let page = vm_stat
+        .lines()
+        .next()?
+        .split("page size of ")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()
+        .filter(|p| *p > 0)?;
+    let pages = |key: &str| -> Option<u64> {
+        vm_stat
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .and_then(|v| v.trim().trim_end_matches('.').parse::<u64>().ok())
+    };
+    let avail =
+        (pages("Pages free")? + pages("Pages inactive")? + pages("Pages speculative")?) * page;
+    Some(format!(
+        "MemTotal: {} kB\nMemAvailable: {} kB\n",
+        total / 1024,
+        avail.min(total) / 1024
+    ))
+}
+
+/// This side's memory as `/proc/meminfo` text: the file on Linux, the
+/// [`darwin_meminfo`] synthesis on macOS, empty when neither answers.
+fn read_meminfo_text() -> String {
+    if let Ok(body) = std::fs::read_to_string("/proc/meminfo") {
+        return body;
+    }
+    if cfg!(target_os = "macos") {
+        let run = |cmd: &str, args: &[&str]| {
+            std::process::Command::new(cmd)
+                .args(args)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        if let (Some(m), Some(v)) = (
+            run("/usr/sbin/sysctl", &["-n", "hw.memsize"]),
+            run("/usr/bin/vm_stat", &[]),
+        ) {
+            return darwin_meminfo(&m, &v).unwrap_or_default();
+        }
+    }
+    String::new()
+}
+
 /// One free-MiB figure per line of `nvidia-smi --query-gpu=memory.free
 /// --format=csv,noheader,nounits`, in device order.
 pub(crate) fn parse_nvidia_free(body: &str) -> Vec<u64> {
@@ -209,13 +267,64 @@ pub(crate) fn report_with(
     inventory: &crate::experts_inventory::HostInventory,
 ) -> (serde_json::Value, bool) {
     let probe = MeasuredProbe { cache, versions };
-    let probe_section = crate::experts_probe_host::report_section(cache, versions);
-    match derive(
+    let plan = derive(
         m,
-        &default_catalog(),
+        &inventory.catalog(cache),
         &probe,
         inventory as &dyn ModelInventory,
-    ) {
+    );
+    report_of(m, cache, versions, inventory, plan)
+}
+
+/// 2845-fkc3: the report of what launch would pick: [`derive_steady`] over
+/// the saved plan memory, READ-ONLY (the memory is never written here), with
+/// each role marked kept, admitted or stepped-down against the saved plan,
+/// and any upgrade still waiting out its dwell.
+pub(crate) fn report_steady(
+    m: &Measurement,
+    cache: &ProbeCache,
+    versions: &BTreeMap<String, DeviceVersions>,
+    inventory: &crate::experts_inventory::HostInventory,
+    prev: &tillandsias_core::experts_rungs::PlanMemory,
+    now: u64,
+) -> (serde_json::Value, bool) {
+    use tillandsias_core::experts_rungs::{Pick, derive_steady, role_changes, room_margin_mib};
+    let probe = MeasuredProbe { cache, versions };
+    let cat = inventory.catalog(cache);
+    let r = derive_steady(m, &cat, &probe, inventory as &dyn ModelInventory, prev, now);
+    let steady = r.as_ref().ok().map(|(p, mem)| {
+        let roles: serde_json::Map<String, serde_json::Value> =
+            role_changes(&cat, prev, &Pick::of(p))
+                .iter()
+                .map(|(role, c)| (role.to_string(), c.token().into()))
+                .collect();
+        serde_json::json!({
+            "roles": roles,
+            "room_margin_mib": room_margin_mib(m),
+            "pending_upgrade": mem.candidate,
+            "pending_since": mem.first_fit_at,
+            "memory_written": false,
+        })
+    });
+    let (mut v, ok) = report_of(m, cache, versions, inventory, r.map(|(p, _)| p));
+    if let Some(s) = steady {
+        v["steady"] = s;
+    }
+    (v, ok)
+}
+
+fn report_of(
+    m: &Measurement,
+    cache: &ProbeCache,
+    versions: &BTreeMap<String, DeviceVersions>,
+    inventory: &crate::experts_inventory::HostInventory,
+    plan: Result<
+        tillandsias_core::experts_rungs::Plan,
+        tillandsias_core::experts_rungs::MeasurementRefusal,
+    >,
+) -> (serde_json::Value, bool) {
+    let probe_section = crate::experts_probe_host::report_section(cache, versions);
+    match plan {
         Ok(p) => (
             serde_json::json!({
                 "status_line": p.status_line(),
@@ -242,24 +351,30 @@ pub(crate) fn report_with(
 /// not be read.
 pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String>), i32> {
     let doc = crate::accel_probe::load_or_probe(tier);
-    let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let meminfo = read_meminfo_text();
     let nvidia = std::process::Command::new("nvidia-smi")
         .args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
         .output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-    let health = crate::lemonade_host::http_call(
-        crate::lemonade_host::PROBE_HOST,
-        crate::lemonade_host::PROBE_PORT,
+    // 2977-45dt: the host port, else inside the inference container.
+    let health = match crate::lemonade_host::lemonade_call(
         "GET",
         "/api/v1/health",
         None,
         std::time::Duration::from_secs(5),
-    )
-    .ok()
-    .filter(|(c, _)| *c == 200)
-    .map(|(_, b)| b);
+    ) {
+        Ok((200, b)) => Some(b),
+        Ok((c, _)) => {
+            eprintln!("unreachable:experts-plan:lemonade:http-{c}");
+            None
+        }
+        Err(e) => {
+            eprintln!("unreachable:experts-plan:lemonade:{e}");
+            None
+        }
+    };
     let readings = Readings {
         doc: &doc,
         meminfo: &meminfo,
@@ -272,10 +387,19 @@ pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String
         Some(m) => Ok((m, health)),
         None => {
             eprintln!(
-                "blocked:experts-plan:no-memory-reading (/proc/meminfo unreadable on this side)"
+                "blocked:experts-plan:no-memory-reading (neither /proc/meminfo nor sysctl+vm_stat answered on this side)"
             );
             Err(2)
         }
+    }
+}
+
+/// 2977-45dt: a Lemonade that did not answer is NOT one with nothing loaded.
+/// The report's `loaded` becomes `"unreachable"` and `lemonade` says why to look.
+pub(crate) fn mark_unread_lemonade(v: &mut serde_json::Value, health_read: bool) {
+    v["lemonade"] = serde_json::json!(if health_read { "read" } else { "unreachable" });
+    if !health_read && let Some(m) = v.get_mut("measurement").and_then(|m| m.as_object_mut()) {
+        m.insert("loaded".into(), serde_json::json!("unreachable"));
     }
 }
 
@@ -290,7 +414,16 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
     let cache = crate::experts_probe_host::load_cache();
     let versions = crate::experts_probe_host::versions_now(&m, health.as_deref());
     let inventory = crate::experts_inventory::read_host_inventory();
-    let (v, ok) = report_with(&m, &cache, &versions, &inventory);
+    // 2845-fkc3: what launch would pick, read-only over the saved memory.
+    let prev = crate::experts_probe_host::load_plan_memory();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (mut v, ok) = report_steady(&m, &cache, &versions, &inventory, &prev, now);
+    mark_unread_lemonade(&mut v, health.is_some());
+    // 2656-qc8s: whether the N (Intel NPU, OpenVINO) placement row applies.
+    v["npu_placement"] = crate::npu_placement::host_report();
     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     if ok {
         0
@@ -305,6 +438,19 @@ pub(crate) fn run_cli(tier: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 2977-45dt: an unreachable Lemonade never reads as nothing loaded.
+    #[test]
+    fn an_unreachable_lemonade_is_reported_unreachable_not_empty() {
+        let mut v = serde_json::json!({"measurement": {"loaded": []}});
+        mark_unread_lemonade(&mut v, false);
+        assert_eq!(v["measurement"]["loaded"], serde_json::json!("unreachable"));
+        assert_eq!(v["lemonade"], serde_json::json!("unreachable"));
+        let mut r = serde_json::json!({"measurement": {"loaded": []}});
+        mark_unread_lemonade(&mut r, true);
+        assert_eq!(r["measurement"]["loaded"], serde_json::json!([]));
+        assert_eq!(r["lemonade"], serde_json::json!("read"));
+    }
     use crate::accel_probe::{DeviceRecord, HostInfo};
 
     fn device(
@@ -362,6 +508,28 @@ mod tests {
 
     const MEMINFO_13G: &str =
         "MemTotal:       13631488 kB\nMemFree:  1000 kB\nMemAvailable:    9728000 kB\n";
+
+    /// 2843-w5bq: captured text from a 16 GiB M-series Mac (2026-12-12).
+    const VM_STAT_16G: &str = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                   388111.\nPages active:                                 134849.\nPages inactive:                               195071.\nPages speculative:                              1772.\nPages throttled:                                   0.\nPages wired down:                             174247.\n";
+
+    #[test]
+    fn darwin_meminfo_is_meminfo_shaped_and_parses() {
+        let text = darwin_meminfo("17179869184\n", VM_STAT_16G).expect("parses");
+        // (388111 + 195071 + 1772) * 16384 bytes = 9139 MiB available
+        assert_eq!(parse_meminfo(&text), Some((16384, 9139)));
+        assert_eq!(darwin_meminfo("", VM_STAT_16G), None);
+        assert_eq!(darwin_meminfo("17179869184", "no header\n"), None);
+        let no_inactive = VM_STAT_16G.replace("Pages inactive", "Pages gone");
+        assert_eq!(darwin_meminfo("17179869184", &no_inactive), None);
+    }
+
+    /// Runs only on a Mac: the live readers answer and the planner gets RAM.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_reads_real_memory() {
+        let (total, avail) = parse_meminfo(&read_meminfo_text()).expect("darwin memory");
+        assert!(total >= 1024 && avail <= total, "{total} {avail}");
+    }
 
     #[test]
     fn meminfo_and_nvidia_parse() {
