@@ -138,6 +138,7 @@ Bare metal (all three OSes):
    resolution you already made instead of asking for it again, and the checker
    prints `todo:join-the-fleet:rerere:git config rerere.enabled true` until it
    is set. All regimes, including forges.
+9. **Scratch inside the checkout** (2980-8nsj): keep worktrees and temp files under `target/scratch/<order>/`; the checker notes any worktree outside it and never deletes it.
 
 In a forge:
 
@@ -307,7 +308,7 @@ there.
      check-jq-callsite-ratchet, preflight-fixtures-default-target and
      check-issue-citation-convention, `cargo fmt --check`, the touched
      fixtures, the touched crates' tests and the SCOPED covering litmus
-     (`litmus-covering-specs.sh --relay-scope`, 1437-yfuh), and prints
+     (`litmus-covering-specs.lua --relay-scope`, 1437-yfuh), and prints
      ONE verdict line on stdout with per-item lines on stderr. Canonical:
      `methodology/multi-host-development.yaml` →
      `pull_merge_cadence.relay_preflight`.

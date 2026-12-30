@@ -22,6 +22,8 @@
 
 pub(crate) const HOST_ID_ENV: &str = "TILLANDSIAS_HOST_ID";
 pub(crate) const HOST_OS_ENV: &str = "TILLANDSIAS_HOST_OS";
+/// The curated-metrics opt-in, read by the guest's forge launcher.
+const CURATED_METRICS_ENV: &str = "TILLANDSIAS_CURATED_METRICS";
 const HOST_OS: &str = "windows";
 
 /// The fleet's short host name (808-43mw): domain stripped, lowercased, and
@@ -63,9 +65,19 @@ fn pairs_from(name: Option<String>) -> Vec<(String, String)> {
 /// The env pairs every guest lane launch carries: the OS always, the name when
 /// one resolved.
 pub(crate) fn env_pairs() -> Vec<(String, String)> {
-    pairs_from(resolve_name(std::env::var(HOST_ID_ENV).ok(), || {
+    let mut pairs = pairs_from(resolve_name(std::env::var(HOST_ID_ENV).ok(), || {
         std::env::var("COMPUTERNAME").ok()
-    }))
+    }));
+    pairs.extend(curated_metrics_pair(
+        std::env::var(CURATED_METRICS_ENV).ok().as_deref(),
+    ));
+    pairs
+}
+
+/// Curated metrics in a Windows guest (2703-fjbp's opt-in): the pair a lane
+/// launch carries only when the tray's own environment says exactly 1.
+fn curated_metrics_pair(value: Option<&str>) -> Option<(String, String)> {
+    (value == Some("1")).then(|| (CURATED_METRICS_ENV.to_string(), "1".to_string()))
 }
 
 /// `in_vm_argv` run under `/usr/bin/env K=V ...`, so the guest launcher that
@@ -115,6 +127,26 @@ mod tests {
         assert_eq!(
             resolve_name(Some("  ".into()), || Some("ESME".into())).as_deref(),
             Some("esme")
+        );
+    }
+
+    #[test]
+    fn the_curated_metrics_opt_in_is_carried_only_when_it_is_exactly_1() {
+        for off in [None, Some(""), Some("0"), Some("yes"), Some("1; reboot")] {
+            assert_eq!(curated_metrics_pair(off), None, "{off:?}");
+        }
+        let pair = curated_metrics_pair(Some("1")).expect("opted in");
+        assert_eq!(
+            unit_env_lines(std::slice::from_ref(&pair)),
+            "Environment=TILLANDSIAS_CURATED_METRICS=1\n"
+        );
+        assert_eq!(
+            with_env_prefix(&[pair], vec!["tillandsias-headless".into()]),
+            [
+                "/usr/bin/env",
+                "TILLANDSIAS_CURATED_METRICS=1",
+                "tillandsias-headless"
+            ]
         );
     }
 

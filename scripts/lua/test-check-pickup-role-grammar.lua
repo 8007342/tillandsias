@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:ci-release, order:632-retq, order:635-qpx8
 -- @env PATH HOME
 -- inputs: scripts/lua/check-pickup-role-grammar.lua plan/index.yaml plan/index.d/ lib/lua/common/

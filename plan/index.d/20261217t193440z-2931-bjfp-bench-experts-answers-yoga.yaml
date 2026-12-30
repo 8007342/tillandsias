@@ -1,0 +1,22 @@
+packets:
+  - packet_id: linux-npu-small-model-experts-answers-evidence
+    order: 2931-bjfp
+    title: "Measure small models answering project questions on the Linux NPU, with and without Local Experts excerpts"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - scripts/lua/bench-experts-answers.lua
+      - plan/evidence/linux-npu-experts-yoga-2026-12-17
+    unscoreable: "evidence"
+    context: |
+      Data for orders 481, 543 and 546 and for a linux-small-npu profile. Fifteen
+      answerable questions and three with no answer, every model reading the same frozen
+      excerpts. qwen3.5 2b on the NPU is the default candidate (coordinator, 2026-12-17).
+      Still unmeasured: embedder placement, router agreement, tool-call validity, and a
+      forge session end to end.
+    exit_criteria:
+      - "the questions, the frozen excerpts, every answer and the bench script are on trunk"
+      - "the write-up states its limits and what was not measured"

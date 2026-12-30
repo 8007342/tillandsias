@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:823-u5zf, order:1625-n3t3
 -- @env TILLANDSIAS_WT_REPARSE_SCAN_ROOT
 -- @read-env TILLANDSIAS_WT_REPARSE_SCAN_ROOT

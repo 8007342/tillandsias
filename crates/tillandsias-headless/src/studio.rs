@@ -410,9 +410,10 @@ pub(crate) trait LaneLauncher: Send + Sync {
     /// Launch `studio` for `project` from `remote`, detached. `Ok(false)`
     /// when one this tray launched is still running: nothing new starts.
     fn launch(&self, project: &str, remote: &str, studio: &str) -> Result<bool, String>;
-    /// 2067-uc3k: the preview TLS listener's host port, when it exists; the
-    /// window is `https://studio.<label>.localhost:<it>/`.
-    fn tls_port(&self) -> Option<u16>;
+    /// 2067-uc3k: the preview TLS listener's host port; the window is
+    /// `https://studio.<label>.localhost:<it>/`. 2106-gj2w: brought up when
+    /// missing, else why it cannot be.
+    fn tls_port(&self, project: &str) -> Result<u16, String>;
     /// 2067-uc3k: open the operator's window on `url` through lane
     /// `(project, instance)`'s browser.open registry once the studio answers,
     /// with no user action. Returns at once; the wait runs detached.
@@ -621,8 +622,8 @@ impl LaneLauncher for TrayLauncher {
         Ok(true)
     }
 
-    fn tls_port(&self) -> Option<u16> {
-        crate::local_web_preview::tls_port().ok()
+    fn tls_port(&self, project: &str) -> Result<u16, String> {
+        crate::local_web_preview::ensure_tls_port(project)
     }
 
     fn open_window(&self, project: &str, instance: &str, studio: &str, url: &str) {
@@ -661,14 +662,14 @@ pub(crate) fn open_from_lane(
     let id = args["studio"].as_str().unwrap_or("");
     let lane = WebLane::studio(id)?;
     let remote = launcher.project_remote(project)?;
-    let started = launcher.launch(project, &remote, lane.studio_id())?;
     // 2067-uc3k: https on the preview TLS listener, the only scheme a
     // browser.open window loads; served only to the project's network.
-    let url = launcher
-        .tls_port()
-        .map(|port| crate::local_web_preview::studio_url_on(project, port));
-    if started && let Some(url) = &url {
-        launcher.open_window(project, instance, lane.studio_id(), url);
+    // 2106-gj2w: before the launch, so a studio with no window never starts.
+    let port = launcher.tls_port(project)?;
+    let url = crate::local_web_preview::studio_url_on(project, port);
+    let started = launcher.launch(project, &remote, lane.studio_id())?;
+    if started {
+        launcher.open_window(project, instance, lane.studio_id(), &url);
     }
     Ok(serde_json::json!({
         "studio": lane.studio_id(),

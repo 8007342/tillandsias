@@ -1,0 +1,25 @@
+packets:
+  - packet_id: port-hash-image-sources-to-lua
+    order: 2924-5j9m
+    title: "Port scripts/hash-image-sources.sh to Lua and refuse when git cannot list the sources"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/hash-image-sources.sh
+      - scripts/lua/hash-image-sources.lua
+      - lib/lua/common/image_sources.lua
+      - scripts/lua/test-hash-image-sources.lua
+    unscoreable: "fixture-scored"
+    context: |
+      The hash is an image's cache key and its canonical tag. Every git ls-files call
+      in the script ends in "|| true", so a git that fails reads as an empty list and
+      the answer is no-sources with exit 0, which build-image.sh then uses as the tag.
+      Reproduced on yoga 2026-12-17 with a corrupt index. A failed untracked-files
+      listing would hide an untracked source the same way.
+    exit_criteria:
+      - "the .sh is gone, build-image.sh and check-running-image-freshness.lua use the Lua, and every image in the tree hashes as before"
+      - "a git that cannot list the sources is refused, pinned by an arm"

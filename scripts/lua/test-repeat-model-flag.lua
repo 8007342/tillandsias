@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1437-m5yx, order:2302-pspt
 --
 -- test-repeat-model-flag.lua — the `claude)` arm of ./repeat passes --model and
@@ -21,6 +22,9 @@ local fixture = require "common.fixture"
 local T = fixture.new("repeat-model-flag")
 local ROOT = fixture.repo_root()
 local SH = fixture.posix_shell()
+-- ./repeat starts the agent through `tillandsias-policy run-in-pty`, which on Windows starts
+-- executables only: the stub script never runs there (os error 193).
+if SH ~= "bash" then T:skip("windows-runs-no-script-as-the-agent") end
 local W = T:scratch()
 local ARGV = W.abs .. "/argv.txt"
 

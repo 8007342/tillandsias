@@ -65,7 +65,7 @@ sites:
       not.
     evidence: "measured exit=4 with ok:clean-tree on 2026-08-13"
 
-  - step: scripts/meta-orchestration-worktree-guard.sh verify
+  - step: scripts/lua/worktree-boundary-guard.lua verify
     classification: rewritten
     absent_behaviour: |
       Was: an errno message about a missing directory, which read as a stale

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: should-an-experts-index-build-have-its-own-relay-lane
+    field: status
+    value: ready
+    ts: "2026-12-20T17:15:44Z"
+    host: doris
+
+events:
+  - packet_id: should-an-experts-index-build-have-its-own-relay-lane
+    event:
+      type: note
+      ts: "2026-12-20T17:15:44Z"
+      host: doris
+      summary: |-
+        Decided and built on work/2757-yndk, waits to land. A refused embedding was never lost silently, but three refusals in about 9 s stopped the build until the next forge start. Decision: the indexer stays inside the cap and waits; no own lane or wider cap, since the embedder gains nothing from concurrency.

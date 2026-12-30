@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: ca-mint-lock-test-judges-only-the-mint-s-own-podman-call
+    order: 3046-ef9j
+    title: "p1: tests::the_ca_mint_lock_is_not_held_across_podman fails in about half of full headless runs"
+    status: in_progress
+    kind: fix
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [2258-sr65]
+    unscoreable: "a test-only fix, verified by repeated full headless runs before and after"
+    verifiable_closure: "On today's code the full tillandsias-headless suite (tray,listen-vsock) fails this test in about half of runs and it passes alone. A recording stub showed the calls made with the lock held were `podman --version` from the test process: the tray's TrayService constructor checks podman availability without the podman seam lock, and TILLANDSIAS_PODMAN_BIN is process-wide, so tray tests call this test's stub while the mint holds the lock. After: the stub records each call's argv, the test requires the mint's own `inspect ... tillandsias-vault` call (its subject) and refuses only if THAT call ran with the lock held; 10 full runs green."
+    context: "Reported to macuahuitl-fedora while landing #2737; coordinator asked for it as p1 because it reddens gates."
+    exit_criteria:
+      - "Before: 10 full headless runs on today's code reproduce the failure at least once (measured)."
+      - "After: 10 full headless runs pass this test; a negative control that moves the vault inspect under the lock still fails it."
+    events:
+      - type: filed
+        ts: "2026-12-22T04:01:46Z"
+        host: yoga
+        summary: "Filed at the coordinator's request; cause found with a recording stub."

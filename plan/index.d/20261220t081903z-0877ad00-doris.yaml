@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: cheatsheets-say-use-angle-d3d11-is-windows-only-and-that-virtualization-framework-has-virtio-gpu-for-linux-guests-since-macos-13
+    field: status
+    value: completed
+    ts: "2026-12-20T08:19:03Z"
+    host: doris
+
+events:
+  - packet_id: cheatsheets-say-use-angle-d3d11-is-windows-only-and-that-virtualization-framework-has-virtio-gpu-for-linux-guests-since-macos-13
+    event:
+      type: completed
+      ts: "2026-12-20T08:19:03Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 3c789dc7f
+  - packet_id: cheatsheets-say-use-angle-d3d11-is-windows-only-and-that-virtualization-framework-has-virtio-gpu-for-linux-guests-since-macos-13
+    event:
+      type: note
+      ts: "2026-12-20T08:19:03Z"
+      host: doris
+      summary: |-
+        #2667 landed. Every remaining use-angle=d3d11 line says it is Windows-only, and the two copies of the macOS sheet are identical

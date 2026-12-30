@@ -1,0 +1,22 @@
+packets:
+  - packet_id: npu-device-nodes-reach-the-inference-container
+    order: 2932-v7kd
+    title: "Pass usable /dev/accel nodes to the inference container (slice of order 481)"
+    status: in_progress
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - crates/tillandsias-headless/src/engine_slots.rs
+      - crates/tillandsias-headless/src/main.rs
+      - images/inference/entrypoint.sh
+    unscoreable: "unit-tested"
+    context: |
+      Carries order 481 under an id the land queue accepts. The July rescope aimed at a
+      separate NPU container; since then Lemonade runs inside the inference container, so
+      the device goes there. The engine itself is order 543.
+    exit_criteria:
+      - "a /dev/accel node the user can open is passed with --device; none means no extra args; an unreadable one is named in the log and the launch continues"
+      - "--group-add keep-groups appears once when the GPU lane already added it (podman exits 125 on two)"
+      - "the node opens inside the real inference image on an XDNA2 host"

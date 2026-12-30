@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: exit-pause-host-hold-brings-its-own-pty
+    field: status
+    value: implemented
+    ts: "2026-12-24T11:55:43Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261224t115542z
+
+events:
+  - packet_id: exit-pause-host-hold-brings-its-own-pty
+    event:
+      type: progress
+      ts: "2026-12-24T11:55:43Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261224t115542z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 53f52f49f
+  - packet_id: exit-pause-host-hold-brings-its-own-pty
+    event:
+      type: note
+      ts: "2026-12-24T11:55:43Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261224t115542z
+      summary: |-
+        satisfied by 3068-2vf7 (#2776, 53f52f49f): relay-preflight runs the fixture in the builder toolbox, now with script(1); green on macuahuitl (298 ok incl. fixture:test-exit-pause-host-hold, sweep r2 2026-12-23). #2793 closed as a duplicate mechanism.

@@ -111,7 +111,7 @@ critical_path:
     # Lua since 2717-7v6d: the .sh's 33 checks plus a guard mutant (34).
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fragment-status-loss.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:fragment-status-loss-fixture:34 arms"
+    expected_behavior: "ok:fragment-status-loss-fixture:37 arms"
 
   # The batched read is a PERFORMANCE path and must never become a coverage
   # boundary: an unusable batch has to fall back, loudly, to per-packet lookups

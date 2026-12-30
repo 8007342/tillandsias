@@ -1,0 +1,27 @@
+#!/bin/bash
+# Live proof of the tillandsias-lean sibling (order 2959-c7x8): each step is one
+# container started the way toolchain_exec::build_exec_args starts it.
+set -u
+IMG=localhost/tillandsias-lean:probe
+P=http://lean-probe-proxy:3128
+run() { # cwd, then the program argv
+  local cwd=$1; shift
+  local s=$(date +%s.%N)
+  podman run --rm -i --network tillandsias-enclave --cap-drop=ALL --security-opt=no-new-privileges \
+    --security-opt=label=disable --userns=keep-id --pids-limit=1024 \
+    --mount type=volume,source=lp-src,target=/home/forge/src/demo,volume-subpath=demo \
+    --mount type=volume,source=lp-cache,target=/home/forge/.cache/tillandsias-project \
+    --mount type=volume,source=tillandsias-lean-cache-probe,target=/home/forge/.cache/tillandsias-lean \
+    --memory=16g \
+    --env ELAN_HOME=/home/forge/.cache/tillandsias-lean/elan \
+    --env MATHLIB_CACHE_DIR=/home/forge/.cache/tillandsias-lean/mathlib \
+    --env TILLANDSIAS_LEAN_LAKE_DIR=/home/forge/.cache/tillandsias-project/lean/lake \
+    --env TILLANDSIAS_LEAN_CACHE_CAP_GB=20 \
+    --env LEAN_MCP_DISABLED_TOOLS=lean_leansearch,lean_loogle,lean_leanfinder,lean_hammer_premise \
+    --env http_proxy=$P --env https_proxy=$P --env HTTP_PROXY=$P --env HTTPS_PROXY=$P \
+    --workdir "$cwd" $IMG tillandsias-lean "$@"
+  local rc=$?
+  echo "TIMING rc=$rc secs=$(echo "$(date +%s.%N) - $s" | bc) :: $*" >&2
+  return $rc
+}
+"$@"

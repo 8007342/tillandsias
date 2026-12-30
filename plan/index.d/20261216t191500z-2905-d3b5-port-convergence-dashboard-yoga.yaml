@@ -1,0 +1,24 @@
+packets:
+  - packet_id: port-convergence-dashboard-to-lua
+    order: 2905-d3b5
+    title: "Port scripts/update-convergence-dashboard.sh to Lua"
+    status: in_progress
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/update-convergence-dashboard.sh
+      - scripts/lua/update-convergence-dashboard.lua
+      - scripts/lua/test-convergence-dashboard.lua
+      - scripts/lua/test-convergence-dashboard-locale.lua
+    verifiable_closure: "litmus:observability-convergence-shape"
+    context: >-
+      585 lines of bash that run jq three times per signature record and hand-build
+      JSON in a heredoc. It is the largest reporter left in shell outside the
+      bootstrap allowlist: 10 jq call sites and 32 pipe sites on the floors.
+    exit_criteria:
+      - "The same signature log gives the same markdown and the same JSON values as the shell script, compared side by side."
+      - "A line of the log that is not a JSON record ends in a refusal naming the line, and replaces no output."
+      - "Every caller runs the Lua script, and the shell script and its floor lines are gone."

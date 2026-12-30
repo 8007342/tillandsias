@@ -1203,6 +1203,15 @@ pub(crate) fn tls_port() -> Result<u16, String> {
         .ok_or_else(|| "router_not_ready: TLS listener unavailable".into())
 }
 
+/// ORDER 2106-gj2w: the preview TLS port, with the listener brought up when
+/// nothing has published through it yet, or the reason it cannot be.
+pub(crate) fn ensure_tls_port(project: &str) -> Result<u16, String> {
+    tls_port().or_else(|_| {
+        ensure_router(project, false)?;
+        tls_port()
+    })
+}
+
 fn url(project: &str) -> Result<String, String> {
     Ok(format!(
         "https://www.{}.localhost:{}",
@@ -3889,6 +3898,21 @@ mod tests {
         with_stub("exit 0", |log| {
             let stray = std::thread::spawn(|| inspect("tillandsias-proj-web"));
             assert!(stray.join().unwrap().is_err(), "refused, not absent");
+            // 2745-sgj7: the Vault checks other tests make on the side. Their
+            // `inspect ... tillandsias-vault` landed in this log, rarely, in a
+            // full parallel run.
+            let stray = std::thread::spawn(|| {
+                use crate::vault_bootstrap::{container_running, container_running_answer};
+                (
+                    container_running("tillandsias-vault"),
+                    container_running_answer("tillandsias-vault"),
+                )
+            });
+            assert_eq!(
+                stray.join().unwrap(),
+                (false, None),
+                "not asked, so no answer"
+            );
             assert_eq!(
                 std::fs::read_to_string(log).unwrap_or_default(),
                 "",

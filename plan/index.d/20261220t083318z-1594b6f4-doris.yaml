@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: policy-router-module-has-no-caller
+    field: next_action
+    value: 'router owner (memo) and coordinator decide: retire or build. Traced by doris 2026-12-20: f7bf881bc added the module for order 484, now obsoleted, and it never had a caller. The live router is opencode-router.mjs with local-models-roles.json. Only the module''s own tests read images/inference/policy-router.toml. CLASS-1, ROUTE-1 to 5, ADAPT-1 to 4 and NEG-1 and 2 in the active spec describe it, so retiring the code means retiring or rewording those and their two litmus tests; experts_rungs.rs does use the 10% headroom rule of ROUTE-4'
+    ts: "2026-12-20T08:33:18Z"
+    host: doris
+    replaces_sha256: "0694b387db312e0ecfff85ab7df19e34baad17928473b426292ed55ec06fd8be"
+
+events:
+  - packet_id: policy-router-module-has-no-caller
+    event:
+      type: note
+      ts: "2026-12-20T08:33:18Z"
+      host: doris
+      summary: |-
+        history traced; the rest is a spec decision

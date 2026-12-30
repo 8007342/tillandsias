@@ -1,0 +1,46 @@
+packets:
+  - packet_id: lean-check-container-outlives-its-killed-caller
+    order: 3022-5sq8
+    title: "a Lean check container keeps running after its caller is killed: timeout N lake stops only the front command"
+    status: ready
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3022-zp9b]
+    verifiable_closure: "litmus:lean-check-container-stops-with-caller (kill the caller of a lake call; its tillandsias-lean-lean-<pid>-<n> container is gone within a bound; red on today's code)"
+    context: |
+      Found on macuahuitl 2026-12-20 (relayed by macuahuitl-fedora). Each lake call in a Lean forge runs a fresh
+      tillandsias-lean-lean-<pid>-<n> container. timeout N lake ... ends only the front command; the helper keeps the pipe
+      open and the container runs on. One ran lake env lean tmp-probe-slow.lean 7+ minutes, ignored SIGTERM, needed SIGKILL.
+      Two starts also timed out under host load: "runtime_unavailable: podman failed at step source (timeout)", exit 69.
+      Owner of the fix: lean-mcp / the Lean front. Step 1: stop the container when the caller goes away.
+      Step 2 (later): one long-lived Lean container per forge that takes the checks.
+    exit_criteria:
+      - "on today's code a killed caller leaves its Lean container running (the test is red)"
+      - "after the fix the container stops when its caller is killed, SIGTERM or SIGKILL, within a stated bound"
+    events:
+    - {type: filed, ts: "2026-12-20T23:47:20Z", host: yoga, summary: "filed for macuahuitl-fedora from the Lean forge findings on macuahuitl"}
+  - packet_id: antigravity-install-error-is-swallowed
+    order: 3022-zp9b
+    title: "require_antigravity hides the installer's error (2>/dev/null) and blames the proxy allowlist instead"
+    status: ready
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3022-5sq8]
+    owned_files:
+      - images/default/lib-common.sh
+    verifiable_closure: "litmus:antigravity-install-error-surfaces (a stub installer that fails with a known message; its last lines appear in the error and the trace; red on today's code)"
+    context: |
+      Hit by the operator on macuahuitl 2026-12-20. require_antigravity in images/default/lib-common.sh runs the installer
+      with 2>/dev/null, so a failed install prints only a guess about the proxy allowlist. macuahuitl-fedora checked: the proxy
+      allows antigravity.google, the run.app manifest host and storage.googleapis.com, and the installer works (with --dir)
+      inside the Lean image. Fix: keep the installer's last stderr lines in the error and the trace; print the proxy guess
+      only when the proxy log shows a deny. The change touches a shell file, so it owes a shell-to-lua item.
+    exit_criteria:
+      - "on today's code a failing installer's own message is not shown (the test is red)"
+      - "after the fix its last stderr lines are in the error and the trace, and the proxy guess appears only with a logged deny"
+    events:
+    - {type: filed, ts: "2026-12-20T23:47:20Z", host: yoga, summary: "filed for macuahuitl-fedora from the Lean forge findings on macuahuitl"}

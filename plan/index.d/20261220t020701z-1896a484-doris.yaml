@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: nine-hand-rolled-length-prefixed-framing-copies
+    event:
+      type: list-replace
+      ts: "2026-12-20T02:07:01Z"
+      agent_id: windows-doris-claude-20261220t020700z
+      host: doris
+      field: exit_criteria
+      items:
+        - "Every remaining hand-written decode is listed on the row by symbol with the reason it is kept, and a guard fails on any decode not in that list."
+        - "The maximum frame length is ONE named constant, cited by every site."
+        - "NEGATIVE CONTROL: an over-long frame is still refused, with the same error surface as before, at every migrated site."
+      summary: |-
+        criterion 1 reworded by the coordinator (macuahuitl-fedora) on 2026-12-20; 2 and 3 are unchanged. The list is scripts/framing-raw-decode-baseline.tsv, which the guard reads

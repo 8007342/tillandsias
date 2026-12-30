@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:git-mirror-service, spec:user-runtime-lifecycle, spec:litmus-framework, order:422, order:2272-cuxh, order:2607-9ffc
 -- @env PATH HOME XDG_RUNTIME_DIR
 -- preflight: gate-only — it builds two images and runs a container (32 s on lenovinha 2026-11-24)
@@ -118,9 +119,8 @@ T:arm("3 NC a stale running image is DETECTED and named",
     "rc=" .. rc3 .. " output: " .. o3:gsub("\n", " "):sub(1, 300))
 
 -- 4 only where :latest is this checkout's image (2272-cuxh)
-local h = T:run{ ROOT .. "/scripts/hash-image-sources.sh", "git", ROOT .. "/images/git", ROOT, timeout_ms = 60000 }
-local expected = text.trim(h.stdout or "")
-setup(h.code == 0 and expected ~= "", "case 4: cannot hash images/git")
+local expected, hwhy = require("common.image_sources").hash("git", ROOT .. "/images/git", ROOT)
+setup(expected ~= nil, "case 4: cannot hash images/git: " .. tostring(hwhy))
 local tags = " " .. inspect("{{range .RepoTags}}{{.}} {{end}}", LATEST) .. " "
 if not tags:find(" localhost/tillandsias-git:" .. expected .. " ", 1, true) then
     out.line("not-run:running-image-freshness:case4 — :latest is not this checkout's image ("

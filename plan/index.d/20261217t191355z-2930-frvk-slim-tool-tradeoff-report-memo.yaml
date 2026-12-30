@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: slim-tool-tradeoff-before-after-report
+    order: 2930-frvk
+    title: "feature(2930-frvk): before/after report of the windows-small (slim-8k) tool trade-off of #2510, over router.decision telemetry"
+    status: filed
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [router, telemetry, local-models, lua, linux]
+    related: [2916-irmp, 2886-qv5i]
+    estimated_hours: 4
+    observed_by: memo
+    unscoreable: "unpinnable-until-the-guard-exists: litmus:slim-tool-tradeoff-report (scripts/lua/test-slim-tool-tradeoff-report.lua) lands in the same commit as the report"
+    context: |
+      Operator via coordinator 2026-12-17: keep close track of the slim-8k tool trade-off, so we can see before
+      and after and fine tune it later. #2510 (2916-irmp) gave Router LemonadeLocal task but removed bash/edit/write,
+      removed task from the other local agents, denied glob/grep, shortened forge-slim-facts.md and kept
+      experts_retrieve on slim-8k. A read-only report over router.decision spans (and the Model:/Lane: trailers of
+      2886-qv5i where present) groups by profile and agent: turns per task, tool-call failures, delegations,
+      experts_retrieve calls, task success, repeated calls; split before/after a cutoff (default the #2510 merge).
+      Fields the router does not record yet (agent, tool names, task id) are added to router.decision as optional,
+      byte-neutral fields; a metric with no data is n/a, never 0.
+    next_action: "Add the optional router.decision fields; write the report and its litmus over a fixture corpus."
+    exit_criteria:
+      - "router.decision carries the agent, tool-call names/counts and a task id as optional fields, inside curated.rs and OTEL_MAP; upstream bodies byte-identical"
+      - "a report prints TSV + JSON grouped by profile and agent, before/after a cutoff, n/a for unrecorded fields"
+      - "a litmus over a fixture corpus checks the grouping, the split, n/a-not-0 and that other profiles do not leak into windows-small"
+    events:
+    - {type: filed, ts: "2026-12-17T19:13:55Z", host: memo, summary: "operator via coordinator 2026-12-17: keep close track of the slim-8k tool trade-off"}

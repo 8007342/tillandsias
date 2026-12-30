@@ -1,0 +1,18 @@
+packets:
+  - packet_id: lean-pool-admits-only-what-fits-and-names-an-oom-kill
+    order: 3030-wjgj
+    title: "the forge's lean pool runs at most as many calls as its memory holds, sending the rest to one-shot containers, and an OOM-killed call says oom-killed"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3025-9dji, 3023-hik5]
+    verifiable_closure: "cargo test -p tillandsias-headless --all-features -- a_full_pool_sends_the_next_call_to_a_one_shot_container an_oom_killed_pool_call_says_so"
+    context: "Live on macuahuitl 2026-12-21 after 3025-9dji: every normal call shared the pool's one 16 GiB memcg; concurrent Mathlib-importing lake env lean (3-4 GB RSS each) were OOM-killed 7 times in 20 min (usage = limit), each a bare failure after ~2 min. Coordinator picked admission (option a). Ref work/3030-wjgj."
+    exit_criteria:
+      - "on today's code three concurrent Mathlib imports in one forge get one OOM-killed"
+      - "the pool admits lean_pool_slots calls (3 at 16 GiB) and the next runs in a one-shot container; a slot frees when its call ends"
+      - "a pool call killed by the memcg prints oom-killed to the caller, with its exit code unchanged"
+    events:
+    - {type: filed, ts: "2026-12-21T16:03:31Z", host: yoga, summary: "filed and claimed by yoga at the coordinator's request"}

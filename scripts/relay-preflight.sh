@@ -5,7 +5,7 @@
 #
 # WHY THIS EXISTS. The relay lane hand-typed ~15 commands per pass: fetch,
 # merge, cycle-preflight, ~10 deciders judged by exit code, cargo fmt --check,
-# the touched fixtures and crates, and litmus-covering-specs.sh --run over
+# the touched fixtures and crates, and litmus-covering-specs.lua --run over
 # every covering spec. The hand-typed set omitted
 # check-issue-citation-convention.sh on 2026-09-21 and cost a 20-minute gate.
 # This script is that sequence, once, with ONE stdout verdict line so the
@@ -67,7 +67,7 @@
 #      serial pass when the diff touches crates/tillandsias-headless/src/,
 #      tests/ or Cargo.toml (2065-skdk: the tray tests count tools other
 #      modules register, so src/tray/ alone missed them).
-#   7. Covering litmus: scripts/litmus-covering-specs.sh --relay-scope <base>
+#   7. Covering litmus: scripts/lua/litmus-covering-specs.lua --relay-scope <base>
 #      (--all-covering to lift the cap) for the run/deferred partition, then
 #      scripts/run-litmus-test.sh <spec> --phase pre-build --size <size>
 #      --compact per RUN spec.
@@ -783,17 +783,15 @@ fi
 # ── phase 7: covering litmus, scoped (T4, 1437-yfuh) ────────────────────────
 litmus_run=0
 litmus_deferred=0
-if [ "$ALL_COVERING" = 1 ]; then
-    _lcs_out="$(bash "$SELF_DIR/litmus-covering-specs.sh" --relay-scope --all-covering "$BASE" 2>/dev/null || true)"
-else
-    _lcs_out="$(bash "$SELF_DIR/litmus-covering-specs.sh" --relay-scope "$BASE" 2>/dev/null || true)"
-fi
+_lcs_args=(--relay-scope); [ "$ALL_COVERING" != 1 ] || _lcs_args+=(--all-covering)
+_lcs_out="$(plan_lua_run "$SELF_DIR/lua/litmus-covering-specs.lua" -- "${_lcs_args[@]}" "$BASE" 2>/dev/null || true)"
 case "$_lcs_out" in
-    unavailable:*) ;;
-    *)
+    *ok:litmus-relay-scope:*)
         litmus_run="$(printf '%s\n' "$_lcs_out" | grep -c '^run:' || true)"
         litmus_deferred="$(printf '%s\n' "$_lcs_out" | grep -c '^deferred:' || true)"
         ;;
+    # 2908-tjnj: no answer is not "nothing covers it". The count below stays 0/0.
+    *) echo "relay-preflight: NOTICE — no covering litmus was selected or run: ${_lcs_out:-the query printed nothing}" >&2 ;;
 esac
 [ -n "${litmus_run:-}" ] || litmus_run=0
 [ -n "${litmus_deferred:-}" ] || litmus_deferred=0

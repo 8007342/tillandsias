@@ -1,0 +1,20 @@
+packets:
+  - packet_id: land-queue-keeps-local-version-build-counter
+    order: 3073-zpcd
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.6
+    capability_tags: [land-queue, versioning]
+    related: [2767]
+    title: "The land queue keeps the local VERSION build counter outside git when it restores VERSION"
+    context: |
+      Operator-approved follow-up to #2767 (relayed by the coordinator, 2026-12-24). Restoring VERSION in the land
+      queue also resets the local build autoincrement, so local image tags (e.g. v56.12.23.2) drift from the counter.
+    next_action: "Store the local build counter outside the tracked VERSION file and keep it across the queue's restore."
+    exit_criteria:
+      - "after a land-queue run restores VERSION, the next local build's counter continues from the last one"
+    verifiable_closure: "two local builds around a land-queue run"
+    unscoreable: "needs a land-queue host; closure is that sequence"
+    events:
+    - {type: filed, ts: "2026-12-24T05:15:39Z", host: yolanda, summary: "operator-approved follow-up; left unassigned"}

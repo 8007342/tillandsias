@@ -1,0 +1,30 @@
+packets:
+  - packet_id: lemonade-backend-lock-outlives-the-gpu-tier
+    order: 2933-f9n7
+    status: ready
+    kind: bug
+    priority: p1
+    size: S
+    desired_release: v0.5
+    owner_host: lenovinha
+    pickup_role: linux
+    capability_tags: [inference, lemonade, cuda, local-models]
+    related: [2557-9tjn, 2657-2i7f, 2918-exrb]
+    title: "A model volume first provisioned with vulkan never gets the cuda backend: no_fetch_executables=true is saved in the volume and refuses the install on every later start"
+    context: |
+      Measured on lenovinha 2026-12-17 (v56.12.12.1, RTX 3070 Laptop 8 GB, Lemonade 2026.50.5).
+      lemonade-lane.sh locks lemond to one backend after the first install, and lemond saves the lock
+      in config.json in the model volume. The volume was provisioned with vulkan on 2026-12-10; each
+      later gpu-cuda start got HTTP 400 for the config and for the install, then served the models
+      with the vulkan build. nvidia-smi listed no Lemonade process on the GPU.
+      By hand: unlock, install cuda (16 s), select it, lock. Qwen3-4B-Instruct Q4_K_M at ctx 65536
+      went from about 11 to 25 tok/s (two runs each, 200 tokens).
+      lemond also refuses to select a backend it does not hold, even when unlocked, and drops every
+      other key of that request, so the select has to follow the install.
+    next_action: "Land work/2933-f9n7 (lane order unlock, install, select, lock), then confirm on a real launch of a volume that holds vulkan."
+    exit_criteria:
+      - "a volume locked on vulkan and asked for cuda ends on cuda, with the lock restored"
+      - "a failed install leaves the lock on and names the backend that failed"
+    verifiable_closure: "litmus:inference-lemonade-backend-switch"
+    events:
+    - {type: filed, ts: "2026-12-17T21:08:22Z", host: lenovinha, summary: "found while preparing the 8 GB CUDA measurements; coordinator asked for a p1 row"}

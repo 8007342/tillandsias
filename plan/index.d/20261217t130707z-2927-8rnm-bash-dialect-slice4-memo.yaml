@@ -1,0 +1,31 @@
+packets:
+  - packet_id: port-check-bash-dialect-slice4-sed-stat-delete-delegate
+    order: 2927-8rnm
+    title: "port(2927-8rnm): check-bash-dialect slice 4 -- sed-brace, sed-i and stat-c into Rust; delete the delegate"
+    status: filed
+    kind: port
+    priority: p2
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [lua-to-rust, plan-binary, gate-speed, linux]
+    related: [2872-79zg, 2872-q4dl, 2926-q637]
+    parent: 2872-79zg
+    estimated_hours: 4
+    observed_by: memo
+    unscoreable: "its closure is scripts/lua/test-check-bash-dialect.lua (EQUIV arms per ported group), a gate step no litmus wraps"
+    context: |
+      Slice 4 of the 2872-79zg slice plan, split from 2926-q637 (slice 3 ported the case-in-$( ) passes and the
+      images/ pass; the remainder was over the ~400-line budget). What is left in bash_dialect_unported.lua is the
+      1553-x8js family: command_sites, shell_words, invocations, sed_argv, sed_brace_defect, stat_kinds,
+      enclosing_function, x8js_sites (sed-brace, sed-i, stat-c), and the SITE_ALLOWLIST notes in the epilogue
+      (the allowlist is empty). Port them byte-identical to the frozen Lua, then delete the delegate, its
+      include_str!, run_delegate/parse_delegate and the population cross-check; the shim's stale-binary fallback
+      to scripts/lua/testdata/frozen-lua/check-bash-dialect.lua stays (the EQUIV arms need it).
+    next_action: "Port the x8js family; EQUIV[sed-brace], EQUIV[sed-i], EQUIV[stat-c]; delete bash_dialect_unported.lua."
+    exit_criteria:
+      - "sed-brace, sed-i and stat-c run in Rust; bash_dialect_unported.lua and its include_str! are gone"
+      - "EQUIV arms per ported group over the real tree (one snapshot) and a fixture corpus; EQUIV-CONTROL stays"
+      - "STALE-BINARY still runs the frozen Lua and its control still reads could-not-run:bash-dialect:stale-binary"
+    events:
+    - {type: filed, ts: "2026-12-17T13:07:07Z", host: memo, summary: "slice 4 of 2872-79zg, split from 2926-q637 (over the ~400-line budget)"}

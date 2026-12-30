@@ -67,9 +67,9 @@ Tillandsias isolates development environments using a 4-container enclave behind
 - **CLI mode** (`tillandsias --attach`): one-shot. `EnclaveCleanupGuard` stops proxy / inference / git-service and removes the enclave network on process exit (clean, panic, or Ctrl-C).
 - **Crash recovery**: `TerminateProcess` / SIGKILL bypass Drop. Next tray startup runs `handlers::sweep_orphan_containers()` + `secrets::cleanup_all_token_files()` to reap anything left behind.
 
-All containers: `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--userns=keep-id`, `--security-opt=label=disable`, `--rm`, `--init`, `--stop-timeout=10`
+All containers: `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--userns=keep-id`, `--security-opt=label=disable`. A launch that lacks a required flag is refused.
 
-Source: `src-tauri/src/launch.rs`, `crates/tillandsias-core/src/container_profile.rs`
+Source: `validate_launch_argv` in `crates/tillandsias-podman/src/policy.rs`, and the `build_*_run_args` functions in `crates/tillandsias-headless/src/main.rs`
 @trace spec:podman-orchestration, spec:enclave-network
 
 ## Phased Rollout
@@ -100,44 +100,16 @@ These use the internal `tillandsias-enclave` network. No host mediation, low lat
 
 ### Audited paths (host-mediated)
 
-These cross the enclave boundary. Each is logged to an accountability window.
+These cross the enclave boundary.
 
-| Path | Mechanism | From | To | Accountability | Purpose |
-|------|-----------|------|----|----------------|---------|
-| Remote push/pull | D-Bus | git service | host keyring | `--log-git` | Credential retrieval for authenticated git ops |
-| Secret injection | D-Bus | git service | host keyring | `--log-secrets-management` | Token read from OS keyring |
-| Model downloads | HTTP via proxy | inference | proxy -> internet | `--log-proxy` | Pulling ollama models through allowlist |
-| Proxy egress | HTTP/HTTPS | proxy | internet | `--log-proxy` | All outbound traffic (allowlist enforced) |
+| Path | Mechanism | From | To | Purpose |
+|------|-----------|------|----|---------|
+| Remote push/pull | D-Bus | git service | host keyring | Credential retrieval for authenticated git ops |
+| Secret injection | D-Bus | git service | host keyring | Token read from OS keyring |
+| Model downloads | HTTP via proxy | inference | proxy -> internet | Pulling ollama models through allowlist |
+| Proxy egress | HTTP/HTTPS | proxy | internet | All outbound traffic (allowlist enforced) |
 
 @trace spec:enclave-network, spec:proxy-container
-
-## Accountability Windows
-
-Three new accountability windows provide visibility into enclave operations without exposing secrets or request content.
-
-| Flag | What it shows | What it hides |
-|------|--------------|---------------|
-| `--log-enclave` | Network creation/removal, container attach/detach, health checks | Internal traffic content |
-| `--log-proxy` | Domain, request size, allow/deny, cache hit/miss | Request bodies, headers, cookies, credentials |
-| `--log-git` | Mirror sync events, push/pull operations (Phase 2) | Token values, credential content |
-
-Example output:
-
-```
-[enclave] v0.1.110.96 | Network created: tillandsias-enclave
-  @trace https://github.com/8007342/tillandsias/search?q=%40trace+spec%3Aenclave-network&type=code
-
-[enclave] v0.1.110.96 | Container attached: tillandsias-myapp-aeranthos (forge)
-  @trace https://github.com/8007342/tillandsias/search?q=%40trace+spec%3Aenclave-network&type=code
-
-[proxy] v0.1.110.96 | ALLOW registry.npmjs.org (cached, 2.1MB)
-  @trace https://github.com/8007342/tillandsias/search?q=%40trace+spec%3Aproxy-container&type=code
-
-[proxy] v0.1.110.96 | DENY evil-exfil.example.com (not in allowlist)
-  @trace https://github.com/8007342/tillandsias/search?q=%40trace+spec%3Aproxy-container&type=code
-```
-
-@trace spec:runtime-logging, spec:enclave-network, spec:proxy-container
 
 ## Domain Allowlist
 
@@ -155,36 +127,21 @@ Reference: `images/proxy/allowlist.txt`
 | AI/ML | `ollama.com`, `huggingface.co`, `*.openai.com`, `api.anthropic.com` | Model downloads, API access |
 | Security | `nvd.nist.gov`, `osv.dev`, `cve.org` | Vulnerability databases |
 
-Denied requests appear in `--log-proxy` with the blocked domain. Power users can inspect denies and request additions. Per-project allowlist customization is planned for a future settings page.
+Power users can inspect denies and request additions. Per-project allowlist customization is planned for a future settings page.
 
 @trace spec:proxy-container
 
-## CLI Commands
+## Look at a Running Enclave
+
+Run these where podman runs. On Windows, put `wsl -d tillandsias --exec` in front.
 
 ```bash
-# Watch proxy requests (allow/deny, cache hits, domains)
-tillandsias --log-proxy
-
-# Watch enclave lifecycle (network, container attach/detach)
-tillandsias --log-enclave
-
-# Watch both simultaneously
-tillandsias --log-proxy --log-enclave
-
-# Detailed proxy tracing (includes request sizes, timing)
-tillandsias --log=proxy:trace
-
-# Detailed enclave tracing (includes health check intervals)
-tillandsias --log=enclave:trace
-
-# All enclave-related telemetry at once
-tillandsias --log-proxy --log-enclave --log-secrets-management
-
-# Clean runtime state (the proxy has no cache to purge since 2026-12-05)
-tillandsias --clean
+podman ps --filter name=tillandsias-
+podman network inspect tillandsias-enclave
+podman logs tillandsias-proxy
 ```
 
-@trace spec:runtime-logging
+The `--log-*` flags this sheet used to list went with the first tray.
 
 ## Security Model
 
@@ -235,9 +192,7 @@ The enclave architecture addresses three primary threats:
 - `openspec/changes/enclave-proxy-network/specs/podman-orchestration/spec.md` — Container security flags
 
 **Source files:**
-- `src-tauri/src/launch.rs` — Container launch with enclave network attachment
-- `src-tauri/src/handlers.rs` — Proxy lifecycle management
-- `src-tauri/src/cli.rs` — `--log-proxy` and `--log-enclave` flags
+- `crates/tillandsias-headless/src/main.rs` — `ensure_enclave_for_project`, `ensure_enclave_network`, `ensure_proxy_running`
 - `crates/tillandsias-core/src/container_profile.rs` — Proxy and forge profiles
 - `crates/tillandsias-podman/` — Network create/inspect/remove
 

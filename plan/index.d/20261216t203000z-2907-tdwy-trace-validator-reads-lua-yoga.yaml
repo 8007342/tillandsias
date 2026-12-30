@@ -1,0 +1,25 @@
+packets:
+  - packet_id: trace-validator-reads-lua
+    order: 2907-tdwy
+    title: "The trace validator searches .lua files"
+    status: ready
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: [retire-validate-traces-sh]
+    release_target: lua-bash-replacement-and-policies-2026-09-27
+    owned_files:
+      - scripts/lua/validate-traces.lua
+      - scripts/lua/test-trace-coverage.lua
+    unscoreable: "fixture-scored"
+    context: >-
+      scripts/lua/validate-traces.lua searches .rs, .sh, .toml and .yaml (and .nix for
+      ghosts) for a spec's trace annotation, and never .lua. Every script ported to Lua
+      therefore lowers the coverage figure: retiring validate-traces.sh (2906-kab3) took
+      it from 96 to 95 percent, because enforce-trace-presence and
+      spec-trace-coverage-threshold were annotated nowhere else. The threshold is 90.
+      Measure the ghost and format checks separately before widening them: Lua fixtures
+      quote invented spec names as data.
+    exit_criteria:
+      - "An arm shows a spec annotated only in a .lua file under scripts/ or lib/lua/ counts as covered and not as orphaned."
+      - "The count of new ghost and format findings from .lua files is stated, and each check is either widened or left with the reason."

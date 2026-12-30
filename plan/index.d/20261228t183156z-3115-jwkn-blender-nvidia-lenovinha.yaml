@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-blender-toolchain-session-gets-the-nvidia-gpu
+    order: 3115-jwkn
+    title: "a blender toolchain session gets the host's NVIDIA GPU through CDI, and still starts without it when podman cannot attach it"
+    status: in_progress
+    kind: bug
+    priority: p1
+    size: S
+    owner_host: lenovinha
+    pickup_role: linux
+    depends_on: []
+    related: [3097-amdi, 3037-sp91]
+    unscoreable: false
+    verifiable_closure: "On an NVIDIA host, blender-python in a forge reports the NVIDIA card as its renderer; on a host with no NVIDIA CDI spec the podman arguments are unchanged; when podman refuses the device the session starts without it and says so."
+    context: >-
+      Found while checking PR 2827 (WSL2 GPU for blender). toolchain_exec.rs passes no GPU to a blender
+      session, so on bare Linux with an NVIDIA card Workbench and EEVEE draw in software (llvmpipe), and
+      the lean layouts, which refuse software rendering, cannot run there. Measured on lenovinha
+      2026-12-28 with the session's own confinement flags (cap-drop ALL, no-new-privileges, keep-id):
+      with the CDI device Blender 5.3.0 uses Vulkan on the RTX 3070. Some hosts exit 126 on the CDI
+      device with keep-id (2284-p6is), so the device is tried once first (0.2 s).
+    exit_criteria:
+      - "The device is added only to blender sessions, before the image, and only when the host has the CDI spec."
+      - "A device podman refuses does not stop the session: it starts without the GPU and the caller sees a notice."
+    events:
+      - {type: claim, ts: "2026-12-28T18:31:56Z", host: lenovinha, agent_id: linux-lenovinha-claude-20261228t183156z, summary: "Filed and claimed at macuahuitl-fedora's request."}

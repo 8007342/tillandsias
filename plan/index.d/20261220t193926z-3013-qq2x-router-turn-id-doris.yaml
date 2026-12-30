@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-forge-router-returns-the-id-of-its-decision-record
+    order: 3013-qq2x
+    status: in_progress
+    kind: enhancement
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [router, telemetry]
+    related: [3011-bx8e, 3006-bqxi]
+    owned_files: [images/default/opencode-router.mjs]
+    title: "a router reply carries the id of its router.decision record, so a journal can credit the right model"
+    context: |
+      Agents do not see backends, so a raw completion does not say which model answered. A proof journal must still credit
+      the right one. Every router.decision record already has a random trace id; the reply does not carry it. The
+      coordinator approved this way of crediting on 2026-12-20. The peer host joins the record with 3006-bqxi.
+    next_action: "Return the span's trace id in the x-local-route-turn response header."
+    exit_criteria:
+      - "each reply from the router's chat, raw, delegate and media endpoints has x-local-route-turn, equal to the trace of its own router.decision record"
+      - "two replies never share an id, and the id says nothing about the model or host"
+    unscoreable: "proven by arm 13 of test-router-raw-completions.lua, which its own gate step runs; no litmus names it"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T19:39:26Z", host: doris, summary: "filed after the coordinator approved the approach"}
+    - {type: claim, ts: "2026-12-20T19:39:26Z", host: doris, summary: "building now"}

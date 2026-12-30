@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:meta-orchestration, order:2800-fxsm, order:881-29me
 -- @env PATH HOME TMPDIR TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
@@ -67,6 +68,8 @@ T:must{ "git", "-C", RA, "checkout", "-q", "-f", "main" }
 reset()
 fs.write(R .. "/plan/issues/locked.md", "no citations here\n")
 T:must{ "chmod", "000", RA .. "/plan/issues/locked.md" }
-both("12 an untracked document it cannot read is refused, not counted clean (doris, msys)", "violation:issue-citation-unreadable:1", 1)
+if T:run{ "cat", RA .. "/plan/issues/locked.md" }.code ~= 0 then
+    both("12 an untracked document it cannot read is refused, not counted clean (doris, msys)", "violation:issue-citation-unreadable:1", 1)
+else out.line("skip: 12 chmod 000 leaves the file readable here (root, or Windows)") end
 T:must{ "chmod", "644", RA .. "/plan/issues/locked.md" }
 T:finish()

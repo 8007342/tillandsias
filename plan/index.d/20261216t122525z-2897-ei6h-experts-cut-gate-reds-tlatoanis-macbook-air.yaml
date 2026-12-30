@@ -1,0 +1,26 @@
+packets:
+  - packet_id: experts-cut-gate-release-tier-reds
+    order: 2897-ei6h
+    status: in_progress
+    kind: bugfix
+    priority: p1
+    desired_release: v0.5
+    owner_host: tlatoanis-macbook-air
+    pickup_role: any
+    capability_tags: [local-experts, litmus, release-gate]
+    title: "v56.12.16.1 cut gate: three experts litmus red after the trunk union of #2462/#2463/#2466/#2469/#2471"
+    context: |
+      macuahuitl's ./build.sh --ci-full release-tier pre-build litmus, 2026-12-16:
+      1 expert-capability-skew-honesty step 5: the token experts-retrieve-exact (2886-v3eh) was declared but did not
+        dispatch as a subcommand.
+      2 spec-index-not-ready-while-building arms 3,6,8,9: the fixture's stub `json` answered .question for every
+        filter, so the MCP's new mode read got the question ("mode must be exact or survey (got where is fixture-key)").
+      3 forge-expert-corpus-build-window arm 2: the Rust reader runs `git rev-parse HEAD` (index age), so the fake
+        git's publish hook re-fired during the post-publish read and overwrote publish.* with a retrieved answer.
+    next_action: "work/2897-ei6h: dispatch experts-retrieve-exact as experts-retrieve --mode exact; stub json passes the filter through; publish hook skips reader-initiated git calls."
+    exit_criteria:
+      - "the three litmus pass with scripts/run-litmus-test.sh --phase pre-build"
+    verifiable_closure: "scripts/run-litmus-test.sh forge-environment-discoverability --test litmus:expert-capability-skew-honesty --phase pre-build"
+    events:
+    - {type: filed, ts: "2026-12-16T12:25:25Z", host: tlatoanis-macbook-air, summary: "coordinator P1 via macuahuitl 2026-12-16"}
+    - {type: claim, ts: "2026-12-16T12:25:25Z", host: tlatoanis-macbook-air, summary: "claimed at filing"}

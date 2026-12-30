@@ -1,0 +1,25 @@
+packets:
+  - packet_id: resource-aware-agents-design
+    order: 2918-wpqb
+    status: ready
+    kind: design
+    priority: p1
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [local-experts, local-models, inference-policy-router, gpu]
+    related: [2094-65yz, 2918-exrb, 2918-x2c9, 2918-evwy, 2918-gnyp, 2918-ciqi, 2918-hy7e]
+    title: "Design: agents read the host's resources, GPU jobs get room by host strategy (demote on discrete VRAM, pause on unified memory, never shrink context), and the big model delegates to NPU/CPU sub-agents"
+    context: |
+      Operator 2026-12-17 via coordinator: Qwen fills the GPU and renders have no room; agents must be resource aware.
+      OpenSpec change openspec/changes/resource-aware-agents extends job-admission-and-host-watch (2094-65yz).
+      Evidence 2026-12-17: macuahuitl 22.4 of 24.5 GB VRAM held, a cold load OOM evicted everything; doris Qwen4 ~37 GB
+      unified (ctx 65536->32768 frees 1.4 GB), router fallbacks loaded a second model beside or instead of a busy Qwen4.
+    next_action: "Coordinator review; CUDA probe on macuahuitl (sent), unified probe on doris; then 2918-gnyp."
+    exit_criteria:
+      - "the change names a per-host strategy, a never-shrink-context rule and a wait-never-swap rule, each with a scenario"
+    verifiable_closure: "openspec/changes/resource-aware-agents has proposal, spec delta and tasks; the three packet rows exist"
+    unscoreable: "a design row"
+    events:
+    - {type: filed, ts: "2026-12-17T21:47:35Z", host: doris, summary: "operator design row relayed by coordinator macuahuitl"}

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:proxy-container, order:2041-i3nk
 -- @env TILLANDSIAS_PROXY_TIERS_DIR
 -- @env TILLANDSIAS_PROXY_ALLOWLIST

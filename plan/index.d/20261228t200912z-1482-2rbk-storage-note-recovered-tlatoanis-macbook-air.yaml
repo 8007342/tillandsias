@@ -1,0 +1,8 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: every-file-tillandsias-downloads-or-creates-on-the-host-lives-under-one-root-dot-tillandsias-so-removing-that-folder-wipes-everything
+    event:
+      type: note
+      ts: "2026-12-28T20:09:12Z"
+      host: tlatoanis-macbook-air
+      summary: "Recovered plan/issues/macos-storage-and-snapshot-strategy-2026-09-29.md, the design note this row cites; it existed only on exploration/raw-xz-rootfs. That branch's raw.xz code is not taken: its own measurements recommend keeping qcow2, and its disk growth landed as 1481-2bth."

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: share-preview-relay-between-macos-and-windows-trays
+    field: status
+    value: completed
+    ts: "2026-12-19T07:32:20Z"
+    host: windows
+
+events:
+  - packet_id: share-preview-relay-between-macos-and-windows-trays
+    event:
+      type: completed
+      ts: "2026-12-19T07:32:20Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 968a3173c preview_relay tests ok on macOS (3), Windows and Linux (5)
+  - packet_id: share-preview-relay-between-macos-and-windows-trays
+    event:
+      type: note
+      ts: "2026-12-19T07:32:20Z"
+      host: windows
+      summary: |-
+        One copy of listen_addr and serve remains, in tillandsias-host-shell. macbookair ran the macOS tests and clippy on this commit: https://github.com/8007342/tillandsias/pull/2580#issuecomment-7863128817

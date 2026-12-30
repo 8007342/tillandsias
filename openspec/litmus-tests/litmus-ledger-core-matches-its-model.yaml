@@ -1,0 +1,32 @@
+# @trace spec:methodology-accountability
+name: litmus:ledger-core-matches-its-model
+spec: methodology-accountability
+phase: pre-build
+status: active
+description: >
+  Order 3000-9n9t. The ledger core grades a project from items with weights, credits
+  and dependencies, and compares two consecutive ledgers. Its model is
+  lean/Ledger/Core.lean in 8007342/lean at d6f458e. The tests hold the model's
+  69 vectors and check its theorems on 20000 random ledgers. An ignored test
+  writes cases that Lean itself can judge.
+severity: high
+size: quick
+preconditions:
+  - cargo is available
+critical_path:
+  - step: "Req: the model's report and parse vectors, and its theorems on random ledgers that reach every regime"
+    command: "cargo test -q -p tillandsias-plan --lib ledger_core && echo 'ok: ledger core matches its model'"
+    timeout_ms: 600000
+    success_pattern: "ok: ledger core matches its model"
+observability:
+  traces:
+    - "@trace spec:methodology-accountability"
+  expected_log: "ok: ledger core matches its model"
+  log_fields:
+    spec: "methodology-accountability"
+    test: "ledger-core-matches-its-model"
+rollback:
+  on_failure: >
+    The Rust core and the Lean model disagree. Do not change a vector to make
+    it pass; find which of the two is wrong.
+  command: "cargo test -p tillandsias-plan --lib ledger_core"

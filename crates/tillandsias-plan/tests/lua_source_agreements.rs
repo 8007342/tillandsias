@@ -112,7 +112,7 @@ fn outcomes_at(root: &Path, manifest_relative: &str) -> (bool, Option<String>, V
             .expect("the real Lua module must exist at runtime");
         let lua =
             build_environment(PredicateClass::Cacheable).expect("fresh cacheable environment");
-        lua.load(&source)
+        lua.load(tillandsias_plan::script_run::shebang_as_comment(&source).as_ref())
             .exec()
             .expect("load source-agreements Lua module");
         let evaluator: Function = lua
@@ -232,7 +232,9 @@ fn malformed_empty_and_duplicate_manifests_fail_closed() {
     let source = std::fs::read_to_string(module_path()).expect("real module");
     with_repo_root(&root, || {
         let lua = build_environment(PredicateClass::Cacheable).expect("fresh environment");
-        lua.load(&source).exec().expect("load module");
+        lua.load(tillandsias_plan::script_run::shebang_as_comment(&source).as_ref())
+            .exec()
+            .expect("load module");
         let evaluator: Function = lua
             .globals()
             .get("source_agreements_text")

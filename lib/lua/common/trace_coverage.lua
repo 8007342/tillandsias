@@ -9,9 +9,11 @@
 --   * YAML and Markdown: ANCHORED annotations only. An annotation begins its line (after
 --     indentation) as a comment, a quoted list item, or (Markdown) an HTML comment opener;
 --     anything mid-line is prose ABOUT annotations, which yields malformed ids.
+--   * Lua (2915-vcya): an annotation that begins a comment line. Lua fixtures quote invented
+--     spec names in strings, and a quoted name is data.
 --   * plan/ is excluded (the ledger is data and quotes deliberately missing ids), and so is
 --     openspec/changes/ for Markdown (a proposal names the spec it WILL create).
--- Never write the literal annotation marker in prose here: Lua is not scanned today, but a
+-- Never begin a comment line here with the literal annotation marker: a
 -- documentation line that LOOKS like an annotation is how this scan once invented five ghosts.
 --
 -- THE RATCHET. gate() compares the ghosts against openspec/ghost-trace-baseline.txt and fails
@@ -62,10 +64,16 @@ function M.scan(root)
         "--exclude-dir=.git", "--exclude-dir=target", "--exclude-dir=target-musl", "." })
     if not src then return nil, why end
 
+    local lua
+    lua, why = run(root, { "grep", "-rnE", "^[[:space:]]*--+[[:space:]]*@trace[[:space:]]", "--include=*.lua",
+        "--exclude-dir=.claude", "--exclude-dir=.git", "--exclude-dir=plan", "--exclude-dir=target",
+        "--exclude-dir=target-musl", "--exclude-dir=node_modules", "." })
+    if not lua then return nil, why end
+
     -- One {spec, path, lineno} per spec token. A spec:a/b token counts against "a" and its
     -- "/b" is consumed, as the .sh's awk match() of spec:X(/Y)? consumed it.
     local entries = {}
-    for _, l in ipairs(lines(src .. "\n" .. yaml .. "\n" .. md)) do
+    for _, l in ipairs(lines(src .. "\n" .. yaml .. "\n" .. md .. "\n" .. lua)) do
         if l:find("spec:", 1, true) then
             local path, lineno, ann = l:match("^([^:]*):([^:]*):(.*)$")
             if path then

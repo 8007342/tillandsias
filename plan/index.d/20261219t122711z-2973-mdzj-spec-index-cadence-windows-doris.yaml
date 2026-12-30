@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: spec-index-cadence-never-decides-on-native-windows
+    order: 2973-mdzj
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, lua, spec-index]
+    related: [2871-k7rd]
+    title: "on native Windows spec-index-cadence always answers could-not-run:archive-failed, so a commit never refreshes the spec index"
+    context: |
+      Measured on doris, 2026-12-19: mktemp -d answers an msys /tmp/x, which the native git and plan binary cannot open. 12 of
+      the fixture's 16 arms fail. The post-commit hook treats the answer as "wait for the push".
+    next_action: "map the temp dir with cygpath where it exists, and give tar relative names"
+    exit_criteria:
+      - "on native Windows a covered commit on a host whose measured deltas are fast is answered on-commit"
+    verifiable_closure: "scripts/lua/test-spec-index-cadence.lua passes on native Windows and on Linux"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T12:27:11Z", host: doris, summary: "found by the native Windows sweep of the Lua fixtures"}

@@ -636,6 +636,33 @@ pub enum ProbeVerdict {
 pub struct MeasuredSpeed {
     pub prefill_tps: Option<f64>,
     pub decode_tps: Option<f64>,
+    /// 2918-exrb: p90 per-prompt wall time on the probe set, in ms.
+    pub p90_ms: Option<f64>,
+}
+
+/// 2918-exrb: the latency SLO a small resident model's class must meet, as
+/// p90 per-prompt wall time on the probe set (experts-probe-v1, 16-token
+/// chat answers), in ms. A device whose measured p90 meets it is placed by
+/// least GPU memory first ([`vram_rank`]): RAM is plentiful and VRAM scarce
+/// (operator direction 2026-12-16). Measured on an APU 2026-12-17: the 4B
+/// classifier p90 is 658 ms on the CPU, the 0.6B embedder 58 ms
+/// (plan/issues/small-model-placement-design-2026-12-17.md).
+pub fn latency_slo_ms(role: CatalogRole) -> Option<f64> {
+    match role {
+        CatalogRole::Embedder => Some(100.0),
+        _ => Some(1000.0),
+    }
+}
+
+/// 2918-exrb: the order devices are preferred in when each meets the SLO:
+/// the device that spends the least GPU memory first.
+fn vram_rank(kind: DeviceKind) -> u8 {
+    match kind {
+        DeviceKind::Npu => 0,
+        DeviceKind::Cpu => 1,
+        DeviceKind::IntegratedGpu => 2,
+        DeviceKind::DiscreteGpu | DeviceKind::Metal => 3,
+    }
 }
 
 /// Whether a device has passed the repeated output-agreement probe against
@@ -1224,9 +1251,12 @@ fn slots(
     probe: &dyn AgreementProbe,
     model: &str,
     metric: fn(&MeasuredSpeed) -> Option<f64>,
+    slo_ms: Option<f64>,
     notes: &mut Vec<DeviceNote>,
 ) -> Vec<Slot> {
     let mut all: Vec<(Slot, u8, Option<f64>)> = Vec::new();
+    // 2918-exrb: devices measured within the SLO, ranked by least VRAM.
+    let mut within: Vec<(Slot, u8)> = Vec::new();
     for (i, pool) in pools.list.iter().enumerate() {
         for id in &pool.devices {
             let d = device_or_cpu(m, id);
@@ -1245,14 +1275,24 @@ fn slots(
                 }
                 ProbeVerdict::Pending => continue,
             }
-            let speed = probe.speed(&d, model).as_ref().and_then(metric);
+            let measured = probe.speed(&d, model);
+            let p90 = measured.as_ref().and_then(|s| s.p90_ms);
+            if let (Some(p), Some(slo)) = (p90, slo_ms)
+                && p <= slo
+            {
+                within.push(((i, id.clone()), vram_rank(d.kind)));
+                continue;
+            }
+            let speed = measured.as_ref().and_then(metric);
             all.push(((i, id.clone()), preference(d.kind), speed));
         }
     }
     all.sort_by_key(|(_, rank, _)| *rank);
-    // Selection: the first in preference order, unless a later device is
-    // measured faster than it (both measured).
-    let mut out = Vec::new();
+    within.sort_by_key(|(_, rank)| *rank);
+    // Selection: every device within the SLO first, least VRAM first; then
+    // the first in preference order, unless a later device is measured
+    // faster than it (both measured).
+    let mut out: Vec<Slot> = within.into_iter().map(|(s, _)| s).collect();
     while !all.is_empty() {
         let mut best = 0;
         for j in 1..all.len() {
@@ -1585,7 +1625,15 @@ pub fn derive(
     let embed_pick = by_role(CatalogRole::Embedder)
         .filter(present)
         .find_map(|c| {
-            let sl = slots(&pools, m, probe, &c.id, |s| s.prefill_tps, &mut unused);
+            let sl = slots(
+                &pools,
+                m,
+                probe,
+                &c.id,
+                |s| s.prefill_tps,
+                latency_slo_ms(c.role),
+                &mut unused,
+            );
             [large_min, small_min, 0].iter().find_map(|&reserve| {
                 sl.iter().find_map(|(i, dev)| {
                     pools
@@ -1668,7 +1716,15 @@ pub fn derive(
             // the rung's reason.
             let mut held: Option<(ProbeVerdict, &Candidate)> = None;
             'cands: for c in &on_disk {
-                let sl = slots(&pools, m, probe, &c.id, |s| s.decode_tps, &mut unused);
+                let sl = slots(
+                    &pools,
+                    m,
+                    probe,
+                    &c.id,
+                    |s| s.decode_tps,
+                    latency_slo_ms(c.role),
+                    &mut unused,
+                );
                 for (i, dev) in sl {
                     let Some((ctx, par, r)) = pools.fit_on(i, c, &parallels, None, 0) else {
                         continue;

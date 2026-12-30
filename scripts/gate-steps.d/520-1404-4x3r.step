@@ -6,8 +6,8 @@
 # for about 6 minutes. It now refuses unless --drain (or --dry-run) is given.
 #
 # WHY A SANDBOX AND NOT A LIVE RUN. The fixture never runs the real script bare;
-# that is the incident. It copies the script into a scratch repo whose ./repeat,
-# claim-ledger-node.sh and plan binary only RECORD being called. Pre-fix the
+# that is the incident. It copies the script into a scratch repo whose ./repeat and
+# plan binary (which runs the claim) only RECORD being called. Pre-fix the
 # record read one claim, one repeat launch and one release. ARM 3 is the
 # positive control: --drain --limit 1 must reach both stubs exactly once, so a
 # refusal cannot pass because the stubs were unreachable.
@@ -22,4 +22,4 @@ STEP_SECOND_REGIME="yolanda 2026-09-26 msys ok:drain-queue-bare-refuses:3"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/claim-ledger-node.sh scripts/drain-queue.sh scripts/lua/test-drain-queue-bare-refuses.lua"
+STEP_READS="scripts/lua/claim-ledger-node.lua scripts/drain-queue.sh scripts/lua/test-drain-queue-bare-refuses.lua"

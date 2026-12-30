@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: runner-shebang-sweep-over-existing-lua-scripts
+    field: status
+    value: completed
+    ts: "2026-12-25T12:46:57Z"
+    host: yolanda
+    agent_id: windows-yolanda-claude-20261225t124602z
+
+events:
+  - packet_id: runner-shebang-sweep-over-existing-lua-scripts
+    event:
+      type: completed
+      ts: "2026-12-25T12:46:57Z"
+      host: yolanda
+      agent_id: windows-yolanda-claude-20261225t124602z
+      summary: |-
+        status 'completed' with evidence_refs: a4d126fac land(2779), run 451. On trunk: 1345 of 1345 top-level scripts/lua/*.lua are 100755 with the runner shebang; test-forge-push-affordances 6 arms ok; ./scripts/lua/check-script-exec-bits.lua runs directly on Linux

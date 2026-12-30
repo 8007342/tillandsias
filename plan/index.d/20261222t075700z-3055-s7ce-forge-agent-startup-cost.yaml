@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-agent-startup-injects-less-text
+    order: 3055-s7ce
+    title: "Forge agent startup cost: rank what the forge injects at agent start by tokens and remove what a subagent does not need"
+    status: ready
+    kind: improvement
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "In a live forge on yoga, the token count of a subagent answering \"ready\" is measured for each agent type (general-purpose, and a built-in one with 4 tools) before and after; after is lower, and the PR lists every removal."
+    context: >-
+      Coordinator, 2026-12-22, from lean-forge's measurement: in a forge, a
+      general-purpose subagent spends 30,837 tokens to answer "ready" and a
+      built-in agent with 4 tools spends 24,719. The forge injects CLAUDE.md,
+      skills, MCP server instructions, tool schemas and hook output at agent
+      start. Trim injected text only: never reduce the context size or the
+      model's window. Dark-landing rule: no new agent-facing text without the
+      operator's wording OK; removals are fine, and each is described in the PR.
+    exit_criteria:
+      - "What the forge injects at agent start is ranked by tokens, with the method named."
+      - "Removals cut what a subagent does not need (for example lazy skill descriptions, MCP instructions only for the servers in use, shorter forge notes); no new agent-facing text is added."
+      - "The \"ready\" token count for each agent type is measured before and after in a live forge on yoga."
+    events:
+      - type: filed
+        ts: "2026-12-22T07:57:00Z"
+        host: yoga
+        summary: "Filed from the coordinator's assignment (lean-forge measurement)."

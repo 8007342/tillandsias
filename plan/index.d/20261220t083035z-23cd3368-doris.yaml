@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: local-experts-use-host-lemonade-on-windows-and-macos
+    field: next_action
+    value: 'Windows, seen 2026-12-20 in a running Local Models forge (tray 56.12.18.1): no ollama process or container, and the lane uses the Lemonade relay. Left: one Local Experts call shown to be served by Lemonade there, and the same two checks on macOS'
+    ts: "2026-12-20T08:30:35Z"
+    host: doris
+    replaces_sha256: "27db771ca86c08b806ef8d28d03edcd8d5bf4ba38f909574b7a2d83cd6f4b6ff"
+
+events:
+  - packet_id: local-experts-use-host-lemonade-on-windows-and-macos
+    event:
+      type: note
+      ts: "2026-12-20T08:30:35Z"
+      host: doris
+      summary: |-
+        the backend swap landed (40ad4a2ff); only live checks are left

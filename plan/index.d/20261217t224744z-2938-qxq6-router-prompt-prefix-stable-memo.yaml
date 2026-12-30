@@ -1,0 +1,25 @@
+packets:
+  - packet_id: router-prompt-prefix-stable
+    order: 2938-qxq6
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [opencode-router, local-inference, prompt-cache]
+    related: [2916-irmp, 2891-v9mr]
+    title: "Local-lane prompt prefix diverges at ~60% per turn: llama-server re-prefills 19-27k tokens every turn (f_sim 0.50-0.64)"
+    context: |
+      coordinator 2026-12-17: prompt prefix diverges at ~60% per turn. Live on macuahuitl (v56.12.17.1,
+      Qwen 35B at 131072): 75-115 s of prefill per turn at ~250 tok/s; slot select logs f_sim_best 0.50-0.64,
+      f_keep 0.53-0.71. Something mid-prompt changes per turn (router rewrite, OpenCode prune, a date, or the template).
+    next_action: "Land work/2938-qxq6: hermetic multi-turn router harness diffing consecutive upstream bodies; make router edits append-only; document OpenCode/template causes; router.decision prefix_common_bytes."
+    exit_criteria:
+      - "consecutive router bodies of a growing conversation share a byte-identical prefix up to the previous body's end"
+      - "a control arm shows divergence when an earlier message genuinely changes"
+      - "live: f_sim_best > 0.95 on consecutive turns of one session on macuahuitl"
+    unscoreable: "unpinnable-until-the-guard-exists: litmus opencode-router-prefix-stable is written in the same commit as the fix (1136-n8sh)"
+    events:
+    - {type: filed, ts: "2026-12-17T22:47:44Z", host: memo, summary: "coordinator 2026-12-17: prompt prefix diverges at ~60% per turn"}

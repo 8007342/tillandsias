@@ -8,7 +8,7 @@ minimum; none was built).
 
 ## Context
 
-The grader is three Lua predicates run by `scripts/centicolon-grade.sh`:
+The grader is three Lua predicates run by `scripts/lua/centicolon-grade.lua`:
 `centicolon-extract.lua` (obligations from specs), `centicolon-grade-static.lua`
 (binding, enforcement, reachability, tier) and `centicolon-grade-observed.lua`
 (green records from a results stream). `check-centicolon-ratchet.lua` compares

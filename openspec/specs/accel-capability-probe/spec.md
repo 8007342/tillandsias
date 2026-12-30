@@ -7,7 +7,7 @@ status: active
 authored-by: order 479 (`heterogeneous-inference-specs`), spec-before-implementation
 derived-from: `plan/issues/heterogeneous-inference-cpu-gpu-npu-research-2026-07-24.md`
 gates: order 480 (`accel-capability-probe`), order 481 (`npu-device-passthrough`),
-order 483 (`host-native-sidecar-endpoints`), order 484 (`inference-policy-router`)
+order 483 (`host-native-sidecar-endpoints`)
 
 ## Purpose
 
@@ -179,7 +179,7 @@ anywhere in the document.
   installed
 - **THEN** the record MUST be `usable: false` with
   `unusable_reason: "engine-missing"`
-- **AND** `spec:inference-policy-router` MUST NOT place work on it
+- **AND** no work MUST be placed on it
 
 #### Scenario: NPU becomes usable when a mature lane appears
 - **WHEN** a graph-compiled engine lane for that device is present and named
@@ -245,9 +245,8 @@ When bandwidth is known, the probe MUST compute a roofline decode ceiling of
 measured `decode_tps`. A measured decode below 30% of the roofline MUST set
 `degraded: true` on that (device, engine) measurement with a reason.
 
-A lane marked `degraded` MUST NOT be preferred by
-`spec:inference-policy-router` over a non-degraded lane, even when the
-degraded lane sits on nominally more capable silicon. This encodes the
+A lane marked `degraded` MUST NOT be preferred over a non-degraded lane, even
+when the degraded lane sits on nominally more capable silicon. This encodes the
 research counter-example in which an immature NPU backend delivered 4.1 t/s at
 16.2 J/token while the same host's Vulkan lane delivered 43.8 t/s at
 0.95 J/token.
@@ -401,9 +400,6 @@ record cannot honour the refusal rule above.
 - **Order 483 (`host-native-sidecar-endpoints`)** is gated on PROBE-3 and
   PROBE-7: a sidecar lane may only be offered for a device the probe reports
   `usable: true` with `host-native` in its lanes.
-- **Order 484 (`inference-policy-router`)** is gated on PROBE-3, PROBE-4,
-  PROBE-5, and PROBE-6: the router routes on `usable`, bandwidth, measured
-  scores, and the `degraded` flag, and on nothing else.
 
 ## Litmus Tests
 

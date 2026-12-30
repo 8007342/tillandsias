@@ -2,7 +2,7 @@
 #
 # WHAT IT GUARDS. A validator that compares a version to a bare number EXACTLY
 # (`.schema_version == 2`) makes the first schema bump unpublishable, and stays
-# latent until someone bumps (host-capability-probe.sh, lenovinha 2026-09-02).
+# latent until someone bumps (host-capability-probe, then a .sh, lenovinha 2026-09-02).
 # scripts/lua/check-exact-version-literal-added.lua refuses such a line when a change
 # ADDS it, unless it compares against a named constant, is a floor, or states an
 # `exact-version: <reason>`. The fixture drives the guard over scratch repos
@@ -21,4 +21,4 @@ STEP_LANES="checkout"
 # ORDER 2157-ginp: STEP_READS, the paths this step reads, RECORDED ONLY: never
 # consulted by the class-selector skip (that is STEP_INPUTS, 2118-tnut). First
 # cut: the step's own script plus every repo path it names literally.
-STEP_READS="scripts/host-capability-probe.sh scripts/lua/check-exact-version-literal-added.lua scripts/plan-binary-probe.sh scripts/lua/test-exact-version-literal-added.lua"
+STEP_READS="scripts/lua/host-capability-probe.lua scripts/lua/check-exact-version-literal-added.lua scripts/plan-binary-probe.sh scripts/lua/test-exact-version-literal-added.lua"

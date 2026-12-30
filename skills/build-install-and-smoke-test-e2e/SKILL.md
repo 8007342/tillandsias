@@ -278,7 +278,7 @@ push it. Otherwise continue; on Linux the Podman reset is mandatory.
 
 ### 2·Linux — Podman reset
 
-**Prefer `"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/e2e-step2-linux.lua -- "$LOG_DIR"`** (ported from `scripts/e2e-step2-linux.sh`, 2783-xzrz; it ends in `ok:e2e-step2-linux:6-steps` or names the failed step), which sequences reset →
+**Prefer `"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)" script run scripts/lua/e2e-step2-linux.lua -- "$LOG_DIR"`** (2783-xzrz; it ends in `ok:e2e-step2-linux:6-steps` or names the failed step), which sequences reset →
 capture → empty-store assert → clearer → cold-state probe → straggler probe
 correctly. The inline block below had the 727-kmks defect one section after
 naming it: `scripts/clear-vault-host-credentials.sh` used to run between the

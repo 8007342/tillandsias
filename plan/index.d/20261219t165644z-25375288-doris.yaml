@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: chromium-installer-orphaned-with-false-integration-claims
+    field: status
+    value: completed
+    ts: "2026-12-19T16:56:44Z"
+    host: doris
+
+events:
+  - packet_id: chromium-installer-orphaned-with-false-integration-claims
+    event:
+      type: completed
+      ts: "2026-12-19T16:56:44Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: ccd1668bd git ls-files scripts/install-chromium.sh ok
+  - packet_id: chromium-installer-orphaned-with-false-integration-claims
+    event:
+      type: note
+      ts: "2026-12-19T16:56:44Z"
+      host: doris
+      summary: |-
+        Tombstoned by 2118-fk3w: the script and its litmus are deleted, and the spec's retirement is the change retire-host-chromium-on-demand.

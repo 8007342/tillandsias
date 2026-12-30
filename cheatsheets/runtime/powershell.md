@@ -19,7 +19,7 @@ pull_recipe: see-section-pull-on-demand
 @cheatsheet runtime/windows-native-dev-build.md, runtime/wsl-on-windows.md
 
 **Version baseline**: PowerShell 7.4+ preferred; Windows PowerShell 5.1 ships with the OS and is the lowest common denominator.
-**Use when**: writing or invoking `*.ps1` scripts on a Windows host (e.g. `build-local.ps1`), spawning native exes from a calling shell, or troubleshooting WSL interop output.
+**Use when**: writing or invoking `*.ps1` scripts on a Windows host (e.g. `build-windows-tray.ps1`), spawning native exes from a calling shell, or troubleshooting WSL interop output.
 
 ## Provenance
 
@@ -57,11 +57,11 @@ The CALLING terminal already hosts a shell — do NOT spawn a new console. From 
 
 ```powershell
 # RIGHT — runs in current console, inherits stdin/stdout
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-local.ps1 -Release
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-local.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-windows-tray.ps1 -Release
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-windows-tray.ps1
 
 # WRONG — Start-Process spawns a detached window by default
-Start-Process pwsh -ArgumentList '-File','.\build-local.ps1'
+Start-Process pwsh -ArgumentList '-File','.\scripts\build-windows-tray.ps1'
 
 # RIGHT — if you MUST detach but stay invisible:
 Start-Process pwsh -ArgumentList '-NoProfile','-File','.\worker.ps1' `
@@ -273,7 +273,7 @@ Get-Content .\file.txt | & wsl.exe -- grep error
 
 ## See also
 
-- `runtime/windows-native-dev-build.md` — `build-local.ps1` invocation context
+- `runtime/windows-native-dev-build.md` — where the Windows tray build starts
 - `runtime/wsl-on-windows.md` — WSL distro lifecycle from PowerShell
 - `languages/bash.md` — counterpart for the Linux side of the same build pipelines
 

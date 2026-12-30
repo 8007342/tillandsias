@@ -3384,6 +3384,7 @@ dependencies = [
  "dirs",
  "futures",
  "getrandom 0.4.2",
+ "httparse",
  "hyper 1.9.0",
  "image",
  "keyring",
@@ -3395,6 +3396,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2",
  "signal-hook",
  "tempfile",
@@ -3677,6 +3679,8 @@ dependencies = [
 name = "tillandsias-secure-channel"
 version = "0.1.0"
 dependencies = [
+ "blake2",
+ "curve25519-dalek",
  "hkdf",
  "sha2",
  "snow",

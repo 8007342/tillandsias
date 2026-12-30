@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PODMAN_SYNC_SEARCH_ROOT PODMAN_SYNC_ESCAPE_HATCHES
 -- @read-env PODMAN_SYNC_SEARCH_ROOT
 -- @trace spec:podman-orchestration, order:1533-ew3n
@@ -25,8 +26,14 @@ local raw_allowed = env.get("PODMAN_SYNC_ESCAPE_HATCHES")
 --      or test bundle runs for minutes to about half an hour by design; its
 --      end is the process exit, which the queue waits for as an event (no
 --      poll), and the memory ceiling, not a timeout, bounds it.
--- A seventh needs the same justification here, in the same commit.
-if raw_allowed == nil or raw_allowed == "" then raw_allowed = "6" end
+--   7. mesh_events.rs stream_lines (3009-tau8): the two long-lived Mesh
+--      event sources, `podman events --filter container=tillandsias-warp` and
+--      `podman exec tillandsias-warp ip -o monitor address`, read line by line
+--      for as long as msg-serve runs. Events, not polling (coordinator ruling
+--      2026-12-21); a stream ends with podman or its container and is
+--      subscribed again.
+-- An eighth needs the same justification here, in the same commit.
+if raw_allowed == nil or raw_allowed == "" then raw_allowed = "7" end
 if not text.is_match(raw_allowed, "^-?[0-9]+$") then
     verdict.emit("blocked:podman-sync-bounded:invalid-escape-hatches:" .. raw_allowed, 2)
 end
@@ -83,12 +90,13 @@ if #unreadable > 0 then
         "  why: the listing named files this check could not read, so it cannot say they are clean (2416-pscn)\n"
         .. "  remedy: make them readable, or point PODMAN_SYNC_SEARCH_ROOT at a root this reader can open")
 end
+local scan = require "common.line_scan"   -- 2910-k2ny: skip a file no line of which can match
 local function lines_matching(pattern, filter, include_tests)
     local matches = {}
     for _, file in ipairs(files) do
         if include_tests or not text.is_match(file, [[/tests?/]]) then
             local source = sources[file]
-            if source then
+            if source and scan.may_match(source, pattern) then
                 local normalized, raw = text.lines(source), raw_lines(source)
                 for n, line in ipairs(normalized) do
                     if text.is_match(line, pattern) and (not filter or filter(file, line)) then
@@ -115,6 +123,22 @@ if #hatches > allowed then
     log.raw("expected at most " .. allowed .. " caller-owned spawn(s); found " .. #hatches .. ":")
     for _, line in ipairs(hatches) do log.raw(line) end
     verdict.emit("violation:escape-hatch-grew:" .. #hatches, 1)
+end
+-- 2717-hcm6: run_until_dropped is bounded by its guard (a drop kills and reaps,
+-- pinned by dropping_the_guard_kills_and_reaps_podman), so it is not one of the
+-- caller-owned spawns above. Its callers are counted all the same:
+--   1. readiness.rs watch_exit: `podman wait` beside the notify socket, dropped
+--      when the launch has its one outcome, at the latest at its deadline.
+--   2. that test itself.
+-- A third caller needs its own line here, in the same commit.
+local DROPPED_ALLOWED = 2
+local dropped = lines_matching([=[[.]run_until_dropped[(]]=], function(_, line)
+    return not text.is_match(line, [=[^[[:space:]]*//]=])
+end)
+if #dropped > DROPPED_ALLOWED then
+    log.raw("expected at most " .. DROPPED_ALLOWED .. " run_until_dropped caller(s); found " .. #dropped .. ":")
+    for _, line in ipairs(dropped) do log.raw(line) end
+    verdict.emit("violation:drop-bounded-spawn-grew:" .. #dropped, 1)
 end
 local capture = lines_matching("read_to_end", function(file, line)
     return file:find("tillandsias-podman/src/", 1, true) and not text.is_match(line, [=[^[[:space:]]*//]=])

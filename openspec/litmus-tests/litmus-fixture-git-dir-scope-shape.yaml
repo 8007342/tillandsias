@@ -22,12 +22,12 @@ critical_path:
   - step: "git-dir writes refused (fs, proc.run, runner), scope enforced, scratch writes and regime=gate unaffected, the real gate files byte-identical"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-fixture-git-dir-scope.lua 2>&1 | tail -n 1"
     timeout_ms: 300000
-    expected_behavior: "ok:fixture-git-dir-scope:12 arms"
+    expected_behavior: "ok:fixture-git-dir-scope:13 arms"
 
 observability:
   traces:
     - "@trace spec:command-policies"
-  expected_log: "ok:fixture-git-dir-scope:12 arms"
+  expected_log: "ok:fixture-git-dir-scope:13 arms"
   log_fields:
     spec: "command-policies"
     test: "fixture-git-dir-scope-shape"

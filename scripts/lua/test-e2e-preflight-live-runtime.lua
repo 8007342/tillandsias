@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace spec:meta-orchestration, order:442, order:723-fndi, order:769-g2wr, order:1186-w3ph, order:1202-jpzy, order:2376-dcir, order:2903-3qtg
 --

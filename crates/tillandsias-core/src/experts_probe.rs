@@ -81,6 +81,18 @@ pub const TOP_TOKENS: usize = 16;
 /// quantisation drift between engines and still catches garbage.
 pub const COSINE_MIN: f64 = 0.99;
 
+/// 2918-exrb: the p90 of `xs` (linear interpolation), None when empty.
+pub fn p90_of(xs: &[f64]) -> Option<f64> {
+    if xs.is_empty() {
+        return None;
+    }
+    let mut s = xs.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    let k = (s.len() - 1) as f64 * 0.9;
+    let (f, c) = (k.floor() as usize, k.ceil() as usize);
+    Some(s[f] + (s[c] - s[f]) * (k - f as f64))
+}
+
 /// The least measured decode speed (tokens/s) at which a rung's explainer is
 /// admitted on a device. design.md 4.2 names no number, so this packet picks
 /// one: an explanation must stream at least about reading speed (roughly 5
@@ -185,6 +197,15 @@ pub struct ProbeRecord {
     pub prefill_tps: Option<f64>,
     /// Generated tokens/s, the slowest run. None for an embedder.
     pub decode_tps: Option<f64>,
+    /// 2918-exrb: p90 over the runs of the per-prompt wall time, in ms (one
+    /// run's time over the prompt count, without the model load). None when
+    /// not measured; a record written before this field reads as None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p90_ms: Option<f64>,
+    /// 2918-exrb: seconds a real load took, the slowest seen. None when the
+    /// model was already loaded in every run, so never a warm load's few ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_s: Option<f64>,
     /// UTC, RFC 3339.
     pub measured_at: String,
 }
@@ -363,6 +384,7 @@ impl AgreementProbe for MeasuredProbe<'_> {
         Some(MeasuredSpeed {
             prefill_tps: r.prefill_tps,
             decode_tps: r.decode_tps,
+            p90_ms: r.p90_ms,
         })
     }
 
@@ -455,6 +477,11 @@ pub struct RunResult {
     pub outputs: Vec<ProbeOutput>,
     pub prefill_tps: Option<f64>,
     pub decode_tps: Option<f64>,
+    /// Wall time of the prompts alone, without the model load. None when the
+    /// backend cannot tell them apart: the whole run's time counts.
+    pub prompts_ms: Option<f64>,
+    /// Seconds the model load took, when this run really loaded it.
+    pub load_s: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -545,6 +572,12 @@ impl RunnerRefusal {
     }
 }
 
+/// One run's time per prompt: the prompts alone when the backend timed them,
+/// else the whole run.
+fn per_prompt_ms(r: &RunResult, elapsed_ms: f64) -> f64 {
+    r.prompts_ms.unwrap_or(elapsed_ms) / PROBE_PROMPTS.len().max(1) as f64
+}
+
 fn slowest(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -630,12 +663,14 @@ impl ProbeRunner<'_> {
             .map_err(|e| RunnerRefusal::ReferenceFailed {
                 detail: format!("{e:?}"),
             })?;
+        let ref_started = std::time::Instant::now();
         let reference = self
             .backend
             .run(&cpu, model, task, PROBE_PROMPTS)
             .map_err(|e| RunnerRefusal::ReferenceFailed {
                 detail: format!("{e:?}"),
             })?;
+        let ref_elapsed_ms = ref_started.elapsed().as_secs_f64() * 1000.0;
 
         let mut agreement = Agreement::Agrees {
             method: match task {
@@ -644,6 +679,8 @@ impl ProbeRunner<'_> {
             },
         };
         let (mut prefill, mut decode) = (None, None);
+        let mut prompt_ms: Vec<f64> = Vec::new();
+        let mut load_s: Option<f64> = None;
         let mut runs = 0;
         // Every run is compared with the CPU reference; the first bad one ends
         // the session (fail fast).
@@ -670,6 +707,8 @@ impl ProbeRunner<'_> {
                     }
                     prefill = slowest(prefill, r.prefill_tps);
                     decode = slowest(decode, r.decode_tps);
+                    prompt_ms.push(per_prompt_ms(&r, started.elapsed().as_secs_f64() * 1000.0));
+                    load_s = load_s.into_iter().chain(r.load_s).reduce(f64::max);
                 }
                 Err(BackendError::EngineMissing { detail }) if run == 1 => {
                     return Err(RunnerRefusal::EngineMissing {
@@ -688,6 +727,7 @@ impl ProbeRunner<'_> {
             }
         }
         let agrees = matches!(agreement, Agreement::Agrees { .. });
+        let p90 = p90_of(&prompt_ms);
         let record = |dev: &MeasuredDevice, v: DeviceVersions, agreement, p, dc| ProbeRecord {
             schema_version: PROBE_SCHEMA_VERSION,
             key: ProbeKey {
@@ -703,6 +743,8 @@ impl ProbeRunner<'_> {
             agreement,
             prefill_tps: p,
             decode_tps: dc,
+            p90_ms: None,
+            load_s: None,
             measured_at: now_utc.into(),
         };
         let dev_rec = record(
@@ -712,6 +754,9 @@ impl ProbeRunner<'_> {
             prefill.filter(|_| agrees),
             decode.filter(|_| agrees),
         );
+        let mut dev_rec = dev_rec;
+        dev_rec.p90_ms = p90.filter(|_| agrees);
+        dev_rec.load_s = load_s.filter(|_| agrees);
         let mut cpu_rec = record(
             &cpu,
             cpu_v,
@@ -722,6 +767,9 @@ impl ProbeRunner<'_> {
             reference.decode_tps,
         );
         cpu_rec.runs = 1;
+        // The CPU reference is one run: its p90 is that run's per-prompt time.
+        cpu_rec.p90_ms = Some(per_prompt_ms(&reference, ref_elapsed_ms));
+        cpu_rec.load_s = reference.load_s;
         Ok((dev_rec, cpu_rec))
     }
 }
@@ -824,6 +872,8 @@ pub fn demote(
         agreement: Agreement::Disagrees { disagreement },
         prefill_tps: None,
         decode_tps: None,
+        p90_ms: None,
+        load_s: None,
         measured_at: now_utc.into(),
     };
     cache.upsert(r.clone());

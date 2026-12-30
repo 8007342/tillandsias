@@ -45,6 +45,14 @@ critical_path:
     timeout_ms: 20000
     expected_behavior: "ok: terminal status pin admitted"
 
+  - step: "NEGATIVE CONTROL: of six pinned packets, exactly the two non-terminal ones are refused, by name"
+    # 2914-dfpp: the packets are asked about four at a time, side by side. An answer
+    # read against the wrong packet would keep the COUNT right, so the names are
+    # checked too; one sits in each batch.
+    command: "MFPLAN=\"$(mf_plan_binary)\" || { echo 'FAIL: no runnable tillandsias-plan'; exit 1; }; mkdir -p target; D=$(mktemp -d target/gt-pin.XXXXXX); mkdir -p \"$D/plan\" \"$D/cases\"; printf 'plan_index:\\n  version: v1\\n  steps:\\n' > \"$D/plan/index.yaml\"; printf 'cases:\\n' > \"$D/cases/case.yaml\"; for i in 1 2 3 4 5 6; do case $i in 2) s=ready;; 6) s=ready;; *) s=completed;; esac; printf '    - packet_id: many-%s\\n      order: 901%s\\n      title: \"many\"\\n      status: %s\\n      desired_release: v0.5\\n' $i $i $s >> \"$D/plan/index.yaml\"; printf '  - packet_id: many-%s\\n    status: %s\\n' $i $s >> \"$D/cases/case.yaml\"; done; out=$(TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" TILLANDSIAS_GROUNDTRUTH_LEDGER_ROOT=\"$PWD/$D\" \"$MFPLAN\" script run scripts/lua/check-groundtruth-mutable-status-pins.lua -- \"$D/cases\" 2>&1); rm -rf \"$D\"; case \"$out\" in *\"'many-2' whose LIVE status is 'ready'\"*\"'many-6' whose LIVE status is 'ready'\"*violation:mutable-status-pin:2*) echo 'ok: the two non-terminal pins are refused by name';; *) echo \"FAIL: $out\"; exit 1;; esac"
+    timeout_ms: 20000
+    expected_behavior: "ok: the two non-terminal pins are refused by name"
+
   - step: "the REAL groundtruth corpus is clean (no live non-terminal status pins)"
     command: "MFPLAN=\"$(mf_plan_binary)\" || { echo 'FAIL: no runnable tillandsias-plan'; exit 1; }; mf_stage prod 0 OUT -- env TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/check-groundtruth-mutable-status-pins.lua && mf_holds_ere OUT '^ok:groundtruth-status-pins:[0-9]+ live-checked' && echo 'ok: real corpus clean'"
     timeout_ms: 20000

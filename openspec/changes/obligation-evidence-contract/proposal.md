@@ -13,7 +13,7 @@ decisions and the questions still open are in `design.md`.
 
 The public level-5 document states a release rule ("non-increase of d_v") and a
 seven-rung evidence chain. Measured on trunk `e1f8d7f01` with
-`scripts/centicolon-grade.sh`:
+`scripts/lua/centicolon-grade.lua`:
 
 | fact | value |
 |---|---|

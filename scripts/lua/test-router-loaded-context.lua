@@ -1,5 +1,6 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
--- @trace order:2755-6zuw, spec:inference-policy-router
+-- @trace order:2935-w5e4, order:2755-6zuw, spec:inference-policy-router
 --
 -- test-router-loaded-context.lua — a turn fits a model by the context the HOST
 -- loads it with, not the idle default Lemonade's /models prints. doris
@@ -40,18 +41,23 @@ local REL = "target/plan-scratch/router-loaded-context-" .. tostring(time.now_ms
 local ABS = ROOT .. "/" .. REL
 fs.mkdir(REL)
 fs.write(REL .. "/roles.json", json.encode({ profiles = { windows = { max_resident = 5, chat_ctx_size = 65536,
-    roles = { THINK = { "Warm-35B", "Cold-27B" } } } } }))
+    -- 2935-w5e4: none of these is LARGE (a small role shares them, size 8), so
+    -- the resident-only large-model guard (test-router-resident-guard.lua) stays
+    -- out of the way and these arms test the context alone.
+    roles = { THINK = { "Warm-35B", "Cold-27B" }, FAST = { "Warm-35B", "Cold-27B" } } } } }))
 
 fs.write(REL .. "/drive.mjs", table.concat({
     'import http from "node:http"; import { spawn } from "node:child_process";',
     'const [router, roles, basePort] = process.argv.slice(2);',
-    'const model = (id, context_length) => ({ id, context_length, downloaded: true, labels: ["chat", "tool-calling"], recipe: "llamacpp", size: 22 });',
+    'const model = (id, context_length) => ({ id, context_length, downloaded: true, labels: ["chat", "tool-calling"], recipe: "llamacpp", size: 8 });',
     'const MODELS = [model("Warm-35B", 32768), model("Cold-27B", 65536), model("Wide-Other", 262144), model("Narrow-Other", 32768)];',
-    'let loaded = [];',
+    'let loaded = [], flat = false;',
     'const stub = http.createServer((req, res) => { let raw = ""; req.on("data", c => raw += c); req.on("end", () => {',
     '  const json = v => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };',
     '  if (req.url.endsWith("/models")) return json({ data: MODELS });',
-    '  if (req.url.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: loaded.map(([model_name, ctx_size]) => ({ model_name, type: "llm", status: "ready", recipe_options: { ctx_size } })) });',
+    '  if (req.url.endsWith("/health")) return json({ status: "ok", max_models: { llm: -1 }, all_models_loaded: loaded.map(([model_name, ctx_size]) => ({ model_name, type: "llm", status: "ready", ...(flat ? { ctx_size } : { recipe_options: { ctx_size } }) })) });',
+    '  // 2935-w5e4: free memory for the cold-load guard: room for any of these, so the arms test the context alone.',
+    '  if (req.url.endsWith("/system-info")) return json({ devices: { gpu: { free_vram_gb: 200 } } });',
     '  json({ model: JSON.parse(raw).model, choices: [{ message: { role: "assistant", content: "SERVED:" + JSON.parse(raw).model } }] }); }); });',
     'await new Promise(r => stub.listen(Number(basePort), "127.0.0.1", r));',
     'const rp = Number(basePort) + 1;',
@@ -64,6 +70,7 @@ fs.write(REL .. "/drive.mjs", table.concat({
     '  body: JSON.stringify({ model: "think", messages: [{ role: "user", content: "x".repeat((tokens - 2048) * 3) }] }) }); return ((await x.text()).match(/SERVED:([\\w-]+)/) || [])[1] || "none"; };',
     'const out = { warm: await turn(40000, [["Warm-35B", 65536]]), cold: await turn(40000, [["Narrow-Other", 32768]]), over: await turn(70000, [["Warm-35B", 65536]]),',
     '  small: await turn(40000, [["Warm-35B", 32768]]), think: await turn(3000, [["Warm-35B", 65536]]) };',
+    'flat = true; out.flat = await turn(40000, [["Warm-35B", 32768]]); flat = false;', -- the relay's /health lists ctx_size flat
     'r.kill(); const rp2 = rp + 1; const r2 = spawn(process.execPath, [router], { env: { ...env, OPENCODE_ROUTER_PORT: String(rp2), TILLANDSIAS_LEMONADE_TRANSPORT: "relay" }, stdio: "ignore" });',
     'const at2 = `http://localhost:${rp2}`; for (let i = 0; i < 80; i++) { try { if ((await fetch(at2 + "/health")).ok) break; } catch {} await new Promise(s => setTimeout(s, 100)); }',
     'loaded = [["Warm-35B", 65536]]; const x2 = await fetch(at2 + "/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(20000), headers: { "content-type": "application/json" },',
@@ -86,6 +93,7 @@ arm("3 OVER a turn past the loaded context moves", r.over == "Wide-Other", r.ove
 arm("4 SMALL a model resident with a smaller context is believed", r.small == "Cold-27B", r.small)
 arm("5 THINK a short turn goes to the first THINK model", r.think == "Warm-35B", r.think)
 arm("6 OTHER a model outside the role map keeps what /models prints", r.other == "Wide-Other", r.other)
+arm("8 FLAT the tray relay's /health shape (ctx_size beside model_name) is believed too", r.flat == "Cold-27B", r.flat)
 arm("7 RELAY through the relay a non-role, non-resident model is never picked", r.relay ~= nil and r.relay ~= "Wide-Other", r.relay)
 
 proc.run({ argv = { "rm", "-rf", ABS } })

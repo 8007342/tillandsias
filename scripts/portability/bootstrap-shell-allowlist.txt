@@ -178,3 +178,8 @@ scripts/remote-probe-judge.sh
 # exactly then, and git would keep our side with no conflict markers (coordinator
 # 2026-12-14, 2872-fusw).
 scripts/merge-floor-driver.sh
+
+# The macOS release job runs it on a GitHub macOS runner that never builds a
+# plan binary (release.yml "Build styled DMG" step), so a Lua port could not run there
+# (2758-8dkc, macuahuitl ruling 2026-12-10).
+scripts/build-macos-dmg.sh

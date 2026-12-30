@@ -1,0 +1,24 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-rungs-respect-card-size-and-profile-args
+    field: title
+    value: 'Every local OpenCode load goes through the router: (A) the Local Models lane drops the direct lemonade/<id> provider; (B) per-model saved options so any on-demand load carries a fitting -ngl and a ctx floor'
+    ts: "2026-12-20T23:31:55Z"
+    host: lenovinha
+    replaces_sha256: "beed479011143e892c30789bcfc37f087f2ddcb99ea1740f28099ba7edefb960"
+    agent_id: linux-lenovinha-claude-20261220t233155z
+
+events:
+  - packet_id: experts-rungs-respect-card-size-and-profile-args
+    event:
+      type: note
+      ts: "2026-12-20T23:31:55Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261220t233155z
+      summary: |-
+        root cause was the direct provider, not the rung planner; scope C chosen by macuahuitl-fedora 2026-12-20

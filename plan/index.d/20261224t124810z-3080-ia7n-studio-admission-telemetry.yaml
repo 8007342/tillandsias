@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: studio-admission-telemetry
+    order: 3080-ia7n
+    title: "each studio job admission leaves a curated studio.admission span: granted, waiting or refused, with the wait and the reservation figures behind a refusal"
+    status: ready
+    kind: feature
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3077-y766, 3042-ramx]
+    unscoreable: false
+    verifiable_closure: "A refused and a granted studio admission each leave a studio.admission span the curated digest admits, with need, available, reserved and cap in MiB."
+    context: >-
+      The studio half of the telemetry section of the local-resource-arbiter proposal
+      (#2782, specs/local-resource-telemetry), split by the coordinator 2026-12-24: the
+      Lemonade load/unload half goes to doris (Local Models lane). The operator asked
+      to learn about loading and unloading and add telemetry there. Local only, through
+      the existing curated socket and digest; no exporter, no prompt or workflow text.
+    exit_criteria:
+      - "A refused and a granted admission each produce a studio.admission span the digest admits, with the refusal's reservation figures."
+      - "A ticket that waits produces a waiting span with its attempt and retry_after_s."
+    events:
+      - type: filed
+        ts: "2026-12-24T12:48:10Z"
+        host: yoga
+        summary: "Filed from the coordinator's split of the arbiter telemetry ask."

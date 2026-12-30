@@ -124,6 +124,9 @@ fn claim_for(smc: Option<&serde_json::Value>, id: &str, backend: Option<&str>) -
 /// 2717-c77j: the lines an agent reads about this host's local models: one
 /// per model with a measured claim, naming its context bound, so a small model
 /// is told what it can and cannot be handed. Empty when nothing was measured.
+/// Only tests call it until a reader wires it in (2958-m2ya: outside tests it
+/// was dead code, and `-D warnings` failed for the tray feature set).
+#[cfg(test)]
 pub(crate) fn render_claims(r: &CapabilityRecord) -> String {
     let mut out = String::new();
     for (id, m) in &r.models {

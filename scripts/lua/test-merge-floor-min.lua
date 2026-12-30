@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2118-asur
 -- @env TILLANDSIAS_PLAN_BIN PATH HOME TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

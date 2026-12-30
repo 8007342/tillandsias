@@ -24,7 +24,7 @@ committed_for_project: true
 Win32 `NotifyIcon` binary `tillandsias-tray.exe`) on a Windows MSVC host.
 This is the windows-next architecture: a thin native tray driving ONE Fedora
 WSL2 VM (headless + podman enclave) over vsock. NOT the older src-tauri /
-podman-machine line — see the superseded `windows-native-dev-build.md`.
+podman-machine line, which is gone.
 
 ## Toolchain (one-time)
 

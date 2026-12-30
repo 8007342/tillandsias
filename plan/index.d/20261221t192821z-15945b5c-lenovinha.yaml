@@ -1,0 +1,23 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-launch-serves-the-image-plan-binary-and-rebuilds-a-newer-checkout-in-the-background
+    field: status
+    value: ready
+    ts: "2026-12-21T19:28:21Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261221t192818z
+
+events:
+  - packet_id: forge-launch-serves-the-image-plan-binary-and-rebuilds-a-newer-checkout-in-the-background
+    event:
+      type: note
+      ts: "2026-12-21T19:28:21Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261221t192818z
+      summary: |-
+        released by lenovinha 2026-12-21: no work open here; held since 2026-12-11/12 by an earlier session. What is left is the row's own exit criteria; PRs #2328/#2334/#2339/#2346 landed slices of the cycle-metrics port

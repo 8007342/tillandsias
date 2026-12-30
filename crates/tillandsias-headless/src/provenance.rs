@@ -97,7 +97,9 @@ pub struct Record {
     pub workflow: Option<(String, String)>,
     pub models: Vec<ModelFile>,
     pub inputs: Vec<Input>,
-    pub seed: u64,
+    /// The seed a sampler actually received; `None` when no node took one (3034-i563:
+    /// a record never names a seed nothing used).
+    pub seed: Option<u64>,
     pub prompt: String,
     pub negative_prompt: String,
     pub tier: Option<String>,
@@ -246,7 +248,7 @@ mod tests {
             workflow: None,
             models: vec![],
             inputs: vec![],
-            seed: 7,
+            seed: Some(7),
             prompt: "a fox".into(),
             negative_prompt: String::new(),
             tier: Some("I0".into()),

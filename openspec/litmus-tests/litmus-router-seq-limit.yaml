@@ -21,12 +21,12 @@ critical_path:
   - step: "per-model per-sequence limits, live and static, the real linux-cuda profile, and the flat-65536 negative control"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-seq-limit.lua 2>&1"
     timeout_ms: 180000
-    expected_behavior: "ok:router-seq-limit:6 arms"
+    expected_behavior: "ok:router-seq-limit:9 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms LIVE, WRITE, STATIC, REAL, NEGATIVE, POSITIVE"
+  expected_log: "arms LIVE, WRITE, STATIC, REAL, NEGATIVE, POSITIVE, ALIAS-CUDA, NOTE, PARITY"
   log_fields:
     spec: "inference-policy-router"
     test: "router-seq-limit"

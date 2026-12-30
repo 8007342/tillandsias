@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: two-windows-cheatsheets-still-describe-podman-machine
+    field: status
+    value: completed
+    ts: "2026-12-20T04:38:05Z"
+    host: doris
+
+events:
+  - packet_id: two-windows-cheatsheets-still-describe-podman-machine
+    event:
+      type: completed
+      ts: "2026-12-20T04:38:05Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 47de427d6
+  - packet_id: two-windows-cheatsheets-still-describe-podman-machine
+    event:
+      type: note
+      ts: "2026-12-20T04:38:05Z"
+      host: doris
+      summary: |-
+        landed in #2657: both sheets describe the tillandsias distro

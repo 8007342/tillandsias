@@ -112,5 +112,14 @@ if [[ "$agent_status" -ne 0 ]] && grep -Eqi 'unauthorized|(^|[^0-9])401([^0-9]|$
         echo "Run 'tillandsias --codex-login' when ready, then launch again." >&2
     fi
 fi
+# order:3104-qrz4 (change forge-harness-crash-survival, tasks 1-2): a harness that died of a
+# signal other than an ordered shutdown leaves its unpushed commits and dirty trees in the
+# project cache before --rm removes the container. Logged only; it never changes the status.
+CRASH_SALVAGE_LIB="${TILLANDSIAS_CRASH_SALVAGE_LIB:-/usr/local/lib/tillandsias/lib-crash-salvage.sh}"
+if [[ -r "$CRASH_SALVAGE_LIB" ]]; then
+    # shellcheck source=lib-crash-salvage.sh
+    source "$CRASH_SALVAGE_LIB"
+    crash_salvage_on_exit "$agent_status" || true
+fi
 rm -f "$err_copy"
 exit "$agent_status"

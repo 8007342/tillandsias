@@ -208,9 +208,10 @@ mod tools {
     pub fn forge_scratch_volume(project: &str, instance: &str) -> Option<String> {
         let name = lane_volume(project, instance);
         let _ = podman_ok(&["volume", "rm", &name]);
-        podman_ok(&["volume", "create", "--ignore", &name])
-            .ok()
-            .map(|_| name)
+        podman_ok(&["volume", "create", "--ignore", &name]).ok()?;
+        // 3100-imgw: the audio studio is uid 1001 too.
+        crate::imagegen_tool::open_lane_volume(&name, &|args| podman_ok(args));
+        Some(name)
     }
 
     /// Forge teardown: the audio goes with the forge.
@@ -223,6 +224,7 @@ mod tools {
     pub fn lane_host_dir(project: &str, instance: &str) -> Result<PathBuf, String> {
         let name = lane_volume(project, instance);
         podman_ok(&["volume", "create", "--ignore", &name])?;
+        crate::imagegen_tool::open_lane_volume(&name, &|args| podman_ok(args));
         podman_ok(&["volume", "inspect", "--format", "{{.Mountpoint}}", &name]).map(PathBuf::from)
     }
 
@@ -333,7 +335,7 @@ mod tools {
             workflow: None,
             models: Vec::new(),
             inputs: vec![input],
-            seed: 0,
+            seed: Some(0),
             prompt: String::new(),
             negative_prompt: String::new(),
             tier: None,

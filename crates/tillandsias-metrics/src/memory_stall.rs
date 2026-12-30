@@ -181,6 +181,12 @@ impl StallWatch {
         None
     }
 
+    /// Whether any container is inside a stall episode (the PSI-driven watch
+    /// keeps sampling until each episode's recovery is named).
+    pub fn any_stalled(&self) -> bool {
+        self.stalled.values().any(|v| *v)
+    }
+
     /// Drop state for containers no longer present, so a recreated forge of
     /// the same name starts from a fresh baseline.
     pub fn retain(&mut self, present: &[String]) {

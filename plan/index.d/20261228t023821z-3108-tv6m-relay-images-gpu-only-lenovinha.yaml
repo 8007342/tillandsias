@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: relay-image-routes-refuse-a-cpu-backend
+    order: 3108-tv6m
+    title: "the relay's image routes and one-shot engine runs refuse when the render would happen on the CPU"
+    status: ready
+    kind: enhancement
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3097-amdi, 3098-ofld]
+    unscoreable: false
+    verifiable_closure: "On a host with no usable GPU, a relay /api/v1/images/* call is refused with gpu_required before any byte reaches Lemonade; a one-shot sd-cli run whose log places the whole model on the CPU is stopped before sampling."
+    context: >-
+      Operator ruling 2026-12-27: images render only on GPU hosts, and CPU-only is an early refusal.
+      PR 2824 (3097-amdi) covers the studio, image.generate and the resident engine. Two ways to the
+      CPU remain. The relay (crates/tillandsias-lemonade-relay/src/lib.rs, step 5a) admits an image
+      job without knowing whether Lemonade's sd-cpp backend is a CPU one. A one-shot sd-cli run
+      (LoRA, ControlNet, inpaint) learns its placement only from the finished log.
+    exit_criteria:
+      - "A relay fixture with no usable GPU refuses an images route by name and the upstream sees no request; today's code forwards it."
+      - "A fixture log that places the model on the CPU stops the one-shot run before its first step."
+    events:
+      - {type: filed, ts: "2026-12-28T02:38:21Z", host: lenovinha, agent_id: linux-lenovinha-claude-20261228t023821z, summary: "Filed as the remainder of 3097-amdi."}
+events:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: note
+      ts: "2026-12-28T02:38:21Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t023821z
+      summary: |-
+        Operator ruling 2026-12-27 replaces this row's closure: images render only on GPU hosts, so a CPU-only host is refused early with gpu_required instead of a CPU-only notice. PR 2824 (work/3097-amdi) implements it; the relay route stays named for AMD and Intel. The rest is 3108-tv6m.

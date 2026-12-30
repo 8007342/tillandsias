@@ -392,6 +392,21 @@ if [ -r /usr/local/lib/tillandsias/lib-provider-limit.sh ] \
     exit 75
 fi
 if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
+    # 2918-9caj: the Local Models lane runs the prompt on the agent and model
+    # its config names (--agent/--model, opencode 1.19.6 `run`); otherwise
+    # OpenCode's own default (build · big-pickle) wins. A cloud model under
+    # --local-models is refused before anything runs. Other lanes: unchanged.
+    oc_lane_args=()
+    if [ "${TILLANDSIAS_OPENCODE_LANE:-}" = local-models ]; then
+        if ! _oc_sel="$(local_models_run_selection /home/forge/.config/opencode/config.json)"; then
+            echo "$_oc_sel"
+            trace_lifecycle "exec" "$_oc_sel (2918-9caj)"
+            exit 78
+        fi
+        { IFS= read -r _oc_agent; IFS= read -r _oc_model; } <<<"$_oc_sel"
+        [ -n "$_oc_agent" ] && oc_lane_args+=(--agent "$_oc_agent")
+        oc_lane_args+=(--model "$_oc_model")
+    fi
     # 2609-pqts: the guard's verdict on the lane log, measured, not inferred.
     forge_print_credential_guard_verdict "${PROJECT_DIR:-$PWD}"
     trace_lifecycle "exec" "launching prompted opencode run (supervised, 767-nkkq)"
@@ -403,8 +418,34 @@ if [ -n "${TILLANDSIAS_OPENCODE_PROMPT:-}" ]; then
     if [ -x /usr/local/bin/opencode-tool-start-follower ]; then
         /usr/local/bin/opencode-tool-start-follower &
     fi
+    # 2952-5rcx: `opencode run` exits 1 on any session error; one the local
+    # router marked recoverable (overflow, transient) continues the session
+    # (`run --continue`), at most TILLANDSIAS_OPENCODE_CONTINUE_MAX times, each
+    # announced (harness-supervisor). 0 turns it off.
+    export HARNESS_CONTINUE_MAX="${TILLANDSIAS_OPENCODE_CONTINUE_MAX:-2}"
+    export HARNESS_CONTINUE_MARKER="${OPENCODE_ROUTER_RECOVERABLE_FILE:-/tmp/opencode-router-recoverable}"
+    export HARNESS_CONTINUE_FLAG="--continue"
+    export HARNESS_CONTINUE_PROMPT="Continue the task from where it stopped. The last step ended on a recoverable error (context size or a busy model); check the current state before repeating any action."
+    # 2965-g4cx: after a context overflow the lane starts a FRESH session with
+    # this handoff, the original prompt, and the approved continuation sentence
+    # (harness-supervisor.sh), never --continue on the session that overflowed.
+    export HARNESS_CONTINUE_OVERFLOW_PROMPT="A previous attempt at this task ran out of context and its session was closed. This is a new session with the same task. Check the current state (git status, git log, the files already changed) before repeating any step, and do not redo work that is already done. The task was:"
+    export HARNESS_CONTINUE_OVERFLOW_TAIL="Continue with the remaining steps. When everything is done, end with DONE. If you cannot continue, end with BLOCKED: <reason>."
+    # 2957-d7vr: a small local model may end its turn mid-task and `opencode run`
+    # then exits 0. The prompt ends with the completion suffix, and an exit 0
+    # whose final text does not end with DONE or BLOCKED: <reason> continues the
+    # session with the SAME continuation sentence as the overflow reseed (one
+    # constant), at most TILLANDSIAS_OPENCODE_IDLE_CONTINUE_MAX times (default
+    # 5; 0 turns it off), on its own counter.
+    OC_COMPLETION_SUFFIX="When the task is complete, end your final message with DONE; if you are blocked, end with BLOCKED: <reason>."
+    export HARNESS_COMPLETION_SUFFIX="$OC_COMPLETION_SUFFIX"
+    export HARNESS_IDLE_CONTINUE_MAX="${TILLANDSIAS_OPENCODE_IDLE_CONTINUE_MAX:-5}"
+    export HARNESS_IDLE_CONTINUE_PROMPT="$HARNESS_CONTINUE_OVERFLOW_TAIL"
+    export HARNESS_IDLE_READER="/usr/local/bin/opencode-session-tail"
     exec /usr/local/bin/harness-supervisor opencode \
-        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT"
+        "$OC_BIN" run "${oc_auto_args[@]}" "${oc_lane_args[@]}" "${oc_format_args[@]}" "$TILLANDSIAS_OPENCODE_PROMPT
+
+$OC_COMPLETION_SUFFIX"
 elif [ "$IS_DIAGNOSTICS" = "true" ]; then
     trace_lifecycle "exec" "launching unattended opencode run (supervised, 767-nkkq)"
     # Execute the unattended loop run command.

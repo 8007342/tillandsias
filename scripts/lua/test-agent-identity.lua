@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:756-hn3a, order:743-mgf3, spec:methodology-accountability, order:2313-gbza
 --
@@ -75,6 +76,11 @@ for _, p in ipairs{ "iso/scripts/lua", "iso/lib", "iso/lib/lua", "iso/lib/lua/co
 fs.write(d.rel .. "/iso/scripts/lua/mo-full-attest.lua", fs.read("scripts/lua/mo-full-attest.lua"))
 for _, m in ipairs{ "mofull_host", "git", "proc", "shell" } do
     fs.write(d.rel .. "/iso/lib/lua/common/" .. m .. ".lua", fs.read("lib/lua/common/" .. m .. ".lua"))
+end
+if not fixture.makes_links() then
+    out.line("skip: 11 11b no symlinks on this host: the PATH holding bash alone is a link to it")
+    T:finish()
+    return
 end
 local BASHBIN = fixture.which("bash")
 if not BASHBIN then T:refuse("setup:no-bash") end

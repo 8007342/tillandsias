@@ -1,0 +1,36 @@
+# @trace spec:ci-release
+# @trace spec:macos-tray-build-and-release
+# @trace order:3095-ce5n
+#
+# GitHub's hosted arm64 Macs had no capacity for four cuts (2026-12-09 to
+# 2026-12-25), so the macOS release job builds on a hosted Intel Mac. The
+# product must stay arm64, and the router sidecar must stay aarch64: its build
+# script derives the target from uname -m, which on Intel is the wrong one.
+name: litmus:macos-tray-build-host
+spec: ci-release
+phase: pre-build
+description: >-
+  scripts/build-macos-tray.sh accepts an Intel or Apple Silicon Mac, refuses any other machine or a missing aarch64-apple-darwin target by name, builds the tray with an explicit arm64 target and pins the aarch64 router sidecar. The release job runs on an Intel host, checks the binary's architecture with lipo, never executes the app, and installs zig from a sha256-pinned download instead of compiling it through Homebrew.
+severity: high
+size: instant
+
+preconditions:
+  - the plan binary (resolve_plan_binary) and a POSIX shell; uname, rustc, cargo and the Apple tools are stubs, nothing is built
+
+critical_path:
+  - step: "host gate on x86_64, arm64 and another machine; missing target; sidecar pin; build and release job source"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-macos-tray-build-host.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:macos-tray-build-host:8 arms"
+
+observability:
+  traces:
+    - "@trace spec:ci-release"
+  expected_log: "eight arms; arm 1 (an x86_64 Mac is accepted and targets arm64) is the litmus"
+  log_fields:
+    spec: "ci-release"
+    test: "macos-tray-build-host"
+
+rollback:
+  on_failure: "read the FAIL lines; the host gate, target and sidecar pin are in scripts/build-macos-tray.sh sections 1, 2 and 4, the job is macos-release in .github/workflows/release.yml"
+  command: "grep -nE 'TRAY_TARGET|TILLANDSIAS_SIDECAR_TARGET|lipo' scripts/build-macos-tray.sh .github/workflows/release.yml"

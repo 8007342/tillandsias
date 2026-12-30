@@ -1,0 +1,34 @@
+packets:
+  - packet_id: small-model-unload-prewarm-advice-from-router-spans
+    order: 2918-x2c9
+    status: implemented
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [local-experts, inference-policy-router]
+    related: [2918-exrb, 2918-cdzw, 2891-v9mr]
+    title: "Slice 3 of 2918-exrb: unload and pre-warm advice from router.decision spans (idle > k x load_s only when a load needs room; pre-warm and double k when cold arrivals push queue p90 over the SLO)"
+    context: |
+      Design section (c) of plan/issues/small-model-placement-design-2026-12-17.md, on the gen_ai.* fields of 2891-v9mr.
+      New crates/tillandsias-headless/src/router_usage.rs: Usage::observe reads served router.decision spans (ts_ms,
+      queue_wait, warm) into a per-model book (last ts, last 64 queue waits, cold count, k from 20). unload_advice
+      advises only when need_mib > 0 and only for a candidate with a measured load_s whose idle exceeds k x load_s,
+      longest idle first; an unmeasured load_s is never advised. prewarm_advice fires when cold arrivals exist and the
+      queue p90 is over the SLO; it doubles k (cap 160) and clears the cold count. Every advice carries its numbers.
+      Advisory only: it calls no engine; lane rules stay in router_residency. Wiring it into the residency loop (and
+      load_s into the probe record) is the next slice.
+      Clippy -D warnings native clean; headless on musl stops in a ring build script on this Windows host, so a Linux
+      host should run clippy gnu/musl.
+    next_action: "Land; Linux clippy gnu/musl; then wire the advice into the residency loop with measured load_s."
+    exit_criteria:
+      - "an idle model past k x load_s is advised for unload only when a load needs room"
+      - "an unmeasured load_s is never advised; nothing unloads on a timer alone"
+      - "cold arrivals over the SLO advise a pre-warm and double k up to its cap"
+    verifiable_closure: "cargo test -p tillandsias-headless router_usage passes 10 tests; with unload_advice/prewarm_advice stubbed, 4 fail"
+    unscoreable: "pinned by cargo tests in tillandsias-headless, not a litmus"
+    events:
+    - {type: filed, ts: "2026-12-17T10:01:33Z", host: doris, summary: "slice 3 of 2918-exrb after #2472 landed, at coordinator's request"}
+    - {type: implemented, ts: "2026-12-17T10:01:33Z", host: doris, summary: "router_usage: unload/pre-warm advice with the numbers behind it; 10 tests"}

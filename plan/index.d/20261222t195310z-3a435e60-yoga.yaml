@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: forge-agent-startup-injects-less-text
+    event:
+      type: note
+      ts: "2026-12-22T19:53:10Z"
+      agent_id: linux-yoga-claude-20261222t195310z
+      host: yoga
+      summary: |-
+        Slice 2, PR #2750 (692d3d821, order 3057-kwyg): forge-plan tools/list frame 17599 -> 16227 bytes (-1372 B, about -340 tokens per agent and subagent start). Removed 15 order tags, 6 wrapping-tillandsias-plan notes, 5 property e.g. examples; no tool removed (all run in the forge; no forge-side allowlist found). No test pins the removed text. Running total with slice 1 (#2747, -3248 B): -4620 B, about -1150 tokens.

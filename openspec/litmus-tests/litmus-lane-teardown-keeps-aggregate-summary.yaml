@@ -1,0 +1,37 @@
+# @trace spec:inference-container, order:2949-5itv
+#
+# yoga's e2e (#2549, linux-small-npu) could not name the models that served the
+# lane: the router.decision spans lived in the --rm forge. Forge and agent logs
+# are ephemeral by design (ruling 2026-10-27, they may carry PII), and the
+# operator decided 2026-12-19 (memo's session) "summary only": the teardown
+# folds the per-forge decisions file into ONE aggregate line (counts by
+# outcome/class/model, token totals, turn count, first/last ts, last refusal
+# machine tokens) in the lane log and last-teardown.log, then deletes the
+# per-turn file. No lemond log, no text, no paths. Hermetic: fake files only.
+name: litmus:lane-teardown-keeps-aggregate-summary
+spec: inference-container
+phase: pre-build
+description: the lane teardown keeps one non-PII aggregate summary of the router decisions and destroys the per-turn decisions file; no prompt, model output or path survives; an orphan from a crash is handled at next start; a container already gone is a note
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless
+  - cargo is available in PATH
+
+critical_path:
+  - step: "the summary has the right counts; no text survives; the decisions file is gone after teardown; an orphan is handled at next start; containers already gone leave a note"
+    command: "cargo test -p tillandsias-headless --bin tillandsias -- lane_logs::tests::the_summary_has_the_right_counts lane_logs::tests::no_text_survives_teardown lane_logs::tests::the_decisions_file_is_gone_after_teardown lane_logs::tests::an_orphaned_decisions_file_is_handled_at_next_start lane_logs::tests::containers_already_gone_leave_a_note_and_teardown_proceeds"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:inference-container"
+  expected_log: "test result: ok. 5 passed"
+  log_fields:
+    spec: "inference-container"
+    test: "lane-teardown-keeps-aggregate-summary"
+
+rollback:
+  on_failure: "inspect Summary, is_machine_token, take_all and sweep_orphan in crates/tillandsias-headless/src/lane_logs.rs and the capture_before_teardown / sweep_orphan calls in main.rs"
+  command: "grep -n 'capture_before_teardown\\|sweep_orphan\\|fn take_all\\|fn is_machine_token' crates/tillandsias-headless/src/lane_logs.rs crates/tillandsias-headless/src/main.rs"

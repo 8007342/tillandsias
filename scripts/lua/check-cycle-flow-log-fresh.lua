@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PWD
 -- @env TILLANDSIAS_CYCLE_FLOW_LOG
 -- @trace order:943-7dn5, order:2167-cbyw

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1446-qkx4, spec:branch-discipline, order:2245-pf7x
 --
 -- Fixture for skills/project-discipline (order 1446-qkx4), the skill every

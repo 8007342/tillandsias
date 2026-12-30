@@ -1,0 +1,35 @@
+# @trace spec:accel-capability-probe, order:3035-i0fq
+#
+# lenovinha 2026-12-21: a macron.dev-style workflow naming vae_name "sdxl-vae/sdxl_vae.safetensors" was
+# refused model_refused: the vae folders do not include the I1 root, so only the bare name matched, and
+# macron.dev's committed workflows use the folder-qualified form. Every trailing part of a pinned file's
+# tier path now names it; a form ComfyUI does not list reaches it as the bare name; nothing outside the
+# model store resolves (.., absolute paths, other folders stay refused).
+# Red on linux-next before 3035-i0fq (the sdxl-vae/ name was refused).
+name: litmus:studio-folder-qualified-model-names
+spec: accel-capability-probe
+phase: pre-build
+description: "studio.run_workflow resolves folder-qualified model names inside the model store, sends a form ComfyUI does not list as the bare name, keeps a listed form as written, and refuses .., absolute paths and other folders"
+severity: medium
+size: long
+
+preconditions:
+  - workspace contains crates/tillandsias-headless
+  - cargo is available in PATH
+
+critical_path:
+  - step: "sdxl-vae/ and sdxl-full/ names resolve; four escapes stay refused; the VAE reaches the stub studio as its bare name and the checkpoint as written"
+    command: "cargo test -p tillandsias-headless --features host-services --bin tillandsias -- studio_tool::tests::folder_qualified_names_inside_the_store_resolve_and_nothing_else_does studio_tool::tests::a_folder_qualified_vae_is_sent_to_the_studio_by_its_listed_name"
+    timeout_ms: 900000
+
+observability:
+  traces:
+    - "@trace spec:accel-capability-probe"
+  expected_log: "test result: ok. 2 passed"
+  log_fields:
+    spec: "accel-capability-probe"
+    test: "studio-folder-qualified-model-names"
+
+rollback:
+  on_failure: "inspect listed_names, comfyui_listed_names and the renames in validate, crates/tillandsias-headless/src/studio_tool.rs"
+  command: "grep -n 'fn listed_names\\|fn comfyui_listed_names\\|renames' crates/tillandsias-headless/src/studio_tool.rs"
