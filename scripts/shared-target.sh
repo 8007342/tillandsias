@@ -84,7 +84,7 @@ shared_target_enter() { # ROOT ; exports CARGO_TARGET_DIR, takes the lock, touch
         echo "shared-target: off (no flock on PATH to serialize the shared dir; this checkout keeps its own target/)" >&2; return 0
     fi
     # Without a grep that reads binary records, a foreign unit cannot be found.
-    if ! printf 'a\n' | grep -qP 'a(?!b)' 2>/dev/null; then
+    if ! grep -qP 'a(?!b)' <<<a 2>/dev/null; then
         echo "shared-target: off (no grep -P on PATH to find units of nested checkouts; this checkout keeps its own target/)" >&2; return 0
     fi
     owner="$canon/.shared-target-owner"
