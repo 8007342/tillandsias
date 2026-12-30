@@ -55,7 +55,8 @@ srv=$!
 for _ in $(seq 50); do [ -S "$W/mcp.sock" ] && break; sleep 0.1; done
 export TILLANDSIAS_CONTROL_SOCKET="$W/mcp.sock" TILLANDSIAS_PROJECT=p TILLANDSIAS_PROJECT_ROOT="$W/proj"
 cd "$W/proj" || exit 3
-TILLANDSIAS_LANE_TOOLCHAIN=blender python3 "$W/flutter-lane" blender-python -c pass </dev/null >/dev/null 2>"$W/err"
+chmod +x "$W/flutter-lane"  # as the Containerfile installs it
+TILLANDSIAS_LANE_TOOLCHAIN=blender "$W/flutter-lane" blender-python --version </dev/null >/dev/null 2>"$W/err"
 echo "RC:$?"
 sed 's/^/ERR:/' "$W/err"
 kill "$srv" 2>/dev/null
