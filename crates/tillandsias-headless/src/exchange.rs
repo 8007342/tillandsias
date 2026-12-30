@@ -1,4 +1,4 @@
-// @trace spec:project-exchange-folder, order:3119-xdrv
+// @trace spec:forge-as-only-runtime, order:3119-xdrv
 //! `/exchange` in every forge: `input`, a folder the user picked, read-only,
 //! and `output`, a local folder that starts empty and is writable.
 //!
