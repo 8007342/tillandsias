@@ -2,13 +2,17 @@
 
 ### Requirement: Blender takes turns on the graphics card
 A `blender-python` session that is given the graphics card SHALL first take a
-turn in the host's one GPU queue, shared with image and studio jobs, and SHALL
-hold it until its container is gone. While it waits, its caller SHALL receive
+turn that is one for the whole computer, across all forges and shared with image
+and studio jobs, and SHALL hold it until its container is gone. While it waits, its caller SHALL receive
 heartbeats and its place in the queue, and SHALL be able to leave.
 
 #### Scenario: Three renders at once
 - **WHEN** a forge starts three `blender-python` sessions together
 - **THEN** one runs, and the others wait and say how many are ahead
+
+#### Scenario: Two forges
+- **WHEN** a forge renders and a second forge, served by another process, starts a render
+- **THEN** the second waits until the first is done
 
 #### Scenario: A script that needs no card
 - **WHEN** `TILLANDSIAS_GPU=0` is set

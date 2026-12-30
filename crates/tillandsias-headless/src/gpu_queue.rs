@@ -11,6 +11,8 @@
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, OnceLock};
 
+use crate::resource_lock::ResourceLockGuard;
+
 #[derive(Default)]
 struct Tickets {
     next: u64,
@@ -39,11 +41,18 @@ impl GpuQueue {
 }
 
 /// Holds the device until dropped; dropping wakes the next ticket.
-pub struct GpuTurn(&'static GpuQueue);
+pub struct GpuTurn {
+    q: &'static GpuQueue,
+    /// The computer-wide turn. This queue orders the jobs of one process; each
+    /// forge opened in a terminal is served by a process of its own, so the
+    /// front job also needs this lock. The kernel frees it if the process dies.
+    host: Option<ResourceLockGuard>,
+}
 
 impl Drop for GpuTurn {
     fn drop(&mut self) {
-        let q = self.0;
+        let q = self.q;
+        drop(self.host.take());
         let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
         st.line.pop_front();
         q.turn.notify_all();
@@ -73,7 +82,14 @@ pub fn wait_for_gpu_while(
     queued: &mut dyn FnMut(usize),
     keep: &mut dyn FnMut() -> bool,
 ) -> Result<GpuTurn, NoTurn> {
-    take_turn(gpu_queue(), need, queued, keep, &crate::nvidia::fault)
+    take_turn(
+        gpu_queue(),
+        need,
+        queued,
+        keep,
+        &crate::nvidia::fault,
+        Some("gpu-turn"),
+    )
 }
 
 /// Why a job did not get the device.
@@ -97,6 +113,7 @@ fn take_turn(
     queued: &mut dyn FnMut(usize),
     keep: &mut dyn FnMut() -> bool,
     fault: &dyn Fn() -> Option<String>,
+    host_lock: Option<&str>,
 ) -> Result<GpuTurn, NoTurn> {
     if let Some(why) = fault() {
         return Err(NoTurn::Fault(why));
@@ -117,7 +134,7 @@ fn take_turn(
     let mut last = 0;
     let mut steps = 0u32;
     loop {
-        let ahead = {
+        let mut ahead = {
             let st = q.state.lock().unwrap_or_else(|e| e.into_inner());
             let ahead = |st: &Tickets| st.line.iter().position(|(t, _)| *t == ticket).unwrap_or(0);
             match ahead(&st) {
@@ -132,6 +149,23 @@ fn take_turn(
                 n => n,
             }
         };
+        // First here, but another process may have the card.
+        let mut host = None;
+        if ahead == 0
+            && let Some(name) = host_lock
+        {
+            match crate::resource_lock::try_acquire(name) {
+                Ok(Some(guard)) => host = Some(guard),
+                Ok(None) => {
+                    ahead = 1;
+                    if last == 1 {
+                        std::thread::sleep(WAIT_STEP);
+                    }
+                }
+                // No lock directory: turns within this process still hold.
+                Err(e) => tracing::warn!(error = %e, "no computer-wide GPU turn"),
+            }
+        }
         // The callbacks run without the lock: they talk to a forge.
         if ahead == 0 {
             // The job before this one may be what broke the driver.
@@ -140,7 +174,7 @@ fn take_turn(
             {
                 return leave(NoTurn::Fault(why));
             }
-            return Ok(GpuTurn(q));
+            return Ok(GpuTurn { q, host });
         }
         if ahead != last {
             last = ahead;
@@ -162,7 +196,7 @@ fn take_turn(
 /// A wait on an owned queue that nothing interrupts.
 #[cfg(test)]
 fn wait_on(q: &'static GpuQueue, need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
-    match take_turn(q, need, queued, &mut || true, &|| None) {
+    match take_turn(q, need, queued, &mut || true, &|| None, None) {
         Ok(t) => t,
         Err(e) => panic!("{e:?}"),
     }
@@ -2758,7 +2792,7 @@ mod tests {
             asked += 1;
             asked < 2
         };
-        let gone = take_turn(q, Some(GIB), &mut |_| {}, &mut keep, &|| None);
+        let gone = take_turn(q, Some(GIB), &mut |_| {}, &mut keep, &|| None, None);
         assert_eq!(gone.err(), Some(NoTurn::GaveUp));
         assert_eq!(jobs(q)["waiting"], 0, "it left no ticket behind");
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2771,6 +2805,33 @@ mod tests {
         assert_eq!(jobs(q)["running"], 0);
     }
 
+    /// Two forges are two processes with a queue each, and one card: found on
+    /// macuahuitl 2026-12-29, right after the queue alone was thought enough.
+    #[test]
+    fn two_processes_take_turns_on_one_card() {
+        let queue = || -> &'static GpuQueue { Box::leak(Box::new(GpuQueue::new())) };
+        let (a, b) = (queue(), queue());
+        let lock = Some("gpu-turn-two-processes");
+        let take = |q, queued: &mut dyn FnMut(usize), keep: &mut dyn FnMut() -> bool| {
+            take_turn(q, None, queued, keep, &|| None, lock)
+        };
+        let held = take(a, &mut |_| {}, &mut || true).ok().unwrap();
+        // The other process waits, says so once, and can leave.
+        let mut told = Vec::new();
+        let mut steps = 0;
+        let gone = take(b, &mut |n| told.push(n), &mut || {
+            steps += 1;
+            steps < 4
+        });
+        assert_eq!((gone.err(), told), (Some(NoTurn::GaveUp), vec![1]));
+        // It gets the card when the first is done.
+        let mut held = Some(held);
+        let next = take(b, &mut |_| drop(held.take()), &mut || true);
+        assert!(next.is_ok() && jobs(b)["running"] == 1);
+        drop(next);
+        assert!(take(a, &mut |_| panic!("free"), &mut || true).is_ok());
+    }
+
     /// A damaged driver starts nothing: not a new job, and not one that was
     /// waiting when the job before it did the damage.
     #[test]
@@ -2778,7 +2839,7 @@ mod tests {
         let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
         let bad = || Some("gpu_driver_fault: x".to_string());
         let fault = Some(NoTurn::Fault("gpu_driver_fault: x".into()));
-        let now = take_turn(q, None, &mut |_| {}, &mut || true, &bad);
+        let now = take_turn(q, None, &mut |_| {}, &mut || true, &bad, None);
         assert_eq!(now.err(), fault);
 
         let first = Mutex::new(Some(wait_on(q, None, &mut |_| {})));
@@ -2796,6 +2857,7 @@ mod tests {
                     .load(std::sync::atomic::Ordering::SeqCst)
                     .then(|| bad().unwrap())
             },
+            None,
         );
         assert_eq!(later.err(), fault);
         assert_eq!(jobs(q)["running"], 0, "the queue is empty again");

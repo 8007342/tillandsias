@@ -132,14 +132,34 @@ pub(crate) fn smi(args: &[&str]) -> Option<String> {
     }
 }
 
-/// Remember a fault found outside this module, e.g. a render that cannot be
-/// stopped.
+/// Remember a fault, here and for the other tillandsias processes: each forge
+/// opened in a terminal has its own, and all of them use the one card.
 #[cfg_attr(not(feature = "host-services"), allow(dead_code))]
 pub(crate) fn remember(why: &str) {
     let mut s = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if s.is_none() {
         *s = Some(why.to_string());
+        if let Some(boot) = boot_id()
+            && let Err(e) = std::fs::write(note(), format!("{boot}\n{why}"))
+        {
+            tracing::warn!(error = %e, "a GPU driver fault could not be shared with other forges");
+        }
     }
+}
+
+fn note() -> std::path::PathBuf {
+    crate::resource_lock::note_path("gpu-driver-fault")
+}
+
+fn boot_id() -> Option<String> {
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(id.trim().to_string())
+}
+
+/// The fault in a note from this boot; one from an earlier boot is over.
+fn noted(body: &str, boot: &str) -> Option<String> {
+    let (at, why) = body.split_once('\n')?;
+    (at == boot && !boot.is_empty() && !why.is_empty()).then(|| why.to_string())
 }
 
 /// Why no GPU job may start now, or `None`. Reads this boot's kernel log
@@ -152,6 +172,12 @@ pub(crate) fn fault() -> Option<String> {
     }
     if let Some(s) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return Some(s);
+    }
+    if let Some(why) = std::fs::read_to_string(note())
+        .ok()
+        .and_then(|b| noted(&b, &boot_id()?))
+    {
+        return Some(why);
     }
     if SMI.is_stuck() {
         return Some(format!(
@@ -324,6 +350,15 @@ mod tests {
             Asked::Answer(_)
         ));
         assert!(mark.exists());
+    }
+
+    #[test]
+    fn a_noted_fault_ends_with_the_boot_it_was_seen_in() {
+        let body = "boot-a\ngpu_driver_fault: x";
+        assert_eq!(noted(body, "boot-a").unwrap(), "gpu_driver_fault: x");
+        assert_eq!(noted(body, "boot-b"), None);
+        assert_eq!(noted("", ""), None);
+        assert_eq!(noted("boot-a\n", "boot-a"), None);
     }
 
     /// The lines macuahuitl logged on 2026-12-29, and its ordinary ones.

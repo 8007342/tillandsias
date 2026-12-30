@@ -6,6 +6,12 @@ host answers first, then waits, with heartbeats and a notice per change of
 place. This works with clients already in running forges. The caller can leave
 at any time: a signal, Ctrl-C, or a closed connection gives up its place.
 
+**One turn per computer.** A forge opened in a terminal is served by its own
+`tillandsias` process, so a queue in memory orders only that forge's jobs. The
+job at the front also takes a file lock shared by all of the user's processes,
+which the kernel frees if its holder dies. Order between forges is not kept. A
+fault is shared the same way, as a note that ends with the boot.
+
 **Exit 75, never 69.** The forge's front reads 69 as "the host has no Blender"
 and runs the script in a CPU-only environment. A refusal for memory must be
 retried, not answered with a different renderer.
