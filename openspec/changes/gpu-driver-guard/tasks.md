@@ -4,5 +4,8 @@
 - [x] 4 Blender waits inside its session; exit 75; container confirmed gone
 - [x] 5 Desktop warning from the kernel log
 - [x] 6 `TILLANDSIAS_GPU`, `TILLANDSIAS_GPU_NEED_MIB` in the forge
-- [ ] 7 Live check on macuahuitl from a forge
+- [x] 7 Live check on macuahuitl from a forge (v56.12.30.1, 2026-12-29): three EEVEE
+      sessions started in the same second ran one after another and ended 21, 26 and
+      31 s later; two idle models were unloaded first; `TILLANDSIAS_GPU=0` ran at
+      once; the kernel log stayed clean
 - [ ] 8 Hold back Lemonade reloads while a render runs
