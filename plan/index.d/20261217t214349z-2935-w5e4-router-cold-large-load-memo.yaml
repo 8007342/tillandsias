@@ -1,0 +1,26 @@
+packets:
+  - packet_id: router-cold-loads-second-large-model
+    order: 2935-w5e4
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, opencode-router, lemonade]
+    related: [2875-3w9v, 2891-v9mr]
+    title: "Router cold-loads a second 35B (Qwen3.6-MTP) beside resident Qwen4 on linux-cuda: mmproj OOM, evict-all, default ctx 32768, 400 exceed_context, embedder gone"
+    context: |
+      operator incident 2026-12-17 21:38 macuahuitl (A5000 24.5 GB, linux-cuda, v56.12.17.1, demon_attack forge).
+      Router asked Lemonade for Qwen3.6-35B-A3B-MTP-GGUF with Qwen4 (131072), Qwen3-4B and the embedder resident;
+      llama-server aborted 134 in mtmd_init_from_file, lemond evicted all and reloaded Qwen3.6 at ctx 32768;
+      the next 80278-token turn got 400 exceed_context and OpenCode hard-stopped; Local Experts lost the embedder.
+    next_action: "Land work/2935-w5e4: resident-only large routing, ctx/embedder re-apply after drift, bounded jittered retries before streaming; drop Qwen3.6-MTP from linux-cuda CODE/THINK"
+    exit_criteria:
+      - "a turn bigger than the target's resident ctx is rerouted or refused, never sent"
+      - "with a large model resident, a route to a second large model never issues a load"
+      - "evict-all or wrong-ctx load triggers a ctx/args re-apply plus the embedder reload"
+    unscoreable: "unpinnable-until-the-guard-exists: the future litmus is litmus:router-resident-guard (scripts/lua/test-router-resident-guard.lua), written in the same commit as the fix"
+    events:
+    - {type: filed, ts: "2026-12-17T21:43:49Z", host: memo, summary: "operator incident 2026-12-17 21:38 macuahuitl"}

@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: image-ensure-breaker-fixture-races-the-marker-expiry
+    order: 2979-db2y
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [testing, lua, images]
+    related: [1776-brk3, 1793-wggq]
+    title: "test-image-ensure-breaker.lua fails at random when a second passes between its first and second launch"
+    context: |
+      Seen on doris's Linux VM, 2026-12-19: 3 of 6 runs on trunk failed, first at "run 2: says build-failed-previously".
+      A declared failure stops refusing one backoff step after its last attempt (1793-wggq): 16 times the base, 8 minutes by
+      default. The fixture sets a 50 ms base to keep retries quick, so the step rounds up to 1 second. The next launch then
+      rebuilds whenever the clock reaches the next second first. The product is not affected.
+    next_action: "use a longer base for the launches that must be refused; the expiry is computed from the reader's own base"
+    exit_criteria:
+      - "the fixture passes with a pause of over a second before each launch that must be refused"
+    verifiable_closure: "scripts/lua/test-image-ensure-breaker.lua, plain and with a 1.2 s pause, old red and new green"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-19T14:47:24Z", host: doris, summary: "found while checking 2971-qb88"}

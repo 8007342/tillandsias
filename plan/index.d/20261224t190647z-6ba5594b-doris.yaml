@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-ticket-held-for-memory-is-re-checked-when-memory-frees
+    order: 3083-duyt
+    status: ready
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: worker
+    capability_tags: [job-queue, local-models, lean]
+    title: "A ticket held for memory starts once memory frees, not only on the next submit, cancel or exit"
+    context: |
+      Measured by lean-forge on macuahuitl 2026-12-24, relayed by macuahuitl-fedora: heavy ticket qccb700010 stayed
+      "holding: memory" after MemAvailable rose from ~22 to ~51 GB, while a fresh submit of the same job was admitted
+      at once. job_queue.rs live::call runs on_event only on queue.submit and queue.cancel, and the job-exit thread
+      runs it on exit; nothing re-evaluates when memory frees, and watch.wait loops without re-evaluating.
+      Candidate fix needing no new timer: watch.wait and queue.status re-run on_event with a fresh snapshot. A
+      background re-check would be a polling timer and needs the operator's OK.
+    next_action: "Re-evaluate the queue from watch.wait's loop and from queue.status, with a test: hold on memory, free it, one wait admits."
+    exit_criteria:
+      - "a heavy ticket held on memory starts within one re-check after the RAM frees; today it never does"
+    unscoreable: "unpinnable-until-the-guard-exists (litmus-job-queue-memory-hold-rechecked.yaml, written with the fix)"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-24T19:06:47Z", host: doris, summary: "filed at macuahuitl-fedora's request; doris takes it when a WIP slot frees"}

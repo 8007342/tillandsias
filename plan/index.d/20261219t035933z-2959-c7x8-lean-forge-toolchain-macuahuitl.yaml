@@ -1,0 +1,37 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by macuahuitl at the operator's direction (coordinator session 2026-12-19).
+packets:
+  - packet_id: lean-forge-toolchain
+    order: "2959-c7x8"
+    status: in_progress
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: macuahuitl
+    pickup_role: linux
+    capability_tags: [forge, toolchain, lean, proxy, mcp]
+    related: [1550-32d6, 1550-n4eb, 1637-5765]
+    title: "Forge agents can check Lean 4 proofs: an opt-in Lean sibling image, Mathlib caches, lean-lsp-mcp, proxy hosts"
+    context: |
+      OPERATOR DECISION, verbatim, coordinator session 2026-12-19: "Yes, we want to add lean capabilities to the
+      forges. Please update forges and allowlists on networks and wherever needed to give agents running in forges
+      access to LEAN facilities." This is the recorded operator decision the pending formal-verification-lane change
+      (1550, requirement "formal tools run on builders and never ship") requires before Lean enters a runtime image.
+      Scope from the research (research/lean-in-forges-2026-12-19.md): an opt-in sibling image modelled on
+      images/flutter with elan and one pinned toolchain; Mathlib not baked in (shared per-user compressed cache,
+      per-project .lake on the durable cache); lean-lsp-mcp with its remote search tools off; exact Lean hosts in the
+      proxy registries tier; a cheatsheet; a configurable cache cap. No prover model; conjectures.io out of scope.
+      OpenSpec change: openspec/changes/lean-forge-toolchain.
+    exit_criteria:
+      - "A forge's `lake` runs in the tillandsias-lean sibling; a request naming any program other than lean, lake, elan or lean-lsp-mcp is refused with invalid_argv."
+      - "A lean session mounts no volume but the project's own, keeps elan and Mathlib downloads on the project cache, puts .lake on the project cache and lists LEAN_MCP_DISABLED_TOOLS with the four remote search tools."
+      - "Live: in the sibling, through a proxy built from the tier files, a Mathlib project is created, its cache fetched, a file using a Mathlib lemma builds, and lean-lsp-mcp answers lean_goal."
+    verifiable_closure: "cargo test -p tillandsias-headless --bin tillandsias lean_"
+    next_action: "Operator reviews the PR (land:hold: new agent-facing commands, MCP server and cheatsheet text); then land."
+    provenance: "operator, coordinator session 2026-12-19; filed by macuahuitl."
+    events:
+      - type: filed
+        ts: "2026-12-19T03:59:33Z"
+        host: macuahuitl
+        summary: "filed and taken at the operator's direction; work/2959-c7x8-lean"

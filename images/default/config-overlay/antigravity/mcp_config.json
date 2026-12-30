@@ -15,6 +15,10 @@
     "forge-plan": {
       "command": "/home/forge/.config-overlay/mcp/forge-plan.sh",
       "args": []
+    },
+    "lean": {
+      "command": "/usr/local/bin/lean-mcp",
+      "args": []
     }
   }
 }

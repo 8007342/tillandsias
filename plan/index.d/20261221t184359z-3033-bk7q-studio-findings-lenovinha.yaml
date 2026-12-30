@@ -1,0 +1,131 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: studio-and-image-jobs-evict-idle-lemonade-residents-on-small-cards
+    order: 3033-bk7q
+    unscoreable: "unpinnable-until-the-guard-exists: openspec/litmus-tests/litmus-studio-job-evicts-idle-lemonade-residents.yaml lands with the fix"
+    status: pending
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [studio, imagegen, inference, lemonade, cuda, gpu-queue]
+    related: [3012-zenj, 3019-w9zn, 3020-2es6, 2940-tey7]
+    owned_files: [crates/tillandsias-headless/src/gpu_queue.rs, crates/tillandsias-headless/src/gpu_room.rs]
+    title: "A studio or image job unloads idle Lemonade residents first on cards under 16 GB"
+    context: |
+      lenovinha 2026-12-21 (RTX 3070 Laptop, 8 GB, v56.12.18.1): studio.run_workflow (SDXL + ControlNet union)
+      reported vram_admit with evicted_holders=[] and then failed in VAEEncode with "VRAM grow failed" while
+      Lemonade held an idle Qwen3.5-4B-MTP (6.7 GB) and an embedder. It ran after the models were unloaded by hand
+      through the inference API. On a card under 16 GB the GPU queue must unload idle Lemonade residents before
+      a studio or image job, using the same fit rule as 3019/3020 (need from size and ctx, headroom of
+      max(1024 MiB, free/10)), and never a model with a request in flight; they reload on demand afterwards.
+      Coordinate with doris on 3012-zenj (managed load/unload).
+    next_action: "Fixture with a stub Lemonade holding an idle resident on an 8 GB card: a studio job's admission unloads it and reports it in evicted_holders; a busy one is kept and the job waits or is refused."
+    exit_criteria:
+      - "on linux-next before this row a studio job on an 8 GB card with an idle 6.7 GB Lemonade resident does not evict it (evicted_holders=[]) and fails with VRAM grow failed; after it the resident is unloaded and named in evicted_holders"
+      - "a resident with a request in flight is never unloaded"
+      - "cards of 16 GB or more are unchanged"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-21T18:43:59Z", host: lenovinha, summary: "found making lean art in the ComfyUI studio; ordered first by macuahuitl-fedora"}
+
+  - packet_id: studio-batch-seeds-are-applied-or-refused-never-recorded-false
+    order: 3034-i563
+    unscoreable: "unpinnable-until-the-guard-exists: openspec/litmus-tests/litmus-studio-batch-seed-is-applied-or-refused.yaml lands with the fix"
+    status: pending
+    kind: fix
+    priority: p1
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [studio, imagegen, provenance]
+    related: [3033-bk7q]
+    owned_files: [crates/tillandsias-headless/src/studio_tool.rs]
+    title: "studio.run_workflow: count>1 without a node that takes the seed is refused; provenance records only the seed used"
+    context: |
+      lenovinha 2026-12-21: a workflow whose KSampler is titled $strength (not $seed), run with count=3 and
+      overrides "$node:11.seed", produced three identical images, while the result and each provenance record
+      named seeds 1072428298, +1, +2 that no node used. A false provenance record is worse than a refusal.
+      Retitling the sampler $seed made the seeds real (1084, 1085, 1086 gave three different images).
+    next_action: "Fixture: a workflow with no $seed node and count=3 is refused (workflow_has_no_input:seed or a new code); one where a $node:N.seed override reaches a sampler is accepted and records that seed; provenance never names a seed no node received."
+    exit_criteria:
+      - "on linux-next before this row count=3 on a workflow without a $seed node returns three outputs with three different recorded seeds and identical pixels; after it the call is refused before anything is queued"
+      - "every recorded seed is the value a sampler node received"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-21T18:43:59Z", host: lenovinha, summary: "found making lean art; p1 by macuahuitl-fedora: a false record is worse than a refusal"}
+
+  - packet_id: studio-accepts-folder-qualified-model-names-inside-the-store
+    order: 3035-i0fq
+    unscoreable: "unpinnable-until-the-guard-exists: openspec/litmus-tests/litmus-studio-folder-qualified-model-names.yaml lands with the fix"
+    status: pending
+    kind: fix
+    priority: p2
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [studio, imagegen, models]
+    related: [3034-i563]
+    owned_files: [crates/tillandsias-headless/src/studio_tool.rs, images/default/cheatsheets/tooling/host-tools-index.md]
+    title: "studio.run_workflow accepts folder-qualified model names that resolve inside the registered model store"
+    context: |
+      lenovinha 2026-12-21: ckpt_name "sdxl-full/sd_xl_base_1.0.safetensors" (the form macron.dev's committed
+      art/workflows/keyframe-sdxl.json uses) is refused model_refused "is not a pinned file in its folders";
+      only the bare file name is accepted. Accept <folder>/<file> when it resolves to a pinned, licence-admitted
+      file inside the registered model store (no .., no absolute path), and say the rule in the cheatsheet.
+    next_action: "Fixture with macron.dev's keyframe-sdxl.json shape: the folder-qualified name validates; ../ and absolute names stay refused."
+    exit_criteria:
+      - "on linux-next before this row a pinned model named as sdxl-full/sd_xl_base_1.0.safetensors is refused model_refused; after it it validates"
+      - "a name with .. or an absolute path is still refused"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-21T18:43:59Z", host: lenovinha, summary: "found running macron.dev-style workflows for lean art"}
+
+  - packet_id: forge-ships-an-mcp-call-helper-for-host-tools
+    order: 3036-4fey
+    unscoreable: "unpinnable-until-the-guard-exists: openspec/litmus-tests/litmus-forge-mcp-call-helper.yaml lands with the fix"
+    status: pending
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [forge, mcp, studio, host-tools]
+    related: [3033-bk7q]
+    owned_files: [images/default/config-overlay/mcp/host-browser.sh]
+    title: "tillandsias-mcp-call <tool> @args.json in the forge: call one host tool from a shell"
+    context: |
+      lenovinha 2026-12-21: driving studio.* from outside OpenCode needed a hand-written node NDJSON client for
+      the lane socket (/run/host/tillandsias-mcp/mcp.sock): initialize, notifications/initialized, one
+      tools/call, print the text content, exit non-zero on error. Every agent that scripts a pipeline needs it.
+    next_action: "Ship it in the forge image beside host-browser.sh, with a fixture against a stub socket (ok result, isError result, socket missing)."
+    exit_criteria:
+      - "on linux-next before this row the forge has no command that calls one host tool from a shell; after it `tillandsias-mcp-call studio.status @/dev/null` prints the tool's result and its exit code says whether the call succeeded"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-21T18:43:59Z", host: lenovinha, summary: "filed for later, order 4a from macuahuitl-fedora"}
+
+  - packet_id: toolchain-prepare-blender-for-headless-blockouts
+    order: 3037-sp91
+    unscoreable: "unpinnable-until-the-guard-exists: openspec/litmus-tests/litmus-toolchain-prepare-blender.yaml lands with the fix"
+    status: pending
+    kind: feature
+    priority: p3
+    desired_release: v0.5
+    pickup_role: implementer
+    capability_tags: [forge, toolchain, blender, studio]
+    related: [3036-4fey]
+    owned_files: [crates/tillandsias-headless/src/host_tools.rs]
+    title: "toolchain.prepare blender: the bpy wheel ready in the forge without a per-launch install"
+    context: |
+      lenovinha 2026-12-21 and macron.dev 2026-11-14: Blender runs in a forge as the bpy 5.3 wheel on Python 3.13
+      (uv python install 3.13, a venv, uv pip install bpy==5.3.0, about 430 MB and two minutes). Every forge launch
+      repeats it. lean/art/tools and macron.dev art/tools depend on it for block-outs.
+    next_action: "Add blender to toolchain.prepare (a shared image or a cached venv), and a `blender-python` shim that runs a script with it."
+    exit_criteria:
+      - "on linux-next before this row a fresh forge has no bpy; after it `blender-python -c 'import bpy'` works after one toolchain.prepare blender"
+    notes: |
+      size: M
+    events:
+    - {type: filed, ts: "2026-12-21T18:43:59Z", host: lenovinha, summary: "filed for later, order 4b from macuahuitl-fedora"}

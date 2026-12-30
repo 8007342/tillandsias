@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-gpu-hold-refusal-wording
+    field: status
+    value: completed
+    ts: "2026-12-19T23:53:41Z"
+    host: memo
+
+events:
+  - packet_id: router-gpu-hold-refusal-wording
+    event:
+      type: completed
+      ts: "2026-12-19T23:53:41Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2643 merged: GPU-job max-hold refusal uses the operator-approved sentence refused:router:upstream-busy:held-<s>s (no loaded model could take a turn this large within <s> s); #2566 lane-cap text unchanged; arm 4 asserts it

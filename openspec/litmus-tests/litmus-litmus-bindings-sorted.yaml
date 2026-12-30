@@ -1,0 +1,33 @@
+# @trace order:2793-69kq
+name: litmus:litmus-bindings-sorted
+spec: ci-release
+phase: pre-build
+description: "every litmus_tests list in openspec/litmus-bindings.yaml is in byte order with no duplicate or malformed entry, so two PRs binding different litmus insert at different places and merge without a conflict; the guard never dedupes, and a union merge driver is not used"
+severity: medium
+size: quick
+
+preconditions:
+  - workspace contains openspec/litmus-bindings.yaml, scripts/lua/check-litmus-bindings-sorted.lua and scripts/lua/test-check-litmus-bindings-sorted.lua
+
+critical_path:
+  - step: "the real registry is sorted"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; \"$MFPLAN\" script run scripts/lua/check-litmus-bindings-sorted.lua"
+    timeout_ms: 60000
+    success_pattern: "^ok:litmus-bindings-sorted:[0-9]+ lists,[0-9]+ bindings$"
+  - step: "seven arms: real, unsorted, duplicate, malformed, fix, a real git merge with its control, a mutant"
+    command: "MFPLAN=$(mf_plan_binary) || { echo \"FAIL: no runnable tillandsias-plan\"; exit 1; }; TILLANDSIAS_PLAN_BIN=\"$MFPLAN\" \"$MFPLAN\" script run scripts/lua/test-check-litmus-bindings-sorted.lua"
+    timeout_ms: 300000
+    expected_behavior: "ok:check-litmus-bindings-sorted:7 arms"
+
+observability:
+  traces:
+    - "@trace order:2793-69kq"
+  expected_log: "ok:check-litmus-bindings-sorted:7 arms"
+  log_fields:
+    spec: "ci-release"
+    test: "litmus-bindings-sorted"
+    artifact: "scripts/lua/check-litmus-bindings-sorted.lua + openspec/litmus-bindings.yaml"
+
+rollback:
+  on_failure: "sort the registry, then commit it; duplicates and malformed entries are fixed by hand"
+  command: "tillandsias-plan script run scripts/lua/check-litmus-bindings-sorted.lua -- --fix"

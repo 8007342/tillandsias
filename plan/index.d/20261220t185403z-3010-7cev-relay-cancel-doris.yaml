@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-lemonade-relay-keeps-a-cancelled-turn-running-until-its-next-token
+    order: 3010-7cev
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [rust, inference]
+    related: [2456-lrly, 3006-bqxi]
+    owned_files: [crates/tillandsias-lemonade-relay/src/lib.rs]
+    title: "a turn cancelled while its prompt is being read keeps the GPU busy for up to two minutes"
+    context: |
+      After the relay sends a request to Lemonade it only reads the answer. It learns that the caller has gone when it
+      next writes to it. While Lemonade reads a long prompt nothing is written, so a cancelled turn holds the GPU and the
+      lane's slot until the first token or the 120 second idle limit. Read in serve_inner on 2026-12-20, doris.
+    next_action: "Watch the caller's side of the connection while waiting for the answer, and drop the upstream connection when it closes."
+    exit_criteria:
+      - "a test shows that closing the caller's connection before the first answer byte closes the upstream connection within a second (pre-fix: it stays open until the idle limit)"
+      - "a caller that stays connected still gets its whole answer"
+    unscoreable: "proven by the relay crate's own tests, which the workspace test run covers; no litmus names them"
+    notes: |
+      size: S
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-20T18:54:03Z", host: doris, summary: "found while checking cancellation for the fleet link"}
+    - {type: claim, ts: "2026-12-20T18:54:03Z", host: doris, summary: "fixing now"}

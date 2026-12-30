@@ -1,0 +1,22 @@
+packets:
+  - packet_id: forge-swap-matches-mount-relative-proc-swaps
+    order: 2981-3ueb
+    title: "tillandsias-swap never swapped off a file /proc/swaps lists mount-relative, so stop/reap/gc left 23 active swapfiles (352 GB) on macuahuitl while reporting ok; the total per-launch swap is uncapped"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    owned_files:
+      - scripts/forge-swap/tillandsias-swap
+      - scripts/lua/test-forge-swap-service.lua
+    verifiable_closure: "litmus:forge-swap-service (arms 6c-6f and 7b, red on trunk)"
+    context: |
+      Coordinator 2026-12-19 from macuahuitl: 23 per-launch swapfiles (8-24 GB, 352 GB) ACTIVE in /srv/fastbuild/swap with
+      no unit and no lease filled the RAID to 97% and stopped the land queue. /proc/swaps lists them as /swap/tillandsias-<id>
+      (mount-relative), active() compared the full path, so stop never ran swapoff, rm failed with EPERM, and reap/gc logged
+      ok:swap-reap:removed=0 every 2 min. The operator frees the current files by hand.
+    exit_criteria:
+      - "stop swapoffs unconditionally (only not-a-swap counts as already off); active/gc match by file name in SWAP_DIR"
+      - "a failed rm is refused:..., never ok:"
+      - "the total across instances is capped (default 2x RAM) and a start beyond it is refused"

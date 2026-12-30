@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2815-heta, order:2813-xihx, spec:ci-release
 -- @env TILLANDSIAS_PLAN_BIN_RATCHET_ROOT
 --

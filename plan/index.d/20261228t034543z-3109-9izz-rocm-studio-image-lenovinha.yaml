@@ -1,0 +1,35 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-release-builds-the-rocm-studio-image-for-amd-under-wsl
+    order: 3109-9izz
+    title: "a release builds the ROCm studio image, so an AMD GPU under WSL2 needs no hand-made image"
+    status: ready
+    kind: enhancement
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3097-amdi, 3106-umad, 3108-tv6m]
+    unscoreable: false
+    verifiable_closure: "On a WSL2 host with a supported AMD GPU and no hand-made image, studio.start builds the pinned ROCm studio image and a picture workflow finishes with placement cuda (ROCm); an unsupported AMD GPU gets a sound-only studio."
+    context: >-
+      PR 2824 (3097-amdi) starts the studio on AMD under WSL2 when the image
+      localhost/tillandsias-imagegen-studio-rocm:local is present, with memo's device, mounts and flags.
+      No recipe in the tree builds that image. memo's recipe is in the 3097-amdi events: librocdxg 1.2.2
+      with its sha256, libgomp1, and nightly gfx1103 wheels for torch and torchvision. torchaudio must be
+      pinned too, and nightly wheels can disappear, so they need a mirror or a stable release.
+      Native Linux ROCm (/dev/kfd) was not measured by anyone and is not recognised yet.
+    exit_criteria:
+      - "The image builds from pinned, hashed inputs, and the build fails when torch does not import."
+      - "The studio finds the built image without a hand-made tag; today's code finds only the hand-made one."
+    events:
+      - {type: filed, ts: "2026-12-28T03:45:43Z", host: lenovinha, agent_id: linux-lenovinha-claude-20261228t034543z, summary: "Filed as the remainder of 3097-amdi."}
+events:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: note
+      ts: "2026-12-28T03:45:43Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t034543z
+      summary: |-
+        Operator ruling 2026-12-28, relayed by macuahuitl-fedora: keep AMD through ROCm as a GPU path, and do not refuse sound. PR 2824 at b79995ad8: the studio takes NVIDIA, else AMD under WSL2 when the image localhost/tillandsias-imagegen-studio-rocm:local is present, else it makes sound only and a guard inside ComfyUI refuses picture and video outputs with gpu_required. The AMD start is not run on a real AMD host. The image build is 3109-9izz.

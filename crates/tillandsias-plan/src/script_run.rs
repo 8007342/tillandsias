@@ -992,7 +992,7 @@ fn install_require(lua: &Lua) -> LuaResult<()> {
         let src = resolve_module_source(&name, &rel, &root, script_root.as_deref())
             .map_err(LuaError::RuntimeError)?;
         let v: LuaValue = lua
-            .load(&src)
+            .load(shebang_as_comment(&src).as_ref())
             .set_name(format!("@{rel}"))
             .set_mode(mlua::ChunkMode::Text)
             .call(())?;
@@ -1116,11 +1116,7 @@ fn run_to_verdict(
         }
         let _ = lua.globals().set("arg", t);
     }
-    // A shebang line becomes a comment, so line numbers in errors stay true.
-    let body = match src.strip_prefix("#!") {
-        Some(rest) => format!("--{rest}"),
-        None => src.to_string(),
-    };
+    let body = shebang_as_comment(src).into_owned();
     // @trace order:1534-puyz
     // A caught verdict/error cannot keep executing or launch a new child. The
     // independent supervisors enforce cancellation even before this hook runs.
@@ -1346,6 +1342,20 @@ fn emit_timing(name: &str, line: &str, code: i32, elapsed: Duration) {
 /// load) before the signal thread reached `exit(128 + signo)`.
 static TERMINATING: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+/// Send on what the script wrote with `io.write`, which C's stdio still holds.
+/// On Windows `std::process::exit` skips C's own exit-time flush, so that text
+/// was lost (2974-q53a); elsewhere it arrived after the runner's verdict line.
+fn flush_lua_output() {
+    unsafe extern "C" {
+        fn fflush(stream: *mut std::ffi::c_void) -> std::ffi::c_int;
+    }
+    // SAFETY: fflush(NULL) is standard C: it flushes every open output stream
+    // of the one C runtime that the vendored Lua shares with this binary.
+    unsafe {
+        fflush(std::ptr::null_mut());
+    }
+}
+
 /// Every exit of `cli_run` after the handler is installed goes through here.
 /// While a termination is in progress the main thread parks: the signal
 /// thread finishes the cleanup and exits 128+signal, so the caller reads the
@@ -1459,6 +1469,7 @@ pub fn cli_run(args: &[String]) -> ! {
         std::process::exit(2);
     };
     let name = script_name(&path);
+    let path = crate::lua_predicate::host_path_str(&path).into_owned();
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
@@ -1611,6 +1622,7 @@ pub fn cli_run(args: &[String]) -> ! {
             t0.elapsed().as_millis()
         );
     }
+    flush_lua_output();
     // ORDER 2049-w2q6: a helper's stdout is the script's alone; the runner's
     // own line (only ever a refusal) goes to stderr.
     if helper {
@@ -1652,6 +1664,17 @@ pub fn cli_classify(args: &[String]) -> ! {
         classify(rc, get("--status").as_deref(), &text).token()
     );
     std::process::exit(0);
+}
+
+/// A leading `#!` line becomes a Lua comment, so a script that carries the
+/// runner shebang also loads as a chunk (predicates, modules, hooks), and line
+/// numbers in errors stay true. Lua's `load()` rejects `#!`; only the standalone
+/// interpreter skips it (2865-vqbj: the shebang sweep broke predicate loads).
+pub fn shebang_as_comment(src: &str) -> std::borrow::Cow<'_, str> {
+    match src.strip_prefix("#!") {
+        Some(rest) => std::borrow::Cow::Owned(format!("--{rest}")),
+        None => std::borrow::Cow::Borrowed(src),
+    }
 }
 
 #[cfg(test)]

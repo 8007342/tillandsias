@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-windows-tray-reconcile-leaves-a-version-equal-guest-untouched-so-a-same-version-rebuild-keeps-a-stale-guest-headless-and-the-secure-handshake-fails-until-a-reset
+    field: status
+    value: in_progress
+    ts: "2026-12-20T13:43:03Z"
+    host: doris
+
+events:
+  - packet_id: the-windows-tray-reconcile-leaves-a-version-equal-guest-untouched-so-a-same-version-rebuild-keeps-a-stale-guest-headless-and-the-secure-handshake-fails-until-a-reset
+    event:
+      type: note
+      ts: "2026-12-20T13:43:03Z"
+      host: doris
+      summary: |-
+        Claimed by doris-windows: compare the guest binary's digest once the versions match.

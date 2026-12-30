@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 -- @trace spec:ci-release, order:799-tb7q, order:956-llei, order:1384-ddua
 --
@@ -33,7 +34,12 @@ local fixture = require("common.fixture")
 local top = proc.run({ argv = { "git", "rev-parse", "--show-toplevel" }, timeout_ms = 30000 })
 local ROOT = text.trim(top.stdout or "")
 if top.code ~= 0 or ROOT == "" then verdict.could_not_run(NAME, "git rev-parse --show-toplevel did not answer") end
-local DIAGS = { "scripts/tray-diagnose.sh", "scripts/diagnose-macos-provision.sh" }
+-- diagnose-macos-provision.sh was retired (2758-8dkc: unshipped, caller-less).
+-- tray-diagnose.sh is the one shipped diagnostic left that parses JSON, so the
+-- dispatch arms 7-8 pin it alone; the self-containment and no-brew properties
+-- moved onto the shipped installers in test-tool-dispatch-lib and
+-- test-no-end-user-brew-instruction.
+local DIAGS = { "scripts/tray-diagnose.sh" }
 local BODY = {}
 for _, f in ipairs(DIAGS) do
     local ok, b = pcall(fs.read, f)
@@ -65,8 +71,11 @@ end
 for _, t in ipairs({ "bash", "sh", "env", "printf", "echo", "grep", "sed", "awk", "cat", "cut", "tr", "head",
     "tail", "sort", "uniq", "dirname", "basename", "mktemp", "rm", "mkdir", "test", "true", "false", "uname",
     "date", "wc" }) do
-    local p = which(t)
-    if p then proc.run({ argv = { "ln", "-sf", p, W .. "/emptybin/" .. t }, timeout_ms = 5000 }) end
+    local p = fixture.which(t)
+    if p then
+        fs.write(REL .. "/emptybin/" .. t, '#!/bin/sh\nexec "' .. p .. '" "$@"\n')
+        proc.run({ argv = { "chmod", "+x", W .. "/emptybin/" .. t }, timeout_ms = 5000 })
+    end
 end
 local function reachable(tool)
     fs.write(REL .. "/probe.sh", "command -v " .. tool .. "\n")
@@ -124,13 +133,13 @@ for _, f in ipairs(DIAGS) do
         if not l:match("^%s*#") and (l:find("|%s*jq ") or l:match("^%s*jq ")) then bare[#bare + 1] = f .. ":" .. i end
     end
 end
-arm("7 neither shipped diagnostic calls jq bare", #bare == 0, table.concat(bare, " "))
+arm("7 the shipped diagnostic calls no jq bare", #bare == 0, table.concat(bare, " "))
 
 local nodisp = {}
 for _, f in ipairs(DIAGS) do
     if not BODY[f]:find("toolbox run --container tillandsias-builder jq", 1, true) then nodisp[#nodisp + 1] = f end
 end
-arm("8 both take the documented host-preferred / toolbox-fallback dispatch", #nodisp == 0, table.concat(nodisp, " "))
+arm("8 it takes the documented host-preferred / toolbox-fallback dispatch", #nodisp == 0, table.concat(nodisp, " "))
 
 -- 9: delegated to the one checker, never a second copy of the rule.
 local PLAN = fixture.named_plan_binary()

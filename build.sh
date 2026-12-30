@@ -2559,10 +2559,10 @@ PFEOF
     # ORDER 2112-nlrf. On darwin, a tree that changes a cfg-gated crate gets its
     # native lint attested HERE, as refs/attest/native-lint/<crate-subtree-sha>
     # (no commit on the branch), so the land queue needs no separate
-    # attest-native-lint.sh round trip. Only a clean, committed tree: the ref
+    # attest-native-lint.lua round trip. Only a clean, committed tree: the ref
     # names committed content. A clippy failure refuses the preflight (that is a
     # real lint failure); an unpushable ref is kept locally and named.
-    if [ "$(uname -s)" = Darwin ] && [ -f "$SCRIPT_DIR/scripts/attest-native-lint.sh" ] \
+    if [ "$(uname -s)" = Darwin ] && [ -f "$SCRIPT_DIR/scripts/lua/attest-native-lint.lua" ] \
        && [ "${TILLANDSIAS_PREFLIGHT_NATIVE_LINT:-1}" != 0 ]; then
         _nl_base="${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}"
         _nl_ht="$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet HEAD:crates/tillandsias-macos-tray 2>/dev/null)" || _nl_ht=""
@@ -2571,12 +2571,12 @@ PFEOF
             if ! git -C "$SCRIPT_DIR" diff --quiet || ! git -C "$SCRIPT_DIR" diff --cached --quiet; then
                 echo "note:preflight:native-lint-ref:skipped:dirty-tree — commit, then re-run to attest crates/tillandsias-macos-tray=$_nl_ht" >&2
             else
-                _nl_out="$(cd "$SCRIPT_DIR" && bash scripts/attest-native-lint.sh --ref --push 2>&1)"; _nl_rc=$?
+                _nl_out="$(cd "$SCRIPT_DIR" && "${_pf_plan_bin:-tillandsias-plan}" script run scripts/lua/attest-native-lint.lua -- --ref --push 2>&1)"; _nl_rc=$?
                 case "$_nl_rc:$_nl_out" in
                     0:*ok:attest-native-lint:ref*) echo "ok:preflight:native-lint-ref:$(printf '%s\n' "$_nl_out" | grep -m1 '^ok:attest-native-lint:' | cut -d: -f3-)" >&2 ;;
                     1:*failed:attest-native-lint:push*) echo "note:preflight:native-lint-ref:written-not-pushed — git push origin refs/attest/native-lint/$_nl_ht" >&2 ;;
                     *) printf '%s\n' "$_nl_out" >&2
-                       _afford "the macOS tray crate failed its native clippy lint (clippy -p tillandsias-macos-tray --all-targets -D warnings, run by scripts/attest-native-lint.sh); the land queue would refuse it, and on trunk it would redden every Mac build" \
+                       _afford "the macOS tray crate failed its native clippy lint (clippy -p tillandsias-macos-tray --all-targets -D warnings, run by scripts/lua/attest-native-lint.lua); the land queue would refuse it, and on trunk it would redden every Mac build" \
                            "fix the clippy findings above, commit, and re-run ./build.sh --preflight"
                        echo "refused:preflight:native-lint:tillandsias-macos-tray rc=$_nl_rc" >&2
                        exit 1 ;;
@@ -3152,7 +3152,7 @@ if [[ "$FLAG_INIT" == true ]]; then
     # Ordering is the property being fixed, not the message. Everything that
     # mutates state or gates on external services now happens only once the
     # thing we are about to run is known to exist.
-    if [[ ! -x "$SCRIPT_DIR/target/debug/tillandsias" ]]; then
+    if [[ ! -x "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" ]]; then
         _step "target/debug/tillandsias is absent — building it first (723-whrx)..."
         if ! cargo build -p tillandsias-headless 2>&1; then
             _error "--init needs target/debug/tillandsias and the build failed."
@@ -3160,7 +3160,7 @@ if [[ "$FLAG_INIT" == true ]]; then
             exit 1
         fi
     fi
-    if [[ ! -x "$SCRIPT_DIR/target/debug/tillandsias" ]]; then
+    if [[ ! -x "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" ]]; then
         # Built without error yet still absent: refuse rather than fall through
         # to a confusing exec failure three steps later.
         _error "--init: target/debug/tillandsias is still absent after a successful build."
@@ -3176,7 +3176,7 @@ if [[ "$FLAG_INIT" == true ]]; then
     _check_trace_coverage
     _step "Running tillandsias --init (builds all images with versioned tags)..."
     # Runs on the host where podman works.
-    "$SCRIPT_DIR/target/debug/tillandsias" --init 2>&1
+    "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" --init 2>&1
     # Also prune old images
     _step "Pruning old images..."
     "$PODMAN_CTL" image prune -f 2>/dev/null || true
@@ -3190,7 +3190,7 @@ if [[ "${FLAG_OBSERVATORIUM:-false}" == true ]]; then
     _require_host_build_tools
     (cd "$SCRIPT_DIR" && cargo build --workspace)
     _step "Running tillandsias --observatorium ${OBSERVATORIUM_PROJECT}..."
-    "$SCRIPT_DIR/target/debug/tillandsias" --observatorium "$OBSERVATORIUM_PROJECT"
+    "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/debug/tillandsias" --observatorium "$OBSERVATORIUM_PROJECT"
     exit 0
 fi
 
@@ -4443,7 +4443,7 @@ if [[ "$FLAG_INSTALL" == true ]]; then
     _run cargo build --package tillandsias-headless --bin tillandsias --release --target x86_64-unknown-linux-musl --features tray --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1
 
     # Validate musl-static headless launcher
-    RELEASE_BIN="$SCRIPT_DIR/target/x86_64-unknown-linux-musl/release/tillandsias"
+    RELEASE_BIN="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/x86_64-unknown-linux-musl/release/tillandsias"
     if [[ ! -f "$RELEASE_BIN" ]]; then
         _error "Portable headless launcher not found at $RELEASE_BIN"
         exit 1
@@ -4459,12 +4459,32 @@ if [[ "$FLAG_INSTALL" == true ]]; then
     fi
 
     # Test 2: Verify headless mode starts
-    HEADLESS_OUTPUT="$(timeout 5 "$RELEASE_BIN" --headless /tmp/test-install-validation 2>&1 || true)"
-    if grep -q '"event":"app.started"' <<<"$HEADLESS_OUTPUT" && grep -q '"event":"app.stopped"' <<<"$HEADLESS_OUTPUT"; then
-        _info "✓ Headless mode works"
+    # 3065-f9y8: NOT WHILE AN ENCLAVE IS LIVE. A --headless instance takes the
+    # launcher singleton, which SIGTERMs the running tray; the tray then gives
+    # up ownership, so when this 5 s instance exits it owns the enclave and
+    # stops proxy, vault, router and any forge (yoga 2026-12-23, reproduced
+    # with no forge; macuahuitl twice the same day, with a live agent whose
+    # forge lost its network). The binary is still replaced below; the
+    # running tray keeps the old one until it restarts.
+    _iv_live=""
+    _iv_pid="$(tr -dc '0-9' 2>/dev/null < "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tillandsias/launcher.lock" || true)"
+    if [ -n "$_iv_pid" ] && kill -0 "$_iv_pid" 2>/dev/null; then
+        _iv_live="launcher-pid-$_iv_pid"
+    elif command -v podman >/dev/null 2>&1; then
+        # is_stack_managed_name (crates/tillandsias-headless/src/main.rs).
+        _iv_names="$(podman ps --format '{{.Names}}' 2>/dev/null || true)"
+        _iv_live="$(grep -m 1 -E '^tillandsias-(vault|proxy|router|nix-cache|inference)$|^tillandsias-.*-forge|^tillandsias-(git|browser|ssh-sidecar|observatorium|status-check)-' <<<"$_iv_names" || true)"
+    fi
+    if [ -n "$_iv_live" ]; then
+        _warn "skip:install:headless-validation:enclave-live:$_iv_live — not run, it would stop the running tray and its enclave; the new version takes effect on the next tray restart"
     else
-        _error "✗ Headless mode failed to start"
-        exit 1
+        HEADLESS_OUTPUT="$(timeout 5 "$RELEASE_BIN" --headless /tmp/test-install-validation 2>&1 || true)"
+        if grep -q '"event":"app.started"' <<<"$HEADLESS_OUTPUT" && grep -q '"event":"app.stopped"' <<<"$HEADLESS_OUTPUT"; then
+            _info "✓ Headless mode works"
+        else
+            _error "✗ Headless mode failed to start"
+            exit 1
+        fi
     fi
 
     # Copy binary to install location
@@ -5171,6 +5191,35 @@ if [[ "$FLAG_CHECK" == true ]]; then
     _step "Running clippy (strict + listen-vsock)..."
     _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --features listen-vsock -- -D warnings 2>&1
     _info "Clippy (listen-vsock) passed"
+    fi
+
+    # ORDER 2958-m2ya: the tray feature set (what --install ships) and the musl
+    # target were built by no clippy pass, so `render_claims` (dead outside
+    # tests under tray) and a deprecated `libc::time_t` (musl only) sat red on
+    # trunk for anyone who ran them. Same inputs and class gate as above.
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-tray $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-tray $_CARGO_CLIPPY_INPUTS
+    else
+    _step "Running clippy (strict + tray)..."
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless -p tillandsias-metrics --features tillandsias-headless/tray -- -D warnings 2>&1
+    _info "Clippy (tray) passed"
+    fi
+    # The musl target exists only where it is installed (the Linux builder);
+    # elsewhere the pass says it did not run, by name.
+    _musl_targets="$(rustup target list --installed 2>/dev/null || true)"
+    # shellcheck disable=SC2086
+    if _class_may_skip cargo-clippy-musl $_CARGO_CLIPPY_INPUTS; then
+    # shellcheck disable=SC2086
+    _class_skip_line cargo-clippy-musl $_CARGO_CLIPPY_INPUTS
+    elif [[ $'\n'"$_musl_targets"$'\n' != *$'\n'x86_64-unknown-linux-musl$'\n'* ]]; then
+    _info "not-run:cargo-clippy-musl:target-not-installed — x86_64-unknown-linux-musl is not installed here"
+    else
+    _step "Running clippy (strict, musl: tray, then listen-vsock)..."
+    _run cargo clippy --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --bin tillandsias --features tray --target x86_64-unknown-linux-musl -- -D warnings 2>&1
+    _run cargo clippy --all-targets --manifest-path "$SCRIPT_DIR/Cargo.toml" -p tillandsias-headless --features listen-vsock --target x86_64-unknown-linux-musl -- -D warnings 2>&1
+    _info "Clippy (musl) passed"
     fi
 
     # ORDER 1488-m96k: the headless crate WITHOUT its default features (no
@@ -5964,7 +6013,7 @@ if [[ "$FLAG_CHECK" == true ]]; then
     # the helper directly.
     _step "Checking bench prompt uniqueness (858-ihcb)..."
     if ! _run_lua_decider "scripts/lua/test-bench-prompt-uniqueness.lua" 2>&1; then
-        _error "bench-inference-floor.sh can reach a measured call with a reused prompt — prefill numbers would be cache hits"
+        _error "bench-inference-floor.lua can reach a measured call with a reused prompt — prefill numbers would be cache hits"
         exit 1
     fi
     _info "Bench prompt-uniqueness fixture passed"
@@ -7418,6 +7467,18 @@ if [[ "$FLAG_CHECK" == true ]]; then
     fi
     _info "Litmus bindings reconciliation passed"
 
+    # Order 3038-5jga. Every litmus_tests list in byte order (2793-69kq). The
+    # check lived only in litmus:litmus-bindings-sorted, which the door never
+    # ran, so a PR that appended its binding passed preflight and was evicted
+    # by the land queue before the gate (#2726 and one more, week of
+    # 2026-12-21). As a literal step here, the door runs it too.
+    _step "Checking every litmus_tests list is sorted (2793-69kq)..."
+    if ! _run_lua_decider "scripts/lua/check-litmus-bindings-sorted.lua" 2>&1; then
+        _error "a litmus_tests list is out of byte order, or has a duplicate or a malformed line — see the verdict line above; tillandsias-plan script run scripts/lua/check-litmus-bindings-sorted.lua -- --fix sorts it"
+        exit 1
+    fi
+    _info "Litmus bindings are sorted"
+
     # Order 1397-eppt. CentiColon counts obligations from each spec's `## Status`
     # while tooling reads the litmus registry; 21 pairs disagreed (7 specs
     # counted active that the registry had retired, 3 with no status at all),
@@ -8185,7 +8246,7 @@ if [[ "$FLAG_RELEASE" == true ]]; then
     _step "Building release (native launcher)..."
 
     # Clean old binaries to avoid confusion
-    rm -rf "$SCRIPT_DIR/target/release/tillandsias"
+    rm -rf "${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/release/tillandsias"
 
     # Build optimized release binary
     _run cargo build --workspace --release --manifest-path "$SCRIPT_DIR/Cargo.toml" 2>&1
@@ -8196,7 +8257,7 @@ if [[ "$FLAG_RELEASE" == true ]]; then
     "$PODMAN_CTL" image prune -f 2>/dev/null && _info "Dangling images pruned" || true
 
     # Show built artifacts
-    RELEASE_BIN="$SCRIPT_DIR/target/release/tillandsias"
+    RELEASE_BIN="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}/release/tillandsias"
     if [[ -f "$RELEASE_BIN" ]]; then
         _info "Binary: tillandsias ($(du -h "$RELEASE_BIN" | cut -f1))"
     fi

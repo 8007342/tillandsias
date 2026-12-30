@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: reverse-proxy-internal-spec-still-says-ephemeral-ca
+    field: status
+    value: in_progress
+    ts: "2026-12-20T16:54:50Z"
+    host: doris
+
+events:
+  - packet_id: reverse-proxy-internal-spec-still-says-ephemeral-ca
+    event:
+      type: note
+      ts: "2026-12-20T16:54:50Z"
+      host: doris
+      summary: |-
+        Two more specs still say the enclave CA is made anew at each launch: podman-secrets-integration and proxy-container.

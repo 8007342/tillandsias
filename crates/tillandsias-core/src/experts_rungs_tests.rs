@@ -737,6 +737,7 @@ mod measured {
             prefill_tps: speed.0,
             decode_tps: speed.1,
             p90_ms: None,
+            load_s: None,
             measured_at: "2026-12-11T00:00:00Z".into(),
         }
     }

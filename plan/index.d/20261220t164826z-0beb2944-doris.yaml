@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: script-runner-legacy-verdicts-for-three-shell-deciders
+    field: status
+    value: completed
+    ts: "2026-12-20T16:48:26Z"
+    host: doris
+
+events:
+  - packet_id: script-runner-legacy-verdicts-for-three-shell-deciders
+    event:
+      type: completed
+      ts: "2026-12-20T16:48:26Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: bd107590ed5395e9b789ee96be1b7a476632ea3c
+  - packet_id: script-runner-legacy-verdicts-for-three-shell-deciders
+    event:
+      type: note
+      ts: "2026-12-20T16:48:26Z"
+      host: doris
+      summary: |-
+        Landed in PR 2247 (yoga), whose text lists the derived pairs and each token's readers. lua_verdict_grammar passes 8 tests on doris 2026-12-20, with the five words accepted at their own exits and refused at others; no house word was widened.

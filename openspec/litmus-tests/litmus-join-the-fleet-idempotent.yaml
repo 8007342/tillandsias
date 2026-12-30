@@ -8,7 +8,8 @@ description: >
   the idempotent onboarding for a worker on bare metal or in a forge, and
   scripts/lua/check-fleet-membership.lua is its NON-MUTATING verifier (ported
   from the .sh, 2392-dn3f). This binding
-  runs the fixture (1311-ajpm arms 1-3, 1317-9ugn arms 4-6): two runs print the same verdict line and leave git status
+  runs the fixture (1311-ajpm arms 1-3, 1317-9ugn arms 4-6, 2980-8nsj arms 9-10: the
+  scratch_inside_checkout rule is present and a worktree outside the checkout is noted): two runs print the same verdict line and leave git status
   untouched; under the forge regime every host-only step is a named skip and
   the verdict's skipped= count equals the skip lines printed; a scaffold git
   dir with no pre-push hook yields todo:join-the-fleet:hooks:scripts/install-hooks.sh

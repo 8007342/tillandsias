@@ -920,6 +920,150 @@ impl LaneSource for FakeLanes {
 }
 
 #[tokio::test]
+async fn a_kept_connection_is_reused_and_replaced_only_when_it_fails() {
+    let kept = Kept::new();
+    let dials = AtomicUsize::new(0);
+    let dial = || async { Ok(dials.fetch_add(1, Ordering::SeqCst)) };
+    for _ in 0..3 {
+        let got = kept.ask(dial, |c| async move { Ok((c, c)) }).await;
+        assert_eq!(got.unwrap(), 0, "one dial serves every ask");
+    }
+    // The guest restarted: the kept connection fails, a new one answers.
+    let gone = |c| async move {
+        match c {
+            0 => Err(std::io::Error::other("closed")),
+            c => Ok((c, c)),
+        }
+    };
+    assert_eq!(kept.ask(dial, gone).await.unwrap(), 1);
+    assert_eq!(kept.ask(dial, gone).await.unwrap(), 1);
+    // One that does not answer is given up, not waited for.
+    let silent = |c| async move {
+        if c == 1 {
+            std::future::pending::<()>().await;
+        }
+        Ok((c, c))
+    };
+    assert_eq!(kept.ask(dial, silent).await.unwrap(), 2);
+    assert_eq!(dials.load(Ordering::SeqCst), 3);
+}
+
+/// 2956-4v9z: while the guest answers no refresh the last known lanes serve,
+/// but only for LANES_MAX_STALE, and the first answer ends the refusals.
+#[tokio::test]
+async fn lanes_the_guest_no_longer_confirms_stop_serving() {
+    let stub = stub_upstream().await;
+    let mut config = RelayConfig::tray_default();
+    config.upstream = stub.addr;
+    let source = Arc::new(HangingLanes {
+        fetches: AtomicUsize::new(1), // the next fetch hangs
+        release: tokio::sync::Notify::new(),
+    });
+    let registry = Arc::new(LaneRegistry::default());
+    let lane = "tillandsias-p-forge";
+    registry.replace_all(vec![(lane.into(), [0x42; 32])]);
+    let relay = Arc::new(
+        Relay::new(
+            config,
+            registry.clone(),
+            Arc::new(StaticCatalog(vec![APPROVED.to_string()])),
+        )
+        .with_lane_source(source.clone()),
+    );
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let ask = |token: &str| {
+        let cred = LaneCredential::for_test(lane, &token.repeat(32));
+        let raw = with_preamble(&cred, &post_json("/api/v1/chat/completions", &body, ""));
+        let relay = relay.clone();
+        async move { exchange(&relay, raw).await }
+    };
+    assert_eq!(status(&ask("42").await), 200, "one hang refuses nobody");
+    assert!(registry.unconfirmed().is_some());
+    // Hanging for longer than the bound: refused before any upstream byte.
+    let long_ago = std::time::Instant::now()
+        .checked_sub(LANES_MAX_STALE + std::time::Duration::from_secs(1))
+        .expect("the machine has been up for a minute");
+    *registry.unconfirmed() = Some(long_ago);
+    let served = stub.accepts.load(Ordering::SeqCst);
+    assert!(ask("42").await.is_empty(), "a stale credential was served");
+    assert_eq!(stub.accepts.load(Ordering::SeqCst), served);
+    // A refresh that never ends is given up, and the new one is answered.
+    relay.lane_refresh.lock().await.hanging.as_mut().unwrap().0 = long_ago;
+    tokio::time::sleep(LANE_REFRESH_MIN_INTERVAL * 2).await;
+    assert_eq!(status(&ask("02").await), 200, "the guest answered again");
+    assert!(registry.unconfirmed().is_none());
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 3);
+}
+
+/// Answers at once, except the second fetch, which hangs until released.
+struct HangingLanes {
+    fetches: AtomicUsize,
+    release: tokio::sync::Notify,
+}
+
+impl LaneSource for HangingLanes {
+    fn fetch(&self) -> BoxFuture<'_, std::io::Result<LaneSnapshot>> {
+        let n = self.fetches.fetch_add(1, Ordering::SeqCst) as u8;
+        Box::pin(async move {
+            if n == 1 {
+                self.release.notified().await;
+            }
+            Ok(LaneSnapshot {
+                boot_id: "boot-a".into(),
+                lanes: vec![("tillandsias-p-forge".into(), [n; 32])],
+            })
+        })
+    }
+}
+
+/// 2956-4v9z: a guest connection that hangs (28 s on doris, 2026-12-19) must
+/// not hold the lane's other requests, nor may each of them start another one.
+#[tokio::test]
+async fn a_hanging_lane_refresh_holds_no_request_for_long() {
+    let source = Arc::new(HangingLanes {
+        fetches: AtomicUsize::new(0),
+        release: tokio::sync::Notify::new(),
+    });
+    let relay = Relay::new(
+        RelayConfig::tray_default(),
+        Arc::new(LaneRegistry::default()),
+        Arc::new(StaticCatalog(vec![])),
+    )
+    .with_lane_source(source.clone());
+    let known = |n: u8| {
+        relay
+            .lanes()
+            .verify("tillandsias-p-forge", &format!("{n:02x}").repeat(32))
+            .is_some()
+    };
+    let wait = std::time::Duration::from_millis(600);
+    relay.refresh_lanes().await;
+    assert!(known(0));
+    tokio::time::sleep(wait).await;
+    // Four requests meet the hang; the known lanes keep serving them.
+    let four = async {
+        tokio::join!(
+            relay.refresh_lanes(),
+            relay.refresh_lanes(),
+            relay.refresh_lanes(),
+            relay.refresh_lanes()
+        )
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(4), four)
+        .await
+        .expect("the requests were held behind the hanging refresh");
+    tokio::time::sleep(wait).await;
+    relay.refresh_lanes().await;
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 2, "one at a time");
+    assert!(known(0));
+    // Released: its late answer is dropped, and the next request asks afresh.
+    source.release.notify_one();
+    tokio::time::sleep(wait).await;
+    relay.refresh_lanes().await;
+    assert!(known(2) && !known(0) && !known(1));
+}
+
+#[tokio::test]
 async fn a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not() {
     let stub = stub_upstream().await;
     let mut config = RelayConfig::tray_default();
@@ -974,10 +1118,10 @@ async fn a_lane_learned_from_the_guest_verifies_and_a_rotated_one_does_not() {
 // ─── Round 3: capped dial backoff ────────────────────────────────────────────
 
 #[test]
-fn dial_backoff_is_1_2_4_then_capped_at_8_and_resets() {
+fn dial_backoff_doubles_to_its_30_s_cap_and_resets() {
     let mut b = DialBackoff::default();
-    let secs: Vec<u64> = (0..6).map(|_| b.next_delay().as_secs()).collect();
-    assert_eq!(secs, vec![1, 2, 4, 8, 8, 8]);
+    let secs: Vec<u64> = (0..7).map(|_| b.next_delay().as_secs()).collect();
+    assert_eq!(secs, vec![1, 2, 4, 8, 16, 30, 30]);
     b.reset();
     assert_eq!(b.next_delay().as_secs(), 1);
 }
@@ -1412,6 +1556,41 @@ async fn http_embed_admin_speaks_to_the_upstream() {
     );
 }
 
+/// 2685-jycj: a model load is waited for longer than an ordinary call. A 16 GB
+/// Mac took more than the 10 s call timeout to load its chat model, so the relay
+/// answered `preload-failed` while Lemonade was still loading it.
+#[tokio::test]
+async fn a_slow_load_outlives_the_ordinary_call_timeout() {
+    use embed::EmbedAdmin;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut b = [0u8; 4096];
+                let _ = s.read(&mut b).await;
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .await;
+            });
+        }
+    });
+    let mut admin = embed::HttpEmbedAdmin::at(up).unwrap();
+    assert!(
+        admin.load_timeout >= std::time::Duration::from_secs(110),
+        "the chat guard's 110 s load_wait is the bound, not this call"
+    );
+    admin.timeout = std::time::Duration::from_millis(100);
+    admin.load("{}".into()).await.expect("a slow load succeeds");
+    let err = admin.health_raw().await.unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "control: {err}");
+}
+
 /// 2609-kncz 3.1/3.2: the busy shape opencode-router.mjs retries on.
 #[test]
 fn busy_response_is_a_503_whose_retry_after_header_equals_the_field() {
@@ -1645,6 +1824,19 @@ async fn a_guard_load_carries_the_models_profile_llamacpp_args_and_others_carry_
     assert!(v.get("llamacpp_args").is_none(), "no entry, no args: {v}");
 }
 
+/// 2963-qydd: the policy every host but Windows builds reads the same arguments.
+#[test]
+fn the_shared_policy_reads_each_models_llamacpp_args() {
+    let map = r#"{"profiles":{
+        "with":{"preload":["a","b"],"llamacpp_args":{"a":"--parallel 3 --cache-ram 1024"}},
+        "without":{"preload":["a"]}}}"#;
+    let (p, _) = crate::chat::chat_policy_from(map, "with");
+    assert_eq!(p.llamacpp_args["a"], "--parallel 3 --cache-ram 1024");
+    assert_eq!((p.slots("a"), p.llamacpp_args.len()), (3, 1));
+    let (p, _) = crate::chat::chat_policy_from(map, "without");
+    assert!(p.llamacpp_args.is_empty());
+}
+
 // ─── 2700-jake (B-W2): a delegated call is resident-only, cap 1 per fat model ─
 
 const FAT: &str = "Qwen3.6-35B-A3B-MTP-GGUF";
@@ -1762,6 +1954,22 @@ async fn a_delegated_call_with_no_chat_guard_is_refused_unguarded() {
     assert_eq!(status(&r), 403, "{}", text(&r));
     assert!(text(&r).contains("refused:lemonade-relay:delegate-unguarded"));
     assert_eq!(f.stub.accepts.load(Ordering::SeqCst), 0);
+}
+
+/// 2764-kezp (a) red arm 5: the admin routes stay denied (ruling (b)):
+/// load, unload, pull and delete never match the allowlist, on any method;
+/// the embeddings route does (control).
+#[test]
+fn load_unload_pull_and_delete_stay_denied() {
+    for p in ["load", "unload", "pull", "delete"] {
+        for m in ["GET", "POST", "PUT", "DELETE"] {
+            assert!(
+                find_route(m, &format!("/api/v1/{p}")).is_none(),
+                "{m} /api/v1/{p}"
+            );
+        }
+    }
+    assert!(find_route("POST", "/api/v1/embeddings").is_some());
 }
 
 /// The forge reads the host's role-map profile from /health, so guest and host
@@ -1954,4 +2162,147 @@ fn health_carries_the_residency_pick_only_when_the_host_has_one() {
     .unwrap();
     assert!(v["tillandsias_home_model"].is_null(), "embedder only");
     assert_eq!(crate::health_with_residency(body.clone(), None), body);
+}
+
+struct FixedRam;
+impl crate::memory::HostRamMeter for FixedRam {
+    fn measure(&self) -> Option<crate::memory::HostRam> {
+        Some(crate::memory::HostRam {
+            total_mib: 63_097,
+            available_mib: 8_816,
+        })
+    }
+}
+
+/// Order 2918-gnyp: a relay with a RAM meter adds the host's memory and each
+/// resident's context to /health; one without adds neither block nor traffic.
+#[tokio::test]
+async fn get_health_carries_host_memory_and_ctx_when_a_meter_is_installed() {
+    // One body answers both upstream reads: /health and /system-stats.
+    const BOTH: &str = r#"{"status":"ok","all_models_loaded":[{"model_name":"M","device":"gpu","recipe_options":{"ctx_size":65536,"llamacpp_args":"--secret"}}],"gpus":[{"memory_type":"shared","memory_total_gb":47.4482421875,"memory_used_gb":27.45}]}"#;
+    for metered in [true, false] {
+        let mut config = RelayConfig::tray_default();
+        config.upstream = stub_catalog(BOTH).await;
+        let lanes = Arc::new(LaneRegistry::default());
+        let cred = lanes.mint("forge-doris-memory");
+        let mut relay = Relay::new(config, lanes, Arc::new(StaticCatalog(vec![])));
+        if metered {
+            relay = relay.with_host_ram(Arc::new(FixedRam));
+        }
+        let get = b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n";
+        let reply = exchange(&Arc::new(relay), with_preamble(&cred, get)).await;
+        let t = text(&reply);
+        let v: serde_json::Value =
+            serde_json::from_str(&t[t.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        assert_eq!(v["all_models_loaded"][0]["ctx_size"], 65_536, "{t}");
+        assert_eq!(v["all_models_loaded"][0]["device"], "gpu", "{t}");
+        assert!(!t.contains("secret"), "{t}");
+        if metered {
+            assert_eq!(v["tillandsias_memory"]["gpus"][0]["free_mib"], 3_958);
+        } else {
+            assert!(v.get("tillandsias_memory").is_none(), "{t}");
+        }
+    }
+}
+
+/// 3010-7cev: an upstream that takes the request and stays silent, as Lemonade
+/// does while it reads a long prompt, then reports when its caller hangs up.
+#[tokio::test]
+async fn a_caller_that_leaves_before_the_first_token_frees_the_upstream() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = RelayConfig::tray_default();
+    config.upstream = listener.local_addr().unwrap();
+    let (got_tx, got_rx) = tokio::sync::oneshot::channel();
+    let (gone_tx, gone_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        assert!(sock.read(&mut buf).await.unwrap() > 0);
+        let _ = got_tx.send(());
+        while matches!(sock.read(&mut buf).await, Ok(n) if n > 0) {}
+        let _ = gone_tx.send(());
+    });
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![APPROVED.to_string()]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    let (mut client, server) = tokio::io::duplex(64 * 1024);
+    let task = tokio::spawn(async move { relay.serve_connection(server).await });
+    let body = format!("{{\"model\":\"{APPROVED}\",\"stream\":true}}");
+    let raw = with_preamble(&cred, &post_json("/api/v1/chat/completions", &body, ""));
+    client.write_all(&raw).await.unwrap();
+    got_rx.await.unwrap();
+    drop(client);
+    let wait = std::time::Duration::from_secs(1);
+    assert!(
+        tokio::time::timeout(wait, gone_rx).await.is_ok(),
+        "the upstream connection outlived the caller"
+    );
+    assert!(tokio::time::timeout(wait, task).await.is_ok());
+}
+
+/// Bytes that arrive while the caller waits do not end its turn (3010-7cev).
+#[tokio::test]
+async fn bytes_sent_while_waiting_do_not_end_the_turn() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = RelayConfig::tray_default();
+    config.upstream = listener.local_addr().unwrap();
+    let (got_tx, got_rx) = tokio::sync::oneshot::channel();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        assert!(sock.read(&mut buf).await.unwrap() > 0);
+        let _ = got_tx.send(());
+        let _ = go_rx.await;
+        let _ = sock
+            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndone")
+            .await;
+        let _ = sock.shutdown().await;
+    });
+    let lanes = Arc::new(LaneRegistry::default());
+    let cred = lanes.mint("forge-doris-1");
+    let catalog = Arc::new(StaticCatalog(vec![APPROVED.to_string()]));
+    let relay = Arc::new(Relay::new(config, lanes, catalog));
+    // Smaller than what is sent below, so the write ends only once it is read.
+    let (mut client, server) = tokio::io::duplex(1024);
+    let task = tokio::spawn(async move { relay.serve_connection(server).await });
+    let body = format!("{{\"model\":\"{APPROVED}\"}}");
+    let raw = with_preamble(&cred, &post_json("/api/v1/completions", &body, ""));
+    client.write_all(&raw).await.unwrap();
+    got_rx.await.unwrap();
+    client.write_all(&[b'x'; 8 * 1024]).await.unwrap();
+    go_tx.send(()).unwrap();
+    let mut out = Vec::new();
+    client.read_to_end(&mut out).await.unwrap();
+    assert!(text(&out).ends_with("done"), "{}", text(&out));
+    task.await.unwrap();
+}
+
+/// The relay outlives its reply until the caller closes: an hvsocket dropped
+/// right after the last write loses what the guest has not read yet. A caller
+/// that never closes is let go after the bounded wait.
+#[tokio::test]
+async fn a_served_connection_waits_for_the_caller_to_close_first() {
+    for caller_closes in [true, false] {
+        let fx = fixture().await;
+        let relay = fx.relay.clone();
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let task = tokio::spawn(async move { relay.serve_connection(server).await });
+        let body = format!("{{\"model\":\"{APPROVED}\",\"input\":\"x\"}}");
+        let raw = with_preamble(&fx.cred, &post_json("/api/v1/embeddings", &body, ""));
+        client.write_all(&raw).await.unwrap();
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        assert!(text(&out).starts_with("HTTP/1.1 200"), "{}", text(&out));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!task.is_finished(), "the relay closed before its caller");
+        let within = if caller_closes {
+            drop(client);
+            std::time::Duration::from_secs(1)
+        } else {
+            CALLER_CLOSE_WAIT + std::time::Duration::from_secs(2)
+        };
+        assert!(tokio::time::timeout(within, task).await.is_ok());
+    }
 }

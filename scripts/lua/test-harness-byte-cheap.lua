@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace spec:default-image, order:2387-b6v2
 --
@@ -34,7 +35,7 @@ local w = T:scratch()
 
 local SESSION = [==[
 set -uo pipefail
-ROOT="$1"; WORK="$2"
+ROOT="$1"; WORK="$(cd "$2" && pwd)"
 . "$ROOT/scripts/litmus-stdlib.sh"
 SESSION_STAMP=""
 cleanup() { [ -n "$SESSION_STAMP" ] && rm -f "$SESSION_STAMP"; }

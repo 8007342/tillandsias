@@ -1,0 +1,15 @@
+events:
+  - packet_id: blender-toolchain-gets-the-wsl-gpu
+    event:
+      type: note
+      ts: "2026-12-28T05:38:53Z"
+      host: memo
+      summary: >-
+        Cycles HIP works on the Radeon 780M under WSL with the shipped tillandsias-blender
+        image unmodified (the bpy wheel carries gfx1103). It needs --device /dev/dxg,
+        /usr/lib/wsl/lib mounted read-only, the ROCm libs from the AMD studio image
+        (/opt/rocm/lib and _rocm_sdk_core/lib) on LD_LIBRARY_PATH, and HSA_ENABLE_DXG_DETECTION=1
+        (not tested without it). 49 subdivided monkeys at 1280x720 with 256 samples: GPU 115.1 s,
+        CPU 117.9 s, one run each, so on this iGPU it frees the CPU rather than saving time.
+        EEVEE fails with EGL_NOT_INITIALIZED (bookworm Mesa 22.3.6, GALLIUM_DRIVER=d3d12),
+        cause unknown; memo is trying a newer Mesa.

@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: resources-now-mcp-tool
+    event:
+      type: progress
+      ts: "2026-12-19T00:09:20Z"
+      agent_id: windows-doris-claude-20261219t000921z
+      host: doris
+      summary: |-
+        gpu.status gpu_jobs lists the GB each job needs: need_gb {running, waiting}, in the order they run, at most 8 waiting (the count covers them all), null with a reason when a job did not say. image.generate and studio.run_workflow declare their weights plus 1 GiB when they take a ticket, no longer only once it is their turn; studio.key_footage declares nothing yet. Linux VM, listen-vsock: 200 gpu_, imagegen and studio tests pass; the new order test was red with the declared size ignored. Not seen live with a real waiting job. Remaining: the router's own queue depth.

@@ -1,0 +1,242 @@
+#!/usr/bin/env lua
+-- tillandsias-mcp-call — call ONE host tool on this lane's MCP socket from a shell.
+--
+-- Usage: tillandsias-mcp-call [--timeout SECONDS] <tool> [@args.json | @- | '<json object>']
+--        tillandsias-mcp-call --help
+--
+--   tillandsias-mcp-call studio.status @/dev/null
+--   tillandsias-mcp-call image.generate '{"prompt":"a pot"}'
+--
+-- Prints the tool's text content on stdout. Exit codes:
+--   0  the call succeeded
+--   1  the tool answered with an error (isError, or a JSON-RPC error); the
+--      message is on stderr
+--   2  usage: no tool, unreadable args file, args not a JSON object
+--   3  no lane: the socket is missing, or nothing on the host accepts on it
+--   4  --timeout SECONDS passed before the answer (the call may still run)
+--
+-- @- reads the args from stdin. With no --timeout the call is waited for
+-- however long it takes (a studio render runs for minutes).
+--
+-- The socket is TILLANDSIAS_CONTROL_SOCKET (as for host-browser.sh), else
+-- /run/host/tillandsias-mcp/mcp.sock. The exchange is the lane's NDJSON
+-- protocol: initialize, notifications/initialized, one tools/call. socat
+-- carries the bytes, the same pipe host-browser.sh uses; it is stopped as
+-- soon as the call's reply arrives, so a long tool call is waited for and a
+-- finished one returns at once.
+--
+-- Stock Lua 5.4. Order 3036-4fey.
+-- @trace spec:host-browser-mcp, spec:mcp-tool-socket
+-- @trace order:3036-4fey
+
+local function q(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+local function die(code, msg)
+    io.stderr:write("tillandsias-mcp-call: ", msg, "\n")
+    os.exit(code)
+end
+
+-- ── a small JSON reader (the replies are machine-written, one per line) ──
+local decode
+do
+    local esc = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+    local function ws(s, i) return s:find("[^ \t\r\n]", i) or #s + 1 end
+    local value
+    local function str(s, i) -- s:sub(i, i) == '"'
+        local out, j = {}, i + 1
+        while true do
+            local c = s:sub(j, j)
+            if c == "" then error("unterminated string") end
+            if c == '"' then return table.concat(out), j + 1 end
+            if c == "\\" then
+                local e = s:sub(j + 1, j + 1)
+                if e == "u" then
+                    local cp = tonumber(s:sub(j + 2, j + 5), 16) or error("bad \\u escape")
+                    if cp >= 0xD800 and cp <= 0xDBFF and s:sub(j + 6, j + 7) == "\\u" then
+                        local lo = tonumber(s:sub(j + 8, j + 11), 16)
+                        if lo and lo >= 0xDC00 and lo <= 0xDFFF then
+                            cp = 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00)
+                            j = j + 6
+                        end
+                    end
+                    out[#out + 1] = utf8.char(cp)
+                    j = j + 6
+                else
+                    out[#out + 1] = esc[e] or error("bad escape")
+                    j = j + 2
+                end
+            else
+                local k = s:find('["\\]', j) or #s + 1
+                out[#out + 1] = s:sub(j, k - 1)
+                j = k
+            end
+        end
+    end
+    function value(s, i)
+        i = ws(s, i)
+        local c = s:sub(i, i)
+        if c == "{" then
+            local t = {}
+            i = ws(s, i + 1)
+            if s:sub(i, i) == "}" then return t, i + 1 end
+            while true do
+                if s:sub(i, i) ~= '"' then error("object key expected") end
+                local k
+                k, i = str(s, i)
+                i = ws(s, i)
+                if s:sub(i, i) ~= ":" then error("':' expected") end
+                t[k], i = value(s, i + 1)
+                i = ws(s, i)
+                local d = s:sub(i, i)
+                if d == "}" then return t, i + 1 end
+                if d ~= "," then error("',' or '}' expected") end
+                i = ws(s, i + 1)
+            end
+        elseif c == "[" then
+            local t, n = {}, 0
+            i = ws(s, i + 1)
+            if s:sub(i, i) == "]" then return t, i + 1 end
+            while true do
+                n = n + 1
+                t[n], i = value(s, i)
+                i = ws(s, i)
+                local d = s:sub(i, i)
+                if d == "]" then return t, i + 1 end
+                if d ~= "," then error("',' or ']' expected") end
+                i = i + 1
+            end
+        elseif c == '"' then
+            return str(s, i)
+        elseif s:sub(i, i + 3) == "true" then
+            return true, i + 4
+        elseif s:sub(i, i + 4) == "false" then
+            return false, i + 5
+        elseif s:sub(i, i + 3) == "null" then
+            return nil, i + 4
+        else
+            local num = s:match("^-?%d+%.?%d*[eE]?[-+]?%d*", i)
+            if not num or num == "" then error("unexpected '" .. c .. "'") end
+            return tonumber(num), i + #num
+        end
+    end
+    function decode(s)
+        local v, i = value(s, 1)
+        if ws(s, i) <= #s then error("trailing characters") end
+        return v
+    end
+end
+
+-- ── arguments ──
+local USAGE = "usage: tillandsias-mcp-call [--timeout SECONDS] <tool> [@args.json | @- | '<json object>']"
+local timeout, pos = nil, {}
+do
+    local i = 1
+    while i <= #arg do
+        local a = arg[i]
+        if a == "--help" or a == "-h" then
+            io.stdout:write(USAGE, "\n")
+            os.exit(0)
+        elseif a == "--timeout" then
+            timeout = tonumber(arg[i + 1] or "")
+            if not timeout or timeout <= 0 or timeout ~= math.floor(timeout) then
+                die(2, "--timeout takes a whole number of seconds")
+            end
+            i = i + 1
+        else
+            pos[#pos + 1] = a
+        end
+        i = i + 1
+    end
+end
+local tool, spec = pos[1], pos[2]
+if not tool or tool == "" or tool:sub(1, 1) == "-" then die(2, USAGE) end
+if not tool:match("^[%w_.%-]+$") then die(2, "not a tool name: " .. tool) end
+
+local args_text = "{}"
+if spec == "@-" then
+    args_text = io.stdin:read("a") or ""
+elseif spec and spec:sub(1, 1) == "@" then
+    local path = spec:sub(2)
+    local f, why = io.open(path, "rb")
+    if not f then die(2, "cannot read the args file: " .. tostring(why)) end
+    args_text = f:read("a") or ""
+    f:close()
+elseif spec then
+    args_text = spec
+end
+if args_text:match("^%s*$") then args_text = "{}" end
+do
+    local ok, v = pcall(decode, args_text)
+    if not ok then die(2, "the args are not JSON: " .. tostring(v)) end
+    -- An object: { } decodes to an empty table, and so does [ ]; tell them apart.
+    if type(v) ~= "table" or args_text:match("^%s*(.)") ~= "{" then
+        die(2, "the args must be a JSON object")
+    end
+end
+args_text = args_text:gsub("[\r\n]", " ")
+
+-- ── the exchange ──
+local sock = os.getenv("TILLANDSIAS_CONTROL_SOCKET")
+if not sock or sock == "" then sock = "/run/host/tillandsias-mcp/mcp.sock" end
+local f = io.open(sock, "r")
+if f then f:close() end
+local present = f ~= nil or os.execute("test -S " .. q(sock))
+if not present then die(3, "no lane socket at " .. sock .. " (this is not a forge lane, or the lane has no host tools)") end
+
+local req = os.tmpname()
+local pidf = os.tmpname()
+local function cleanup() os.remove(req); os.remove(pidf) end
+do
+    local w = assert(io.open(req, "wb"))
+    w:write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"tillandsias-mcp-call","version":"1"}}}\n')
+    w:write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+    w:write('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":', '"', tool, '","arguments":', args_text, "}}\n")
+    w:close()
+end
+-- socat reads the requests from the file. shut-none: at the file's end it
+-- does NOT half-close the socket, since a lane may end a half-closed
+-- connection before a slow tool answers. -t is then how long socat keeps
+-- reading the lane after its input ended: --timeout, else a day. A lane that
+-- closes ends socat at once. On the reply, socat is stopped; no other
+-- process is left to hold the pipe open.
+local wait = timeout or 86400
+local started = os.time()
+local h = io.popen("echo $$ > " .. q(pidf) .. "; exec socat -t " .. wait .. " - UNIX-CONNECT:" .. q(sock)
+    .. ",shut-none < " .. q(req) .. " 2>/dev/null")
+local reply
+for line in h:lines() do
+    local ok, msg = pcall(decode, line)
+    if ok and type(msg) == "table" and msg.id == 2 then
+        reply = msg
+        break
+    end
+end
+if reply then
+    local p = io.open(pidf, "r")
+    local pid = p and p:read("l")
+    if p then p:close() end
+    if pid and pid:match("^%d+$") then os.execute("kill " .. pid .. " 2>/dev/null") end
+end
+h:close()
+cleanup()
+
+if not reply and timeout and os.time() - started >= timeout then
+    die(4, ("no answer from %s within --timeout %d s; the call may still be running on the host"):format(tool, timeout))
+end
+if not reply then
+    die(3, "host_lane=stale: the lane socket " .. sock .. " exists but gave no reply (nothing on the host accepts on it, or the host closed the call); a running tray re-serves it")
+end
+if reply.error then
+    local e = reply.error
+    die(1, tostring(e.message or "error") .. (e.code and (" (code " .. tostring(e.code) .. ")") or ""))
+end
+local result = reply.result or {}
+local texts = {}
+for _, c in ipairs(result.content or {}) do
+    if type(c) == "table" and c.type == "text" and type(c.text) == "string" then texts[#texts + 1] = c.text end
+end
+local body = table.concat(texts, "\n")
+if result.isError then
+    die(1, body ~= "" and body or "the tool reported an error")
+end
+io.stdout:write(body, (body ~= "" and body:sub(-1) ~= "\n") and "\n" or "")
+os.exit(0)

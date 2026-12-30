@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-linux-forge-can-load-and-unload-models-on-the-enclave-lemonade
+    field: next_action
+    value: 'Design how a forge''s load and unload requests are managed. The operator decided on 2026-12-20 that forges must be able to load and unload models, so a guard that only refuses them is wrong. To settle: which models a forge may ask for, what happens when a load would evict a model another forge or the user is using, that a small chat model stays loaded, and whether pull and delete stay refused. A plain chat request can load a model too (reported by lean-forge, not traced), so the same rules must cover it.'
+    ts: "2026-12-20T20:22:44Z"
+    host: doris
+    replaces_sha256: "2af533a512d038e550fbf49be70a0a5c12defc9d83991b50ddcd46db28e2dca0"
+
+events:
+  - packet_id: a-linux-forge-can-load-and-unload-models-on-the-enclave-lemonade
+    event:
+      type: note
+      ts: "2026-12-20T20:22:44Z"
+      host: doris
+      summary: |-
+        Operator, to doris on 2026-12-20: the forges need to be able to load and unload models, so the guard is not just blindly blocking.

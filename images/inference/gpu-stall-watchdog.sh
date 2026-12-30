@@ -96,7 +96,7 @@ _tgw_blind() { # state pid reason
 tillandsias_gpu_stall_tick() {
     _tgw_state="$1" _tgw_record="$2"
     _tgw_stall="${TGW_STALL_S:-120}"
-    mkdir -p "$_tgw_state"
+    mkdir -p "$_tgw_state" 2>/dev/null || true
     _tgw_runners | while read -r _tgw_pid _tgw_port; do
         _tgw_body="$(curl -s --max-time 3 "http://127.0.0.1:$_tgw_port/slots" 2>/dev/null)" || _tgw_body=""
         if [ -z "$_tgw_body" ]; then
@@ -139,7 +139,12 @@ tillandsias_gpu_stall_tick() {
 }
 
 # The loop the entrypoint backgrounds on the opt-in lane.
+# 2950-sviz: entrypoint.sh's set -e is inherited by this background job; a bare
+# failing command (mkdir, kill of a runner that already exited, a state write)
+# would end the watchdog silently. errexit is off for the loop, and an exit is logged.
 tillandsias_gpu_stall_watchdog() {
+    set +e
+    trap 'echo "gpu-stall: note:watchdog-exited:$?"' EXIT
     while :; do
         tillandsias_gpu_stall_tick "$1" "$2"
         sleep "${TGW_TICK_S:-10}"

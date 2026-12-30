@@ -71,6 +71,11 @@ critical_path:
     timeout_ms: 10000
     expected_behavior: "ok: empty tree refused, the floor is falsifiable"
 
+  - step: "Req: the evidence credits of a requirement add up to 1.00, and a sum that does not is refused (pre-fix: 1.10)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-evidence-credit-sum.lua 2>&1"
+    timeout_ms: 60000
+    expected_behavior: "ok:evidence-credit-sum-test:5 arms"
+
 observability:
   traces:
     - "@trace spec:methodology-accountability"

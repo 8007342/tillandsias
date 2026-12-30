@@ -1,3 +1,5 @@
+#!/usr/bin/env -S tillandsias-plan script run
+-- @env PATH
 -- @trace order:1247-amcu, order:1162-qbrx, spec:methodology-accountability
 --
 -- test-gate-step-prefix-affordances.lua — every refusal of

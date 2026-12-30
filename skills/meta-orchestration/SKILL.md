@@ -455,7 +455,7 @@ it in the checkout you will work in, exactly as step 3 does, and reuse it there:
 
 ```bash
 boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
 ```
 
 It prints exactly one line matching
@@ -932,7 +932,7 @@ filing — not the prompt.
    ```bash
    cd <the clone or worktree you will actually work in>
    boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-   scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+   tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
    ```
 
    The guard's stamps live in `$(git rev-parse --git-dir)`, so they are ALREADY
@@ -963,7 +963,7 @@ filing — not the prompt.
 3. Snapshot the startup boundary before classifying or changing any path:
    ```bash
    boundary_dir="$(mktemp -d "${TMPDIR:-/tmp}/meta-orchestration-boundary.XXXXXX")"
-   scripts/meta-orchestration-worktree-guard.sh snapshot "$boundary_dir"
+   tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua snapshot "$boundary_dir"
    ```
    **Already taken at Start Of Day? Reuse it; do not snapshot again** (order
    888-3d6x). When the daily check answered `due:*`, the boundary was taken
@@ -1031,7 +1031,7 @@ filing — not the prompt.
    `resumable:` is a licence to REVIEW AND LAND, never to auto-commit: read
    the diff against each named order's packet, land what implements it as its
    own commit(s) citing the orders, then re-anchor with the guard's
-   `re-snapshot` (scripts/meta-orchestration-worktree-guard.sh). Whether an edit
+   `re-snapshot` (scripts/lua/worktree-boundary-guard.lua). Whether an edit
    IMPLEMENTS the packet beside it is the agent's judgment; the detector only
    removes the deadlock. Any `refused:` or `could-not-run:` verdict falls
    through to the dirty-start refusal exactly as written. Pinned by
@@ -2624,7 +2624,7 @@ Before exit:
    tillandsias-plan script run scripts/lua/mo-full-attest.lua record                                  # verify + append + print the marker
    git add plan/mo-full-attestations.d/ && git commit -m "record(mo-full): attest <branch> cycle"
    git push
-   scripts/meta-orchestration-worktree-guard.sh verify "$boundary_dir"   # re-stamp the new head
+   tillandsias-plan script run scripts/lua/worktree-boundary-guard.lua verify "$boundary_dir"   # re-stamp the new head
    tillandsias-plan script run scripts/lua/mo-full-attest.lua self                                   # terminal marker at the head containing the record
    ```
    Emit the FINAL `self` line verbatim as your final line — do not retype or

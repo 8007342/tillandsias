@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: land-queue-refuses-stale-script-and-moved-heads
+    field: status
+    value: implemented
+    ts: "2026-12-19T03:58:47Z"
+    host: yoga
+
+events:
+  - packet_id: land-queue-refuses-stale-script-and-moved-heads
+    event:
+      type: progress
+      ts: "2026-12-19T03:58:47Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: work/2959-nuek; stale-script refusal + head-moved skip; hold test 6 arms (5,6 red on old code); 11 land-queue suites green

@@ -1,0 +1,20 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: no-offload-to-cpu-on-unified-memory-gpus
+    event:
+      type: progress
+      ts: "2026-12-27T20:04:46Z"
+      host: memo
+      summary: |-
+        Relayed by macuahuitl-fedora. --lora-apply-mode immediately gave no speedup: stopped at ~440 s with no
+        picture, versus 217 s for the same 512x512 4-step job without the LoRA. Neither LoRA mode is usable on
+        the 780M with Q6_K and sd.cpp Vulkan (master-1106); times are upper bounds (embedding jobs and a model
+        download shared the machine). Memory: server memory stayed 23 GB, but host free memory fell to 7 GB while
+        a download filled WSL's file cache, so any memory check must count that cache. Qwen-Image-Edit-2511-GGUF
+        stays registered in Lemonade on memo without --offload-to-cpu, default LoRA mode.
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    event:
+      type: note
+      ts: "2026-12-27T20:04:46Z"
+      host: memo
+      summary: "Priority note: lean no longer needs image generation on memo (it paints on another GPU); still relevant for AMD hosts in general, not urgent."

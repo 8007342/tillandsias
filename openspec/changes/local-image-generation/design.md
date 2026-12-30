@@ -41,14 +41,16 @@ cross-backend today); diffusers (PyTorch, no Metal-in-VM answer).
 |---|---|---|
 | Linux NVIDIA | `imagegen` container, CDI device | CUDA (fallback Vulkan) |
 | Linux AMD / Intel | `imagegen` container, `/dev/dri` | Vulkan (radv / anv) |
-| Linux, no usable GPU | `imagegen` container | CPU (AVX2/AVX512) |
-| Windows WSL2 | guest `imagegen` container | Vulkan via Dozen when the probe proves a real device, else CPU (same verdict as `fn wsl2_vulkan_verdict_from`) |
+| Linux, no usable GPU | none: refused with `gpu_required` (operator 2026-12-27, 3097-amdi) | none |
+| Windows WSL2 | guest `imagegen` container | Vulkan via Dozen when the probe proves a real device, else refused with `gpu_required` (same verdict as `fn wsl2_vulkan_verdict_from`) |
 | macOS Apple Silicon | host-native helper (VM has no Metal) | Metal |
 
 The engine choice consumes the existing accel probe; it adds no second GPU
 probe. A lane whose backend does not place the model (the 917-zkge lesson:
-a backend that is installed is not a backend that loads) falls back to CPU
-and says so in the result's `backend` field.
+a backend that is installed is not a backend that loads) never renders on
+the CPU instead: the resident engine is stopped before the first image and
+the call fails with `gpu_required` (3097-amdi). A one-shot run (LoRA,
+ControlNet, inpaint) still names its placement in `backend`.
 
 The macOS helper is a pinned upstream Metal build, downloaded on first use
 into the host cache with its sha256 checked, run by the tray as a loopback
@@ -208,7 +210,7 @@ Models are shared with the light tool's cache where formats allow.
 ## Risks / Trade-offs
 
 - Upstream API churn → pinned tag + contract fixture.
-- CPU minutes per image on floor hosts → I0 is a one-step 512² model.
+- CPU minutes per image on hosts without a GPU → refused with `gpu_required` (operator 2026-12-27).
 - Licence drift on model cards → licence recorded per row, checked at pin.
 - Scratch output is lost on teardown → said in the tool description and
   every result (`ephemeral: true`).

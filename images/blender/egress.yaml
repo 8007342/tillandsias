@@ -1,0 +1,8 @@
+# @trace spec:proxy-container, order:3037-sp91
+# Egress tiers for this image (openspec change curated-egress-tiers).
+# Undeclared means none; scripts/lua/check-egress-declarations.lua refuses a
+# Containerfile directory without this file.
+# A blender-python run executes the project's own scripts against its own
+# files; it fetches nothing. The wheel is fetched at build time.
+tiers: [siblings]
+reason: opt-in Blender (bpy) toolchain sibling: runs project scripts offline

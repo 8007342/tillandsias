@@ -88,9 +88,9 @@ Render as interactive checkboxes on GitHub. Used in OpenSpec `tasks.md` files.
 
 ### Footnotes (GFM)
 ```markdown
-Tillandsias never blocks the tray[^1].
+All three trays share one menu[^1].
 
-[^1]: See `tokio::select!` in `src-tauri/src/tray.rs`.
+[^1]: See `build()` in `crates/tillandsias-host-shell/src/menu_state.rs`.
 ```
 Footnote labels can be any string; renderer assigns numeric superscripts.
 

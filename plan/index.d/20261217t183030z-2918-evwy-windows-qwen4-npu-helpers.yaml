@@ -1,0 +1,35 @@
+packets:
+  - packet_id: windows-qwen4-coder-npu-helpers
+    order: 2918-evwy
+    status: implemented
+    kind: feature
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: any
+    capability_tags: [local-experts, local-models, npu, windows]
+    related: [2918-exrb, 2918-cdzw, 2875-3w9v]
+    title: "Windows profile: Qwen4-35B-A3B is the coder and thinker on the iGPU; one NPU 4B (qwen3-it-4b-FLM, ctx 8192) serves the router and the Local Experts' helper roles, so the two run side by side"
+    context: |
+      Operator request 2026-12-17: a Local Models lane on Qwen4 talking with the Local Experts, NPU builds where they exist.
+      No NPU build of Qwen4 exists in the Lemonade catalog (2026.50.10), so Qwen4-35B-A3B-GGUF runs on the 890M (vulkan):
+      loads in 44 s, 16.1 tok/s with MTP drafts (114 of 254 accepted), 14.6 tok/s on a 700-token answer.
+      Only one FastFlowLM model is resident on the NPU (loading qwen3-it-4b-FLM evicted gemma4-it-e4b-FLM), so the NPU 4B
+      is ROUTER, DELEGATE and FAST first; gemma4 moves behind Qwen3.5-4B-MTP in VISION. Under load (a ~1400-token helper
+      request while Qwen4 writes 700 tokens): NPU 4B 13.5-14.9 s and Qwen4 keeps 10.9 tok/s; iGPU 4B 28.2-29.8 s and Qwen4
+      drops to 7.4. Short probe prompts favour the CPU/GGUF 4B (p50 0.68 s vs 1.68 s, and the NPU wording differs), so the
+      GGUF 4B stays each helper role's fallback.
+      The NPU 4B cannot hold the profile's 65536 (yolanda: at 32768 it does not load), so a windows param_set caps it at
+      8192 and the Windows tray now reads per-model ctx from default param_sets (the Linux rule, 2875-3w9v) in its preload
+      /load and chat guard; the router already reads it as the model's context, so longer turns go to the fallback.
+      Pulled (permissive, ungated): qwen3-it-4b-FLM, qwen3.5-4b-FLM (Qwen weights, Apache-2.0; FLM runtime already installed).
+    next_action: "Land; live check on doris: Local Models lane with Qwen4 and a Local Experts call served by the NPU 4B."
+    exit_criteria:
+      - "windows CODE and THINK start with Qwen4-35B-A3B-GGUF, Qwen3.6 behind it, Qwen4 preloaded and fat"
+      - "windows ROUTER, DELEGATE and FAST start with qwen3-it-4b-FLM, loaded at ctx 8192 by the preload and the chat guard"
+    verifiable_closure: "cargo test -p tillandsias-windows-tray role_preload: the_windows_coder_is_qwen4_with_qwen36_behind_it and the_windows_npu_4b_is_the_helper_home_and_loads_at_its_own_ctx (both red on the parent); test-local-models-role-map.lua 15 arms"
+    unscoreable: "pinned by cargo tests and the role-map fixture, not a litmus"
+    events:
+    - {type: filed, ts: "2026-12-17T18:30:30Z", host: doris, summary: "operator request: Qwen4 Local Models lane with NPU Local Experts helpers"}
+    - {type: implemented, ts: "2026-12-17T18:30:30Z", host: doris, summary: "windows profile Qwen4 + NPU 4B helpers, per-model ctx in the Windows tray; measured on doris"}

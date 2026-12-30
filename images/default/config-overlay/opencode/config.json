@@ -33,6 +33,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       }
     },
@@ -69,6 +70,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       },
       "permission": {
@@ -87,6 +89,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       },
       "permission": {
@@ -120,6 +123,7 @@
         "forge-plan_experts_retrieve": true,
         "forge-plan_expert_capability": true,
         "forge-plan_spec_answer": true,
+        "forge-plan_mathlib_search": true,
         "forge-plan_methodology_ask": true
       },
       "permission": {
@@ -150,12 +154,12 @@
         "baseURL": "http://localhost:13306/v1"
       },
       "models": {
-        "auto": { "name": "auto (best local Lemonade model per turn)" },
-        "delegate": { "name": "delegate (tiny fast local model that hands work to specialists)" },
-        "fast": { "name": "fast (small local model)" },
-        "code": { "name": "code (big local coding model)" },
-        "think": { "name": "think (big local reasoning model)" },
-        "vision": { "name": "vision (local model that reads images)" }
+        "auto": { "name": "auto (best local Lemonade model per turn)", "interleaved": { "field": "reasoning_content" } },
+        "delegate": { "name": "delegate (tiny fast local model that hands work to specialists)", "interleaved": { "field": "reasoning_content" } },
+        "fast": { "name": "fast (small local model)", "interleaved": { "field": "reasoning_content" } },
+        "code": { "name": "code (big local coding model)", "interleaved": { "field": "reasoning_content" } },
+        "think": { "name": "think (big local reasoning model)", "interleaved": { "field": "reasoning_content" } },
+        "vision": { "name": "vision (local model that reads images)", "interleaved": { "field": "reasoning_content" } }
       }
     },
     "tillandsias-experts": {
@@ -212,6 +216,11 @@
       "type": "local",
       "command": ["/home/forge/.config-overlay/mcp/forge-plan.sh"],
       "enabled": true
+    },
+    "lean": {
+      "type": "local",
+      "command": ["/usr/local/bin/lean-mcp"],
+      "enabled": false
     }
   },
   "lsp": true

@@ -1,0 +1,113 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Findings relayed by memo-windows (Windows 11, Radeon 780M, 61 GiB usable, v56.12.25.1). Filed by macuahuitl-fedora.
+packets:
+  - packet_id: second-local-models-lane-name-fits-the-relay
+    order: 3109-lnln
+    title: "a project's second Local Models lane gets a name the Lemonade relay accepts, and a too-long name is refused by name before launch"
+    status: ready
+    kind: bugfix
+    priority: p1
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "Every lane mode at instance 2 with a realistic project name gives a container name the relay accepts; a name over the limit is refused before launch as lane-name-too-long, never as relay-off."
+    context: >-
+      memo: with a lean Claude lane open, --forge 8007342/lean --local-models started as
+      tillandsias-lean-forge-local-models-2-d4735e3a265e16eee03f59718b9b5d03 (70 chars); lemonade_lane.rs
+      MAX_LANE_NAME is 64 (tillandsias-lemonade-relay lib.rs has the same limit), so the lane was refused and no
+      forwarder started; the 33-char digest suffix is most of it. The lane printed "relay-off: set
+      TILLANDSIAS_LEMONADE_RELAY=1 on the host, restart the tray" while the relay was on and serving the other lane.
+      Workaround: open Local Models first, then Claude (exactly 64 for "lean"; one letter longer breaks it). Related:
+      a stopped lane's launcher holds the default slot for a few seconds, so a quick relaunch becomes instance 2.
+      Also: podman stop of the forge printed "has dependent containers which must be removed before it" (the lean pool
+      shares its network). Local Models row: memo/doris, never yoga.
+    exit_criteria:
+      - "At instance 2, --local-models and --claude for a 10-character project name both get a relay-accepted lane, and today's names are refused."
+      - "A name over the limit is refused before launch as lane-name-too-long."
+    events:
+      - {type: filed, ts: "2026-12-28T03:28:48Z", host: macuahuitl, summary: "Filed from memo-windows finding."}
+  - packet_id: local-models-preload-checks-host-memory-before-loading
+    order: 3110-prld
+    title: "the relay's automatic model preload refuses or falls through when the model cannot fit beside the VM's remaining growth"
+    status: ready
+    kind: bugfix
+    priority: p1
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3106-umad]
+    unscoreable: false
+    verifiable_closure: "Before a preload, model file size plus context is compared with host available memory minus the VM's remaining growth; a model that does not fit falls through to the next role model, and the host never drops below a floor."
+    context: >-
+      memo: the windows profile's first coder, Qwen4-35B-A3B-GGUF UD-Q4_K_XL (33.8 GiB weights + 0.84 GiB mmproj),
+      held 38.9 GiB private at ctx 65536 and 39.9 at 98304, leaving ~5/4 GiB from ~41 GiB available with the VM at
+      only ~13 GiB; at 131072 memo's own guard stopped it below 3 GiB (context costs ~1 GiB per 32k; the weights are
+      the problem). With the VM at ~27 GiB (mostly page cache after image builds) the relay's automatic preload took
+      the host to ~0.05 GiB free, which can take the host down. Lemonade restarts the model after its llama-server
+      is killed, so only a Lemonade restart recovered it. Qwen3.6-35B-A3B-MTP-GGUF (21.3 GiB) at 131072 used 27.3 GiB
+      and left 16 GiB; a real OpenCode task completed on it with 0 compactions (40,272 tokens last step, 348 s).
+      Local Models row: memo/doris, never yoga.
+    exit_criteria:
+      - "A preload whose model plus context exceeds the memory budget falls through to the next role model, and today's preload loads it."
+    events:
+      - {type: filed, ts: "2026-12-28T03:28:48Z", host: macuahuitl, summary: "Filed from memo-windows finding 1 (can take down the host)."}
+  - packet_id: homebrew-shim-bootstrap-takes-a-lock
+    order: 3111-brlk
+    title: "concurrent Homebrew shim bootstraps take a lock, and a collision is not reported as a network or proxy problem"
+    status: ready
+    kind: bugfix
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "Six concurrent first calls to a Homebrew shim bootstrap once and all succeed; a failed bootstrap names its real cause."
+    context: >-
+      memo: lean-forge started six magick shims at once; their bootstraps collided ("cannot copy ...
+      commit-msg.sample: File exists"), then every call backed off with "network/proxy?". Collision is the likely
+      cause; a single clean start was not tried.
+    exit_criteria:
+      - "Six concurrent cold shim calls produce one bootstrap and six successful runs, and today's shim collides."
+    events:
+      - {type: filed, ts: "2026-12-28T03:28:48Z", host: macuahuitl, summary: "Filed from memo-windows finding 2."}
+  - packet_id: blender-toolchain-gets-the-wsl-gpu
+    order: 3112-bldx
+    title: "the Blender toolchain container uses the WSL GPU through /dev/dxg instead of llvmpipe"
+    status: ready
+    kind: enhancement
+    priority: p3
+    owner_host: memo
+    pickup_role: windows
+    depends_on: []
+    related: [3097-amdi]
+    unscoreable: false
+    verifiable_closure: "On a WSL host with /dev/dxg, Blender's renderer reports the D3D12 GPU, not llvmpipe."
+    context: >-
+      memo: the Blender toolchain container gets no GPU under WSL and falls back to llvmpipe. The VM has /dev/dxg and
+      libd3d12, and the image ships d3d12_dri.so, so passing them in may work; untested.
+    exit_criteria:
+      - "glxinfo or Blender's GPU report inside the container names D3D12 on a WSL host with /dev/dxg."
+    events:
+      - {type: filed, ts: "2026-12-28T03:28:48Z", host: macuahuitl, summary: "Filed from memo-windows finding 3."}
+  - packet_id: windows-lemonade-client-test-flake
+    order: 3113-lmfl
+    title: "lemonade_models::tests::the_http_client_pulls_and_polls_lemonade_locally is not flaky on a busy host"
+    status: ready
+    kind: bugfix
+    priority: p3
+    owner_host: any
+    pickup_role: windows
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "The test passes 30 of 30 runs on a loaded Windows host."
+    context: >-
+      memo: in the Windows tray crate, lemonade_models::tests::the_http_client_pulls_and_polls_lemonade_locally failed
+      4 times in 30 runs of unmodified v56.12.25.1 on a busy host. Local Models row: memo/doris, never yoga.
+    exit_criteria:
+      - "30 consecutive runs under load pass."
+    events:
+      - {type: filed, ts: "2026-12-28T03:28:48Z", host: macuahuitl, summary: "Filed from memo-windows report."}

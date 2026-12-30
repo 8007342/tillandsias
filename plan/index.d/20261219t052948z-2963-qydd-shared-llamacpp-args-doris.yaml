@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Filed by doris at macuahuitl-fedora's direction (2026-12-18).
+packets:
+  - packet_id: linux-and-mac-loads-read-llamacpp-args-from-the-role-map
+    order: "2963-qydd"
+    status: ready
+    kind: bug
+    priority: p2
+    size: S
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [lemonade, local-models, relay]
+    related: [2962-xts7, 2708-mmnv]
+    title: "Linux and Mac hosts load chat models with the role map's llamacpp_args, as Windows does"
+    context: |
+      Only the Windows tray read llamacpp_args from its role map profile. The relay policy of the Linux and Mac hosts
+      (chat_policy_from) and the Linux host preload ignored it, so a prompt cache limit set there had no effect.
+    exit_criteria:
+      - "The shared relay policy and the Linux host preload load a chat model with the arguments its profile names, and with none when it names none."
+    unscoreable: "pinned-elsewhere: the_shared_policy_reads_each_models_llamacpp_args in tillandsias-lemonade-relay and a_chat_load_carries_the_profiles_llamacpp_args in tillandsias-headless, in the same PR."
+    next_action: "Land work/2963-qydd."
+    provenance: "found by doris while limiting the Windows prompt cache, 2026-12-18."
+    events:
+      - type: filed
+        ts: "2026-12-19T05:29:48Z"
+        host: doris
+        summary: "filed and taken by doris at the coordinator's direction"

@@ -335,7 +335,7 @@ while read -r _l _ls _remote_ref _rs; do
             ;;
         refs/attest/native-lint/*)
             # NATIVE-LINT ATTESTATION REFS (order 2112-nlrf). Written by
-            # scripts/attest-native-lint.sh --ref after its clippy run passes: a
+            # scripts/lua/attest-native-lint.lua --ref after its clippy run passes: a
             # PARENTLESS commit whose tree IS the linted crate subtree, named for
             # that subtree's sha. It is not a branch and moves no branch, so the
             # tree stamp measures the wrong subject. Exempt ONLY when the pushed
@@ -910,8 +910,10 @@ _scorable_obligation_run() {
     local _sc_pb=""
     _sc_pb="$( . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null )" || _sc_pb=""
     if [[ -n "$_sc_pb" ]] && grep -qx script <<<"$("$_sc_pb" capabilities 2>/dev/null)"; then
-        _sc_out="$("$_sc_pb" script run scripts/lua/check-scorable-obligation-added.lua 2>&1)"
-        return $?
+        _sc_out="$("$_sc_pb" script run scripts/lua/check-scorable-obligation-added.lua 2>&1)" && return 0
+        # 2791-hz3c: refused: means it judged nothing (no base, no git), so no packet is at fault.
+        [[ "$_sc_out" == *"refused:scorable-obligation:"* ]] && return 3
+        return 1
     fi
     if [[ -n "$(git diff --name-only --diff-filter=A "${TILLANDSIAS_GATE_DIFF_BASE:-origin/linux-next}...HEAD" -- plan/index.d/ 2>/dev/null)" ]]; then
         _sc_out="could-not-run:scorable-obligation:no-plan-binary-with-script-run — this push adds plan fragments and the checker is Lua; rebuild: cargo build --release -p tillandsias-plan"
@@ -1955,7 +1957,7 @@ attempt_plan_only_lane() {
             # missing obligation here sent readers to edit a good fragment (doris, msys).
             echo "plan-only lane: the scorable-obligation check COULD NOT RUN — nothing in this push was judged:" >&2
             echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
-            echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+            echo "  Your fragments may be fine: do what the lines above say, then push again." >&2
             return 1
         fi
         if [[ "$_sc_rc" -ne 0 ]]; then
@@ -2512,7 +2514,7 @@ if [[ -f scripts/lua/check-scorable-obligation-added.lua ]]; then
         # The CHECKER could not run; the fragments were not judged (doris, msys 2026-12-11).
         echo "${RED}✗ the scorable-obligation check COULD NOT RUN — nothing in this push was judged${RST}" >&2
         echo "$_sc_out" | head -8 | sed 's/^/  /' >&2
-        echo "  Your fragments may be fine: build a plan binary with \`script run\`, then push again." >&2
+        echo "  Your fragments may be fine: do what the lines above say, then push again." >&2
         exit 1
     fi
     if [[ "$_sc_rc" -ne 0 ]]; then

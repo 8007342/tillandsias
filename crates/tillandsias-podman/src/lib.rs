@@ -56,6 +56,7 @@ pub use client::ServiceHealth;
 pub use client::container_exists_sync;
 pub use client::image_exists_sync;
 pub use client::network_exists_sync;
+pub use client::observe_attached_status;
 pub use client::podman_available_sync;
 pub use client::stop_container_sync;
 pub use container_spec::ContainerHandle;
@@ -867,6 +868,30 @@ impl SyncPodmanCommand {
         self.inner.spawn()
     }
 
+    /// Run until the process ends or the returned guard is dropped, whichever
+    /// is first, and hand its stdout to `on_end` on a thread of its own.
+    ///
+    /// For `podman wait` beside another wait that has a deadline (2717-hcm6).
+    /// The child is never handed out, so nobody can wait on it without a bound;
+    /// dropping the guard kills and reaps it. `on_end` also runs then, with
+    /// whatever the killed process had written.
+    ///
+    /// `scripts/lua/check-podman-sync-budgets.lua` counts the call sites of this
+    /// method too, apart from the caller-owned spawns.
+    pub fn run_until_dropped(
+        &mut self,
+        on_end: impl FnOnce(Vec<u8>) + Send + 'static,
+    ) -> std::io::Result<KilledOnDrop> {
+        self.inner.stdin(std::process::Stdio::null());
+        self.inner.stdout(std::process::Stdio::piped());
+        self.inner.stderr(std::process::Stdio::null());
+        let mut child = self.inner.spawn()?;
+        let stdout = child.stdout.take();
+        let guard = KilledOnDrop(child);
+        std::thread::spawn(move || on_end(read_capped(stdout).0));
+        Ok(guard)
+    }
+
     /// Run to completion, or kill it when the budget expires.
     ///
     /// stdout and stderr are drained on separate threads. That is not
@@ -1040,6 +1065,17 @@ impl SyncPodmanCommand {
         let status = wait_for_exit(&mut child, budget, None)?;
         let _ = reader.join();
         Ok(status)
+    }
+}
+
+/// A podman process that lives no longer than this guard
+/// ([`SyncPodmanCommand::run_until_dropped`]).
+pub struct KilledOnDrop(std::process::Child);
+
+impl Drop for KilledOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -1418,6 +1454,26 @@ while [ $i -lt 2000 ]; do echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; i=$((
             out.stdout.len() > 64 * 1024,
             "expected a pipe-filling volume"
         );
+    }
+
+    /// 2717-hcm6: what lets `run_until_dropped` skip the caller-owned-spawn
+    /// count is that a dropped guard leaves no process behind.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_guard_kills_and_reaps_podman() {
+        let (_guard, dir) = stub_podman("#!/bin/sh\nexec sleep 300\n");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let running = podman_cmd_sync()
+            .args(["container", "wait", "x"])
+            .run_until_dropped(move |out| tx.send(out).unwrap())
+            .expect("spawn");
+        let pid = running.0.id();
+        assert_eq!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "it runs");
+        drop(running);
+        assert_pid_is_gone(pid);
+        let out = rx.recv_timeout(std::time::Duration::from_secs(20));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.expect("on_end runs after the drop"), b"");
     }
 
     /// Install a fake `podman` for the duration of one test.

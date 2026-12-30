@@ -1,0 +1,32 @@
+# @trace spec:methodology-accountability
+name: litmus:agent-roles-render
+spec: methodology-accountability
+phase: pre-build
+status: active
+description: >
+  Order 3001-bef6. A valid role becomes the recorded Claude Code file and the
+  recorded OpenCode entry. A role whose tool or model the lane does not have is
+  left out with its reason, and a local tier never gets a cloud model. The spec
+  is the delta in openspec/changes/project-agent-roles; bind this there once it
+  is synced.
+severity: high
+size: quick
+preconditions:
+  - cargo is available
+critical_path:
+  - step: "Req: both harness forms match the recorded outputs; a role the lane cannot run is left out"
+    command: "cargo test -q -p tillandsias-plan --lib agent_roles_render && echo 'ok: agent roles render'"
+    timeout_ms: 600000
+    success_pattern: "ok: agent roles render"
+observability:
+  traces:
+    - "@trace spec:methodology-accountability"
+  expected_log: "ok: agent roles render"
+  log_fields:
+    spec: "methodology-accountability"
+    test: "agent-roles-render"
+rollback:
+  on_failure: >
+    A role reaches a harness with more tools than it declared, with another
+    model, or in a form the harness does not read.
+  command: "cargo test -p tillandsias-plan --lib agent_roles_render"

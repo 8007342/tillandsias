@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-commit-no-gate-step-read-still-forces-a-full-re-gate
+    field: next_action
+    value: 'Do not build the criteria as written: measured on trunk 2026-12-20, they would save nothing. Of the last 297 non-merge commits, 180 touch only the ledger paths the stamp already ignores, and none of the others touches only files that no STEP_READS names (9 are markdown only, and every one of those touches a file some step reads). 1321 of 8125 files are named by no step, mostly plan/evidence, which rarely change. Coordinator to decide whether to close this or rewrite it as: after a commit, run again only the steps whose STEP_READS changed. That needs STEP_READS to be proven complete first; check-gate-step-inputs.lua says they are recorded only and nothing skips a step on them.'
+    ts: "2026-12-20T17:18:49Z"
+    host: doris
+    replaces_sha256: "e9c7047872c4c106253d7fb80a399f5d355f9a338b64d0b5bc039846921b9564"
+
+events:
+  - packet_id: a-commit-no-gate-step-read-still-forces-a-full-re-gate
+    event:
+      type: note
+      ts: "2026-12-20T17:18:49Z"
+      host: doris
+      summary: |-
+        Measured before building; the proposed saving is zero.

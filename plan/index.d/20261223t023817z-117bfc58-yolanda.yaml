@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: merge-hook-licence-check-calls-windows-timeout-exe
+    event:
+      type: note
+      ts: "2026-12-23T02:38:17Z"
+      agent_id: windows-yolanda-claude-20261223t023817z
+      host: yolanda
+      summary: |-
+        Fix on salvage/yolanda/20261223-3061-kvuj @59ab965cb: gh bounded in-process (run_bounded, 10 s), fail-closed kept. Through the real hook on Windows: the old binary refused a merge of an already-merged non-licence PR with the TIMEOUT.EXE error, and the new one allows it. 4 new tests; 14/14 bash_policy pass; clippy 0. Not run: a live licence PR (none exists), the Linux side of the tests, the full gate.

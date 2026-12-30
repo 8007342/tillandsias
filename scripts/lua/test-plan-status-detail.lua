@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1386-xht9, spec:forge-environment-discoverability
 -- inputs: crates/tillandsias-plan/src/main.rs images/default/config-overlay/mcp/forge-plan.sh

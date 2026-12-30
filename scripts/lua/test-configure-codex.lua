@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1505-42zx, order:1595-pvju
 --
 -- test-configure-codex.lua — PORTED from test-configure-codex.sh (1595-pvju).

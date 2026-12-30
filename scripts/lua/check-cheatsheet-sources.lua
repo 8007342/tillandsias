@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:cheatsheet-source-layer, order:2090-ausx
 --
 -- check-cheatsheet-sources.lua — validate cheatsheet <-> verbatim-source binding.

@@ -1,0 +1,36 @@
+{"answer":"osx-next","ctok":8,"good":true,"id":"q01","mode":"experts","ptok":646,"secs":0.137717,"tps":59.21714928643334,"ttft":0.017322}
+{"answer":"origin/linux-next","ctok":8,"good":true,"id":"q02","mode":"experts","ptok":730,"secs":1.456475,"tps":51.85454060580919,"ttft":1.306712}
+{"answer":"tillandsias-enclave","ctok":11,"good":true,"id":"q03","mode":"experts","ptok":589,"secs":1.287767,"tps":52.567944067707515,"ttft":1.0816400000000002}
+{"answer":"The only container also attached to the egress network is `main.rs` `fn build_proxy_run_args`.","ctok":27,"good":true,"id":"q04","mode":"experts","ptok":936,"secs":2.344692,"tps":48.857211042481346,"ttft":1.798499}
+{"answer":"The path inside the git service container for a project's bare mirror is `/srv/git/<project>`.","ctok":26,"good":true,"id":"q05","mode":"experts","ptok":610,"secs":1.627367,"tps":52.51604365133549,"ttft":1.1292280000000001}
+{"answer":"OLLAMA_HOST","ctok":8,"good":true,"id":"q06","mode":"experts","ptok":565,"secs":1.121204,"tps":53.20119170669423,"ttft":0.975113}
+{"answer":"scripts/generate-traces.sh","ctok":11,"good":true,"id":"q07","mode":"experts","ptok":387,"secs":0.808283,"tps":55.75752168967593,"ttft":0.616173}
+{"answer":"`cheatsheets/utils/git-workflows.md`","ctok":15,"good":false,"id":"q08","mode":"experts","ptok":414,"secs":0.915535,"tps":55.43522591834391,"ttft":0.6531760000000001}
+{"answer":"The Containerfile defines the chromium-core image.","ctok":14,"good":false,"id":"q09","mode":"experts","ptok":443,"secs":0.966444,"tps":54.89401233003969,"ttft":0.717348}
+{"answer":"LEMONADE_STORE_ENV","ctok":10,"good":false,"id":"q10","mode":"experts","ptok":838,"secs":1.804559,"tps":48.04484185239557,"ttft":1.602805}
+{"answer":"tillandsias-shell-help","ctok":11,"good":false,"id":"q11","mode":"experts","ptok":1146,"secs":2.764057,"tps":44.286391234837446,"ttft":2.517659}
+{"answer":"native-lint","ctok":8,"good":false,"id":"q12","mode":"experts","ptok":1310,"secs":3.681939,"tps":38.39655966825373,"ttft":3.470222}
+{"answer":"The forge-standalone runner mounts the source directory inside the container at `/home/forge/src/<project>`.","ctok":28,"good":true,"id":"q13","mode":"experts","ptok":620,"secs":2.08222,"tps":49.057549956938374,"ttft":1.501115}
+{"answer":"cache deny all","ctok":8,"good":true,"id":"q14","mode":"experts","ptok":543,"secs":1.26097,"tps":49.46052696658589,"ttft":1.102972}
+{"answer":"podman network create tillandsias-enclave --internal","ctok":16,"good":true,"id":"q15","mode":"experts","ptok":579,"secs":1.657243,"tps":48.20206304829847,"ttft":1.332516}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":true,"id":"u01","mode":"experts","ptok":167,"secs":0.473485,"tps":57.039952412382554,"ttft":0.335166}
+{"answer":"The Tillandsias cluster runs on Kubernetes version 1509-kf4d.","ctok":24,"good":false,"id":"u02","mode":"experts","ptok":271,"secs":0.968147,"tps":53.23384005777029,"ttft":0.530492}
+{"answer":"The support contact for customers in Brazil is at <https://github.com/8007342/tillandsias>.","ctok":32,"good":false,"id":"u03","mode":"experts","ptok":455,"secs":1.805892,"tps":50.860527308821844,"ttft":1.1871289999999999}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":false,"id":"q01","mode":"alone","ptok":64,"secs":0.331595,"tps":58.230567165724196,"ttft":0.16442099999999998}
+{"answer":"The branch must be merged into it first before pushing a branch that is not Linux-next.","ctok":23,"good":true,"id":"q02","mode":"alone","ptok":74,"secs":0.396535,"tps":71.14606610763106,"ttft":0.08565}
+{"answer":"The name of the podman internal network that Tillandsias containers are attached to is **Tillandsias**.","ctok":29,"good":false,"id":"q03","mode":"alone","ptok":74,"secs":0.448304,"tps":75.04569746935188,"ttft":0.071263}
+{"answer":"The only container attached to the egress network is the Tillandsia project.","ctok":21,"good":false,"id":"q04","mode":"alone","ptok":69,"secs":0.333789,"tps":76.13102148798082,"ttft":0.066978}
+{"answer":"The project's bare mirror is created at the path specified in the Git service.","ctok":21,"good":false,"id":"q05","mode":"alone","ptok":70,"secs":0.328542,"tps":77.51727666303627,"ttft":0.068869}
+{"answer":"The environment variable `OLLAMA_ENDPOINT_URL` tells forge containers where the ollama inference endpoint is.","ctok":26,"good":false,"id":"q06","mode":"alone","ptok":70,"secs":0.3885,"tps":76.7422014574879,"ttft":0.061075000000000004}
+{"answer":"The script generates the @trace index.","ctok":13,"good":false,"id":"q07","mode":"alone","ptok":63,"secs":0.214124,"tps":74.9817232049688,"ttft":0.049511}
+{"answer":"The source of truth for the project's workflow and methodology is the Tillandsia file.","ctok":23,"good":false,"id":"q08","mode":"alone","ptok":70,"secs":0.379934,"tps":74.48058257357496,"ttft":0.08268500000000001}
+{"answer":"The Containerfile defines the chromium-core image.","ctok":14,"good":false,"id":"q09","mode":"alone","ptok":64,"secs":0.231748,"tps":73.69906969097414,"ttft":0.05357}
+{"answer":"The environment variable is `LEMONADE_OPERATOR_PATH`.","ctok":16,"good":false,"id":"q10","mode":"alone","ptok":70,"secs":0.256425,"tps":79.22381784859802,"ttft":0.06517}
+{"answer":"The shell command is `./tillandsias -install`.","ctok":18,"good":false,"id":"q11","mode":"alone","ptok":72,"secs":0.321846,"tps":74.48528477476964,"ttft":0.09196800000000001}
+{"answer":"The Git ref namespace that stores native-lint attestations is `git-attest`.","ctok":23,"good":false,"id":"q12","mode":"alone","ptok":66,"secs":0.363687,"tps":74.80321653831115,"ttft":0.067983}
+{"answer":"The source directory is mounted inside the container at the root directory of the project.","ctok":21,"good":false,"id":"q13","mode":"alone","ptok":71,"secs":0.338433,"tps":77.25258892738643,"ttft":0.077925}
+{"answer":"The Tillandsias project keeps the proxy from caching anything.","ctok":17,"good":false,"id":"q14","mode":"alone","ptok":65,"secs":0.285429,"tps":74.51217808410563,"ttft":0.068946}
+{"answer":"The flag of the Tillandsias project is \"Tillandsia.\"","ctok":20,"good":false,"id":"q15","mode":"alone","ptok":70,"secs":0.330043,"tps":75.23620207651918,"ttft":0.075804}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":true,"id":"u01","mode":"alone","ptok":67,"secs":0.173105,"tps":79.39868727503705,"ttft":0.057908}
+{"answer":"I DO NOT KNOW.","ctok":10,"good":true,"id":"u02","mode":"alone","ptok":67,"secs":0.195353,"tps":77.05677371850304,"ttft":0.076964}
+{"answer":"The Tillandsias support contact for customers in Brazil is the local office.","ctok":20,"good":false,"id":"u03","mode":"alone","ptok":68,"secs":0.295444,"tps":80.03706980074982,"ttft":0.056372}

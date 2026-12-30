@@ -86,15 +86,16 @@ All discovery commands MUST support `--help` and provide usage examples.
 ### Requirement: MCP host-services tool surface is organically discoverable
 <!-- req-id: 22a60484 -->
 
-The forge MUST expose host-service tools (publish_local, service_status,
-service_stop) via the MCP tool surface so that an agent can discover and
+The forge MUST expose host-service tools (preview.publish, preview.status,
+preview.stop) via the MCP tool surface so that an agent can discover and
 use them without out-of-band instructions. The config-overlay MCP entry,
 the web-services instruction file, and the tray-side MCP handler MUST
 all reference the same tool family.
 
 #### Scenario: Agent discovers publish tools via tools/list
 - **WHEN** an agent sends `tools/list` through the host-browser MCP server
-- **THEN** the response includes `publish_local`, `service_status`, and `service_stop`
+- **THEN** the response includes `preview.publish`, `preview.status`, and `preview.stop`
+- **AND** the deprecated flat names (`publish_local`, `service_status`, `service_stop`) are not listed but still answer `tools/call`
 - **AND** the server identifies itself as `tillandsias-host-services`
 
 #### Scenario: Config-overlay MCP entry points to the bridge
@@ -182,7 +183,8 @@ design record.
 - **WHEN** a forge launches with `TILLANDSIAS_PROJECT_PATH` naming a project with no `crates/tillandsias-plan`
 - **THEN** the generic discovery pass indexes the checkout without any manual step
 - **AND** `project_answer` returns cited project type, structured status, discovered commands, and next actions
-- **AND** the plan-expert state remains the honest `degraded(no-plan-crate)` without making the generic surface unavailable
+- **AND** the plan-expert state is `ready` when the image's `tillandsias-plan` answers, because such a project has nothing to build
+- **AND** it is `degraded(no-plan-crate)` only when that binary is missing or cannot answer, without making the generic surface unavailable
 
 #### Scenario: Non-git directory is a supported shape
 - **WHEN** the project path is a readable directory that is not a git repository

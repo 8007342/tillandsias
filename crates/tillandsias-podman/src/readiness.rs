@@ -15,7 +15,7 @@
 //! there too.
 
 #[cfg(unix)]
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::{fs::MetadataExt as _, net::UnixDatagram};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 #[cfg(unix)]
@@ -120,12 +120,20 @@ fn runtime_dir() -> PathBuf {
 pub struct ReadyListener {
     path: PathBuf,
     socket: UnixDatagram,
+    /// Connected to `socket` itself, not to `path`: a relaunch rebinds the path
+    /// before it replaces the container, and this launch's exit must not reach
+    /// the new launch's listener (2717-hcm6).
+    exit_tx: UnixDatagram,
+    /// The socket file this listener bound, so it never removes a later one.
+    inode: u64,
+    /// Which launch of the container this is; 0 when no launch began.
+    launch: u64,
 }
 
 #[cfg(unix)]
 impl Drop for ReadyListener {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        self.remove_own_socket();
     }
 }
 
@@ -147,7 +155,22 @@ impl ReadyListener {
             Err(e) => return Err(e),
         }
         let socket = UnixDatagram::bind(&path)?;
-        Ok(Self { path, socket })
+        let exit_tx = UnixDatagram::unbound()?;
+        exit_tx.connect(&path)?;
+        let inode = std::fs::symlink_metadata(&path)?.ino();
+        Ok(Self {
+            path,
+            socket,
+            exit_tx,
+            inode,
+            launch: 0,
+        })
+    }
+
+    fn remove_own_socket(&self) {
+        if std::fs::symlink_metadata(&self.path).is_ok_and(|m| m.ino() == self.inode) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 
     /// The environment for the podman process that runs the service.
@@ -201,7 +224,7 @@ impl ReadyListener {
                 }
             }
         };
-        let _ = std::fs::remove_file(&self.path);
+        self.remove_own_socket();
         outcome
     }
 
@@ -215,18 +238,76 @@ impl ReadyListener {
         deadline: Duration,
         retry_after: Duration,
     ) -> std::thread::JoinHandle<ReadyOutcome> {
+        self.announce_watching(service, container, deadline, retry_after, false)
+    }
+
+    fn announce_watching(
+        self,
+        service: &str,
+        container: &str,
+        deadline: Duration,
+        retry_after: Duration,
+        watched: bool,
+    ) -> std::thread::JoinHandle<ReadyOutcome> {
         let (service, container) = (service.to_string(), container.to_string());
         std::thread::spawn(move || {
+            let launch = self.launch;
+            let watch = watched
+                .then(|| watch_exit(&container, &self.exit_tx))
+                .flatten();
             let outcome = self.wait(deadline, retry_after);
-            if matches!(outcome, ReadyOutcome::Ready { .. }) {
+            drop(watch);
+            if matches!(outcome, ReadyOutcome::Ready { .. }) && is_current(&container, launch) {
                 record_ready(&container);
             }
             let (kind, body) = outcome_event(&service, &container, &outcome);
             crate::client::emit_diagnostic_event(true, kind, &container, &body);
-            publish(&container, outcome.clone());
+            publish_launch(&container, launch, outcome.clone());
             outcome
         })
     }
+}
+
+/// Order 2717-hcm6. `podman wait` on a launched container, for as long as its
+/// launch waits for READY=1. A container that exits or is removed says nothing
+/// on the notify socket, so the launch used to wait to its deadline: 1200 s for
+/// a mirror, with the mirror bring-up lock held past the 600 s the next launch
+/// allows. The exit arrives as one more not-ready datagram. `None` when podman
+/// cannot be started; the launch then waits as before.
+#[cfg(unix)]
+fn watch_exit(container: &str, exit_tx: &UnixDatagram) -> Option<crate::KilledOnDrop> {
+    let tx = exit_tx.try_clone().ok()?;
+    let name = container.to_string();
+    crate::podman_cmd_sync()
+        .args(["container", "wait", container])
+        .run_until_dropped(move |stdout| {
+            if let Some(how) = exit_seen(&String::from_utf8_lossy(&stdout), || is_gone(&name)) {
+                // No reader is left once the launch has its outcome.
+                let _ =
+                    tx.send(format!("STATUS={NOT_READY_PREFIX}container-exited:{how}").as_bytes());
+            }
+        })
+        .ok()
+}
+
+/// How the container ended, from what `podman wait` printed: its exit code, or
+/// `removed`. `None` when podman failed, which is not an exit.
+#[cfg(unix)]
+fn exit_seen(stdout: &str, gone: impl FnOnce() -> bool) -> Option<String> {
+    match stdout.trim().parse::<i32>() {
+        Ok(code) => Some(code.to_string()),
+        Err(_) => gone().then(|| "removed".to_string()),
+    }
+}
+
+/// `podman container exists` answers 1 for "no such container" and 125 for an
+/// error of its own.
+#[cfg(unix)]
+fn is_gone(container: &str) -> bool {
+    crate::podman_cmd_sync()
+        .args(["container", "exists", container])
+        .output_bounded(Duration::from_secs(10))
+        .is_ok_and(|o| o.status.code() == Some(1))
 }
 
 /// The argv flag a launch carries to opt in.
@@ -260,8 +341,8 @@ pub fn bind_for_launch(container: &str, args: &[String]) -> Option<ReadyListener
         return None;
     }
     match ReadyListener::bind(service_label(container)) {
-        Ok(l) => {
-            begin(container);
+        Ok(mut l) => {
+            l.launch = begin(container);
             Some(l)
         }
         Err(e) => {
@@ -273,14 +354,16 @@ pub fn bind_for_launch(container: &str, args: &[String]) -> Option<ReadyListener
     }
 }
 
-/// Announce the launch's one outcome on a background thread.
+/// Announce the launch's one outcome on a background thread: READY=1, the
+/// service's own not-ready, the container's exit, or the deadline.
 #[cfg(unix)]
 pub fn announce_launch(listener: ReadyListener, container: &str) {
-    let _ = listener.announce(
+    let _ = listener.announce_watching(
         service_label(container),
         container,
         ready_deadline(container),
         RETRY_AFTER,
+        true,
     );
 }
 
@@ -308,11 +391,41 @@ fn slot(container: &str) -> Slot {
         .clone()
 }
 
+/// How many launches of each container this process began.
+fn launches() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, u64>> {
+    static LAUNCHES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    LAUNCHES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 /// A launch of `container` started: forget any earlier outcome, in this
-/// process and on the host.
-pub fn begin(container: &str) {
+/// process and on the host. Returns the launch's number.
+pub fn begin(container: &str) -> u64 {
+    let mut launches = launches();
+    let n = launches.entry(container.to_string()).or_default();
+    *n += 1;
     slot(container).send_replace(None);
     forget_ready(container);
+    *n
+}
+
+/// Whether `launch` is still the last launch of `container` (0: none began).
+#[cfg(unix)]
+fn is_current(container: &str, launch: u64) -> bool {
+    launch == 0 || launches().get(container) == Some(&launch)
+}
+
+/// Publish `launch`'s outcome, unless a later launch has begun: the container
+/// it replaced exits, and that is not an outcome of the new one.
+#[cfg(unix)]
+fn publish_launch(container: &str, launch: u64, outcome: ReadyOutcome) {
+    let launches = launches();
+    if launch == 0 || launches.get(container) == Some(&launch) {
+        publish(container, outcome);
+    }
 }
 
 // ── 1922-lrdy: readiness that outlives the launch that heard it ──────────────
@@ -706,6 +819,169 @@ mod tests {
             }
             other => panic!("expected Failed, got {other:?}"),
         }
+    }
+
+    /// A podman whose `container wait` runs `wait` and whose `container exists`
+    /// answers `exists`, for the life of the guard.
+    #[cfg(target_os = "linux")]
+    struct StubPodman {
+        dir: PathBuf,
+        before: Option<std::ffi::OsString>,
+        _lock: tokio::sync::MutexGuard<'static, ()>,
+    }
+    #[cfg(target_os = "linux")]
+    impl StubPodman {
+        fn new(name: &str, wait: &str, exists: i32) -> Self {
+            let lock = crate::podman_bin_env_lock();
+            let dir = scratch(name).parent().unwrap().to_path_buf();
+            std::fs::create_dir_all(&dir).unwrap();
+            let bin = dir.join("podman");
+            let body = format!(
+                "#!/bin/sh\nd=\"${{0%/*}}\"\ncase \" $* \" in\n*' container wait '*) {wait} ;;\n*' container exists '*) exit {exists} ;;\nesac\n"
+            );
+            // Written by a child: a descriptor open for writing here could leak
+            // into another test's fork and make the exec fail with ETXTBSY.
+            let made = std::process::Command::new("sh")
+                .args(["-c", "mkfifo \"$2/started\" \"$2/replaced\" && printf %s \"$1\" > \"$2/podman\" && chmod 755 \"$2/podman\"", "sh"])
+                .arg(&body)
+                .arg(&dir)
+                .status()
+                .unwrap();
+            assert!(made.success());
+            let before = std::env::var_os("TILLANDSIAS_PODMAN_BIN");
+            // SAFETY: PODMAN_BIN_ENV_LOCK is held for the life of the guard.
+            unsafe { std::env::set_var("TILLANDSIAS_PODMAN_BIN", &bin) };
+            Self {
+                dir,
+                before,
+                _lock: lock,
+            }
+        }
+        /// What `podman wait` wrote to `started`, once it runs.
+        fn started(&self) -> String {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let fifo = self.dir.join("started");
+            std::thread::spawn(move || tx.send(std::fs::read_to_string(fifo)));
+            rx.recv_timeout(Duration::from_secs(20))
+                .expect("podman wait never ran")
+                .unwrap()
+        }
+        fn launch(
+            &self,
+            container: &str,
+            deadline: Duration,
+        ) -> (PathBuf, std::thread::JoinHandle<ReadyOutcome>) {
+            let path = self.dir.join("s.sock");
+            let mut l = ReadyListener::bind_at(path.clone()).expect("bind");
+            l.launch = begin(container);
+            (
+                path,
+                l.announce_watching("exit", container, deadline, RETRY_AFTER, true),
+            )
+        }
+    }
+    #[cfg(target_os = "linux")]
+    impl Drop for StubPodman {
+        fn drop(&mut self) {
+            // SAFETY: as in `new`; the lock is released after this.
+            unsafe {
+                match &self.before {
+                    Some(v) => std::env::set_var("TILLANDSIAS_PODMAN_BIN", v),
+                    None => std::env::remove_var("TILLANDSIAS_PODMAN_BIN"),
+                }
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    fn exited(how: &str) -> ReadyOutcome {
+        ReadyOutcome::Failed {
+            reason: format!("not ready: container-exited:{how}"),
+            retry_after: RETRY_AFTER,
+        }
+    }
+
+    /// 2717-hcm6: a container that exits, or is removed, before READY=1 ends
+    /// its launch now. Pre-fix: the launch waited for the 60 s given here (1200
+    /// s for a mirror) holding the mirror bring-up lock.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_container_that_goes_away_before_ready_ends_the_wait() {
+        for (name, wait, exists, how) in [
+            ("exit", "echo 137", 0, "137"),
+            (
+                "gone",
+                "echo 'no such container' >&2; exit 125",
+                1,
+                "removed",
+            ),
+        ] {
+            let podman = StubPodman::new(name, wait, exists);
+            let t0 = Instant::now();
+            let (_, launch) = podman.launch("exit-test-gone", Duration::from_secs(60));
+            assert_eq!(launch.join().unwrap(), exited(how));
+            assert!(t0.elapsed() < Duration::from_secs(20), "{:?}", t0.elapsed());
+        }
+    }
+
+    /// A podman that fails is not a container that exited.
+    #[cfg(unix)]
+    #[test]
+    fn a_podman_error_is_not_an_exit() {
+        assert_eq!(
+            exit_seen("137\n", || panic!("asked")).as_deref(),
+            Some("137")
+        );
+        assert_eq!(exit_seen("0\n", || panic!("asked")).as_deref(), Some("0"));
+        assert_eq!(exit_seen("", || true).as_deref(), Some("removed"));
+        assert_eq!(exit_seen("", || false), None);
+    }
+
+    /// READY=1 ends the launch while `podman wait` still runs, and stops it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ready_ends_the_exit_watch_too() {
+        let podman = StubPodman::new("live", "echo $$ > \"$d/started\"; exec sleep 300", 0);
+        let (path, launch) = podman.launch("exit-test-live", Duration::from_secs(60));
+        let pid = podman.started().trim().to_string();
+        let tx = UnixDatagram::unbound().unwrap();
+        tx.send_to(b"READY=1", &path).unwrap();
+        assert_eq!(launch.join().unwrap(), ReadyOutcome::Ready { status: None });
+        assert!(
+            !Path::new("/proc").join(pid).exists(),
+            "podman wait was left running"
+        );
+    }
+
+    /// A relaunch binds the same path and then replaces the old container. The
+    /// old one's exit is the old launch's outcome only: the new launch keeps
+    /// its socket and its empty slot, and its READY=1 is heard.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_containers_exit_does_not_fail_the_relaunch() {
+        let c = "exit-test-relaunch";
+        let podman = StubPodman::new(
+            "relaunch",
+            "if mkdir \"$d/first\" 2>/dev/null; then echo $$ > \"$d/started\"; cat \"$d/replaced\"; echo 137; else exec sleep 300; fi",
+            0,
+        );
+        let (path, first) = podman.launch(c, Duration::from_secs(60));
+        podman.started();
+        let (_, second) = podman.launch(c, Duration::from_secs(60));
+        std::fs::write(podman.dir.join("replaced"), "").unwrap();
+        assert_eq!(first.join().unwrap(), exited("137"));
+        assert!(
+            slot(c).borrow().is_none(),
+            "the old exit was published as the new outcome"
+        );
+        let tx = UnixDatagram::unbound().unwrap();
+        tx.send_to(b"READY=1", &path)
+            .expect("the new launch kept its socket");
+        assert_eq!(second.join().unwrap(), ReadyOutcome::Ready { status: None });
+        assert!(matches!(
+            *slot(c).borrow(),
+            Some(ReadyOutcome::Ready { .. })
+        ));
     }
 
     /// 1922-gate: the board answers from published outcomes, never a probe.

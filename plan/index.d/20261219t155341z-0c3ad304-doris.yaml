@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: build-sh-floor-runs-fmt-lua-parse-and-the-packets-own-litmus-in-under-two-minutes
+    field: status
+    value: completed
+    ts: "2026-12-19T15:53:41Z"
+    host: doris
+
+events:
+  - packet_id: build-sh-floor-runs-fmt-lua-parse-and-the-packets-own-litmus-in-under-two-minutes
+    event:
+      type: completed
+      ts: "2026-12-19T15:53:41Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: a9afc6d77 litmus:build-floor ok
+  - packet_id: build-sh-floor-runs-fmt-lua-parse-and-the-packets-own-litmus-in-under-two-minutes
+    event:
+      type: note
+      ts: "2026-12-19T15:53:41Z"
+      host: doris
+      summary: |-
+        Landed in #1220; the row was never closed. yolanda measured ok:floor in 9 s. On 2026-12-19 it took 1 s in doris's Linux VM on a two-file change, and test-build-floor passed its 10 arms there.

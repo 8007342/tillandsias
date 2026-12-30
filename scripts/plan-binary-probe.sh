@@ -26,6 +26,19 @@
 # `resolve_plan_binary` prints the path and exits 0, or prints nothing and
 # returns 1. It never prints a verdict — the caller owns its own grammar.
 
+# The main checkout's release path, without .exe, when cwd is a linked worktree; else nothing.
+_pbp_main_release() {
+    local gitdir="" main
+    [ -f .git ] || return 0
+    read -r gitdir < .git || true
+    gitdir="${gitdir%$'\r'}"
+    case "$gitdir" in "gitdir: "*/.git/worktrees/*) ;; *) return 0 ;; esac
+    main="${gitdir#gitdir: }"
+    main="${main%/.git/worktrees/*}"
+    case "$main" in /*|[A-Za-z]:*) ;; *) main="$PWD/$main" ;; esac
+    printf '%s\n' "$main/target/release/tillandsias-plan"
+}
+
 # Print the first candidate that actually runs. `.exe` first: on the host where
 # both exist, that is the runnable one.
 resolve_plan_binary() {
@@ -118,6 +131,14 @@ resolve_plan_binary() {
     # no other candidate, and the litmus runner refused blocked:litmus-no-plan-
     # binary while the decider beside it ran fine. Judged like every candidate
     # here (it must answer `capabilities`), unlike the explicit override above.
+    #
+    # ORDER 2527-pbin — A LINKED WORKTREE FALLS BACK TO THE MAIN CHECKOUT'S RELEASE.
+    # It has no target/ of its own until something builds there, so every hook run
+    # from one refused no-plan-binary beside a working binary. A linked worktree's
+    # .git is a FILE naming <main>/.git/worktrees/<name>; read here without git,
+    # which a caller's PATH may lack. After PATH, before any debug build.
+    local main_rel
+    main_rel="$(_pbp_main_release)"
     for candidate in \
         ${TILLANDSIAS_SCRIPT_RUNNER_BIN:+"$TILLANDSIAS_SCRIPT_RUNNER_BIN"} \
         ${ctd:+"$ctd/release/tillandsias-plan"} \
@@ -125,6 +146,8 @@ resolve_plan_binary() {
         ./target/release/tillandsias-plan \
         ./target/release/tillandsias-plan.exe \
         "$(command -v tillandsias-plan 2>/dev/null)" \
+        ${main_rel:+"$main_rel"} \
+        ${main_rel:+"$main_rel.exe"} \
         ${ctd:+"$ctd/debug/tillandsias-plan"} \
         ${ctd:+"$ctd/debug/tillandsias-plan.exe"} \
         ./target/debug/tillandsias-plan \
@@ -168,6 +191,12 @@ resolve_plan_binary() {
             case "$candidate" in
                 ./*) candidate="$PWD/${candidate#./}" ;;
             esac
+            # 2971-qb88: say on stderr when another checkout's binary answers.
+            if [ "${candidate%.exe}" = "$main_rel" ]; then
+                "$candidate" validator-surface-hash --check >/dev/null 2>&1 \
+                    && echo "note:plan-binary-borrowed:current:$candidate" >&2 \
+                    || echo "note:plan-binary-borrowed:stale:$candidate" >&2
+            fi
             printf '%s\n' "$candidate"
             return 0
         fi
@@ -362,7 +391,13 @@ ensure_fresh_plan_binary() {
         _pbp_cargo_build || return 1
         bin="$(resolve_plan_binary)" || return 1
     fi
-    if ! plan_binary_is_stale "$bin"; then
+    # 2527-pbin: the main checkout's binary was built from ANOTHER tree, so its mtime
+    # says nothing about this one; it must vouch for this surface by content.
+    local _pbp_borrowed=""
+    case "${bin%.exe}" in
+        "$(_pbp_main_release)") "$bin" validator-surface-hash --check >/dev/null 2>&1 || _pbp_borrowed=stale ;;
+    esac
+    if [ -z "$_pbp_borrowed" ] && ! plan_binary_is_stale "$bin"; then
         printf '%s\n' "$bin"
         return 0
     fi

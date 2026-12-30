@@ -16,3 +16,6 @@ pub mod lanefs;
 /// The Maildir-shaped lane store: envelope and receipt formats and the
 /// infrastructure's writes (mailbox acceptance, ack, undelivered, TTL sweep).
 pub mod store;
+
+/// Which agents run on this host: launch records and the roster in each lane.
+pub mod presence;

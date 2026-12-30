@@ -44,14 +44,19 @@ provider_limit_dir() {
 # Is this log line a provider usage limit? Only the ERROR line: when fetch
 # tracing is on, the `< 429` status line comes BEFORE its Retry-After header,
 # so recording on it would miss the provider's own value.
+# 3095-dnsi: Antigravity's CLI log says
+#   HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached … Resets in 3h8m1s
+# (measured on macuahuitl 2026-12-27), and carries its own reset on that line.
 provider_limit_is_limit_line() {
     case "$1" in
         *"Free usage limit reached"*) return 0 ;;
+        *"RESOURCE_EXHAUSTED"*"quota"*) return 0 ;;
     esac
     return 1
 }
 
-# The seconds in a `Retry-After: <n>` line, or nothing.
+# The seconds in a `Retry-After: <n>` line, or in a `Resets in <h>h<m>m<s>s`
+# one (any part may be absent), or nothing.
 provider_limit_retry_after_of() {
     case "$1" in
         *"Retry-After:"*)
@@ -59,6 +64,21 @@ provider_limit_retry_after_of() {
             v="${v#"${v%%[![:space:]]*}"}"
             v="${v%%[!0-9]*}"
             [ -n "$v" ] && printf '%s\n' "$v"
+            ;;
+        *"Resets in "[0-9]*)
+            local r="${1#*Resets in }" n="" t=0 c
+            r="${r%%[!0-9hms]*}"
+            while [ -n "$r" ]; do
+                c="${r%"${r#?}"}"
+                r="${r#?}"
+                case "$c" in
+                    [0-9]) n="$n$c" ;;
+                    h) t=$((t + 10#${n:-0} * 3600)); n="" ;;
+                    m) t=$((t + 10#${n:-0} * 60)); n="" ;;
+                    s) t=$((t + 10#${n:-0})); n="" ;;
+                esac
+            done
+            [ "$t" -gt 0 ] && printf '%s\n' "$t"
             ;;
     esac
 }
@@ -102,6 +122,14 @@ provider_limit_record() {
             ;;
     esac
     printf '%s %s %s\n' "$until" "$until_utc" "$now_utc" >"$dir/$provider" 2>/dev/null || true
+    # 3095-dnsi: the same record at the top of this forge's message lane, where
+    # the host's mover reads it on its sweep and tells senders the lane is rate
+    # limited (presence::LIMIT_RECORD). Written whole, then renamed.
+    local lane="${TILLANDSIAS_MSG_FORGE_MOUNT:-/run/host/tillandsias-msg}"
+    if [ -d "$lane" ] && [ -w "$lane" ]; then
+        printf '%s %s %s %s\n' "$until" "$until_utc" "$now_utc" "$provider" >"$lane/.provider-limit.tmp" 2>/dev/null \
+            && mv -f "$lane/.provider-limit.tmp" "$lane/provider-limit" 2>/dev/null || true
+    fi
     printf '[forge] provider usage limit reached, retry after %s (%s)\n' "$until_utc" "$provider"
     printf 'blocked:provider-usage-limit:provider=%s:retry_after=%s\n' "$provider" "$until_utc"
 }

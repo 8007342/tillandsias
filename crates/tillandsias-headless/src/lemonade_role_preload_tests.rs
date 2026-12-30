@@ -123,17 +123,17 @@ fn linux_profile_is_the_role_set() {
 
 /// 2875-3w9v: on linux-cuda each chat model loads at its own param_set
 /// ctx_size, so a reload after an eviction keeps the 4B at 32768 and the main
-/// model at 131072; a chat model with no param_set takes chat_ctx_size.
+/// model at 262144 (2917-tgbj); a chat model with no param_set takes chat_ctx_size.
 #[test]
 fn linux_cuda_loads_each_chat_model_at_its_own_ctx() {
     let s = preload_set(ROLE_MAP_JSON, "linux-cuda").unwrap();
-    assert_eq!(s.chat_ctx_size, 131_072);
+    assert_eq!(s.chat_ctx_size, 262_144);
     let body = |id: &str| -> serde_json::Value {
         serde_json::from_str(&load_body_with(id, &s, None)).unwrap()
     };
     assert_eq!(body(CHAT)["ctx_size"], 32_768);
-    assert_eq!(body("Qwen4-35B-A3B-GGUF")["ctx_size"], 131_072);
-    assert_eq!(body("Qwen3.6-35B-A3B-MTP-GGUF")["ctx_size"], 131_072);
+    assert_eq!(body("Qwen4-35B-A3B-GGUF")["ctx_size"], 262_144);
+    assert_eq!(body("Qwen3.6-35B-A3B-MTP-GGUF")["ctx_size"], 262_144);
     // A treatment entry never overrides the default's ctx.
     let json = r#"{"profiles":{"t":{"max_resident":2,"chat_ctx_size":8192,"preload":["m"],
         "roles":{"FAST":["m"]},"param_sets":{"x":{"model":"m","ctx_size":4096},
@@ -141,6 +141,21 @@ fn linux_cuda_loads_each_chat_model_at_its_own_ctx() {
     let t = preload_set(json, "t").unwrap();
     assert_eq!(t.ctx_for("m"), 4096);
     assert_eq!(t.ctx_for("other"), 8192);
+}
+
+/// 2963-qydd: a chat model's llamacpp_args from the role map go into its load; a
+/// model with none loads as before.
+#[test]
+fn a_chat_load_carries_the_profiles_llamacpp_args() {
+    let json = r#"{"profiles":{"t":{"max_resident":2,"chat_ctx_size":8192,"preload":["m","n"],
+        "roles":{"FAST":["m","n"]},"llamacpp_args":{"m":"--cache-ram 1024"}}}}"#;
+    let s = preload_set(json, "t").unwrap();
+    let body = |id: &str| -> serde_json::Value {
+        serde_json::from_str(&load_body_with(id, &s, None)).unwrap()
+    };
+    assert_eq!(body("m")["llamacpp_args"], "--cache-ram 1024");
+    assert_eq!(body("m")["ctx_size"], 8192);
+    assert!(body("n").get("llamacpp_args").is_none(), "{}", body("n"));
 }
 
 #[test]
@@ -376,6 +391,7 @@ fn default_embed_preload_sends_the_batch_args_and_records_experts_lane() {
     assert_eq!(f.loaded_ids(), vec![EMB.to_string()]);
     let body: serde_json::Value = serde_json::from_str(&f.loads.borrow()[0]).unwrap();
     assert_eq!(body["llamacpp_args"], "--parallel 1 -b 2048 -ub 2048");
+    assert_eq!(body["ctx_size"], 8192);
     let bk = b.lock().unwrap();
     let st = bk.status();
     assert_eq!(st["experts"][0]["model"], EMB);

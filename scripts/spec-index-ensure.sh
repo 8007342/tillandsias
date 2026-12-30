@@ -506,10 +506,11 @@ mkdir -p "$_stage_parent" 2>/dev/null || true
 # chunk store never grew (lenovinha 2026-12-12: reused=0 on every launch, four
 # leaked staging dirs). So each owner records host (uname -n: the container) +
 # pid, and the live builder touches its pid file after every batch. An owner is
-# stale when it is on THIS host and its pid is dead, or on another host and its
-# heartbeat is older than TILLANDSIAS_SPEC_INDEX_STALE_S (a live foreign builder
-# on a shared volume heartbeats well inside that; the default 900 s exceeds
-# the 300 s ceiling on one embed request).
+# stale when it is on THIS host and its pid is dead, or when its heartbeat is
+# older than TILLANDSIAS_SPEC_INDEX_STALE_S, whatever its host (2995-u4dq: every
+# forge of a project has the same uname -n, so a dead forge's pid often looks
+# alive here). A live builder heartbeats well inside that; the default 900 s
+# exceeds the 300 s ceiling on one embed request.
 _SI_HOST="$(uname -n 2>/dev/null || echo unknown)"
 _si_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 _si_owner_stale() {
@@ -517,8 +518,7 @@ _si_owner_stale() {
     pid="$(tr -d '[:space:]' < "$d/pid" 2>/dev/null)" || pid=""
     host="$(tr -d '[:space:]' < "$d/host" 2>/dev/null)" || host=""
     if [ -n "$pid" ] && [ "$host" = "$_SI_HOST" ]; then
-        kill -0 "$pid" 2>/dev/null && return 1
-        return 0
+        kill -0 "$pid" 2>/dev/null || return 0
     fi
     ref="$d/pid"; [ -e "$ref" ] || ref="$d"
     age=$(( $(date +%s) - $(_si_mtime "$ref") ))
@@ -874,6 +874,7 @@ _yield_to_gates() {
     while [ "$_yielded" -lt "$_max" ] && _gate_running; do
         [ "$_yielded" -gt 0 ] || echo "note:spec-index:yielding — a gate or preflight is running; the rebuild continues after it (at most ${_max}s in all)" >&2
         sleep 15; _yielded=$((_yielded + 15))
+        touch "$LOCK_DIR/pid" "$work/pid" 2>/dev/null || true   # still alive (2995-u4dq)
     done
     return 0
 }

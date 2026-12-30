@@ -1,0 +1,11 @@
+# @trace spec:proxy-container, order:2959-c7x8
+# Egress tiers for this image (openspec change curated-egress-tiers).
+# Undeclared means none; scripts/lua/check-egress-declarations.lua refuses a
+# Containerfile directory without this file.
+# registries: elan.lean-lang.org, releases.lean-lang.org (a toolchain a
+# project's lean-toolchain names), reservoir.lean-lang.org (Lake's package
+# index: `lake new <name> math`), cache.mathlib.org (`lake exe cache get`).
+# vcs: lake clones Mathlib and its dependencies from github.com (measured
+# 2026-12-18, research/lean-in-forges-2026-12-19.md appendix A).
+tiers: [siblings, registries, vcs]
+reason: opt-in Lean 4 toolchain sibling: extra toolchains, Mathlib cache and lake dependency clones

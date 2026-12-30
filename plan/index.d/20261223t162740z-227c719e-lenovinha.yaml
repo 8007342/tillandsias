@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: fixture-red-outside-gate-studio-grapesjs
+    field: merge_sha
+    value: d5f3f9f80e27d8aa67896d67657de8937adb83d6
+    ts: "2026-12-23T16:27:40Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261223t162737z

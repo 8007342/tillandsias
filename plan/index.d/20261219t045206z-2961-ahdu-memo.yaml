@@ -1,0 +1,22 @@
+packets:
+  - packet_id: router-gpu-job-displacement
+    order: 2961-ahdu
+    status: ready
+    kind: feature
+    priority: p2
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-models, router]
+    related: [2918-ciqi]
+    title: "router half of GPU-job displacement: route around displaced model, hold oversize turns"
+    verifiable_closure: "litmus:router-gpu-job-displacement green; every inference-policy-router litmus still passes"
+    context: |
+      Host half is doris's PR #2571 (tillandsias_gpu_job in /health, 503 pool_busy:displaced-by-gpu-job:<model>).
+      Operator ruling 2918-ciqi: no user- or model-facing wording; notes and logs only.
+    next_action: "On work/2961-ahdu: opencode-router.mjs reads tillandsias_gpu_job.displaced, routes around it, re-routes the 503 race once, holds oversize turns with SSE keepalives."
+    exit_criteria:
+      - "litmus:router-gpu-job-displacement ok:6 arms"
+    events:
+    - {type: filed, ts: "2026-12-19T04:52:06Z", host: memo, summary: "p2 feature: router half of GPU-job displacement (2918-ciqi)"}

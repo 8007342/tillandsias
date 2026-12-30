@@ -1,0 +1,36 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: four-more-cheatsheets-describe-podman-machine-on-windows
+    order: 2989-qqbi
+    status: ready
+    kind: documentation
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [docs, windows]
+    related: [2080-kmbn, 2988-du97]
+    owned_files: [cheatsheets/runtime/windows-native-dev-build.md, cheatsheets/runtime/admin-console.md, cheatsheets/runtime/podman-idiomatic-patterns.md, docs/cheatsheets/storage-budget.md]
+    title: "Four more cheatsheets still describe podman machine as the way Tillandsias runs on Windows"
+    context: |
+      Read on trunk by doris, 2026-12-20, after 2080-kmbn and 2988-du97:
+      windows-native-dev-build.md is the largest. Its recipe runs build-local.sh and scripts/install.ps1, and it points at
+      build-windows.sh; none of the three is in the repo. It also asks for Podman and podman machine. It is bundled into
+      the forge image, so agents there read it.
+      admin-console.md lists podman machine and an --init that builds inside it.
+      podman-idiomatic-patterns.md has podman machine setup steps for macOS and Windows.
+      storage-budget.md measures disk with podman machine inspect.
+      The coordinator agreed to one row for the first, second and fourth; the third was found while filing.
+      Not in this row: other cheatsheets cite files under src-tauri, which is gone. The four here, the two in 2988-du97 and
+      windows-tray-dev.md (which says not to use src-tauri) are not counted in that.
+    next_action: "rewrite windows-native-dev-build.md around scripts/build-windows-tray.ps1 and its skill, then correct the few lines in the other three"
+    exit_criteria:
+      - "none of the four presents podman machine as the Tillandsias path on Windows or macOS"
+      - "every repo file the four cite exists"
+      - "last_verified is refreshed only on a sheet whose sources were fetched again"
+    verifiable_closure: "grep the four for podman machine, build-local.sh, build-windows.sh and scripts/install.ps1, and check each cited repo path with git cat-file"
+    unscoreable: "documentation only"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T02:59:22Z", host: doris, summary: "the sheets left over from 2080-kmbn and 2988-du97"}

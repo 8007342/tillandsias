@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2235-zkmx
 --
 -- test-mirror-upstream-auth-overwrite.lua — a successful relay push must
@@ -17,7 +18,7 @@
 -- Verdict: ok:mirror-upstream-auth-overwrite:<pass>/<total>
 --        | violation:mirror-upstream-auth-overwrite:<pass>/<total>
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local pass, failn = 0, 0
 local function ok(m) out.line("ok:   " .. m); pass = pass + 1 end
 local function bad(m) out.line("FAIL: " .. m); failn = failn + 1 end

@@ -1,0 +1,85 @@
+=== 9B ngl99 no-mmproj-offload
+##### Qwen3.5-9B-GGUF
+mem idle gpu=106 MiB ram_avail=11829MB swap_used=858MB
+{"checkpoint":"unsloth/Qwen3.5-9B-GGUF:Qwen3.5-9B-UD-Q4_K_XL.gguf","model_name":"Qwen3.5-9B-GGUF","recipe":"llamacpp","status":"success"}
+
+load_s=5
+--ctx-size 32768 --port 8001 --jinja --metrics --mmproj /home/ollama/.ollama/models/.lemonade/hf/hub/models--unsloth--Qwen3.5-9B-GGUF/snapshots/3885219b6810b007914f3a7950a8d1b469d598a5/mmproj-F16.gguf --no-mmproj-offload --parallel 1 -b 2048 -ctk q8_0 -ctv q8_0 -fa on -ngl 99 -ub 512 
+mem loaded gpu=6236 MiB ram_avail=10436MB swap_used=865MB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=edit result=fail pass=0/3 capped=0 max_tokens=4096 thinking=on think_tokens=232 prefill_ms=62 decode_tps=63.5 n_ctx=32768 rss=2014MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=test result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=2882 prefill_ms=63 decode_tps=62.3 n_ctx=32768 rss=2014MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=diff result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=1317 scoring=keyword prefill_ms=62 decode_tps=62.4 n_ctx=32768 rss=2014MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=toolcall result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=32 prefill_ms=63 decode_tps=60.2 n_ctx=32768 rss=2014MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=grounded result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=583 prefill_ms=63 decode_tps=62.3 n_ctx=32768 rss=2014MiB
+ok:bench-small-models:Qwen3.5-9B-GGUF:4/5
+{"model": "Qwen3.5-9B-GGUF", "short_prompt_tokens": 1987, "ttft_ms_p50": 977, "ttft_ms_p90": 1292, "decode_tps_median": 60.9}
+{"model": "Qwen3.5-9B-GGUF", "long_prompt_tokens": 20825, "ttft_ms": 12793, "prefill_tps": 1628, "decode_tps": 53.2}
+{"model": "Qwen3.5-9B-GGUF", "long_prompt_tokens": 20755, "ttft_ms": 10379, "prefill_tps": 2000, "decode_tps": 53.7}
+mem after gpu=6264 MiB ram_avail=7060MB swap_used=4115MB
+113.42 W, 1935 MHz, 78.34, 97 %
+VmRSS:2167MB RssAnon:1521MB RssFile:535MB VmSwap:3182MB 
+{"message":"All models unloaded successfully","status":"success"}=== 9B ngl99 ctx65536
+##### Qwen3.5-9B-GGUF
+mem idle gpu=106 MiB ram_avail=11560MB swap_used=925MB
+{"checkpoint":"unsloth/Qwen3.5-9B-GGUF:Qwen3.5-9B-UD-Q4_K_XL.gguf","model_name":"Qwen3.5-9B-GGUF","recipe":"llamacpp","status":"success"}
+
+load_s=4
+--ctx-size 65536 --port 8001 --jinja --metrics --mmproj /home/ollama/.ollama/models/.lemonade/hf/hub/models--unsloth--Qwen3.5-9B-GGUF/snapshots/3885219b6810b007914f3a7950a8d1b469d598a5/mmproj-F16.gguf --no-mmproj-offload --parallel 1 -b 2048 -ctk q8_0 -ctv q8_0 -fa on -ngl 99 -ub 512 
+mem loaded gpu=6940 MiB ram_avail=10539MB swap_used=944MB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=edit result=fail pass=0/3 capped=0 max_tokens=4096 thinking=on think_tokens=232 prefill_ms=62 decode_tps=62.4 n_ctx=65536 rss=2080MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=test result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=2882 prefill_ms=63 decode_tps=61.8 n_ctx=65536 rss=2080MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=diff result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=1317 scoring=keyword prefill_ms=62 decode_tps=62.0 n_ctx=65536 rss=2080MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=toolcall result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=32 prefill_ms=63 decode_tps=60.0 n_ctx=65536 rss=2080MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-9B-GGUF task=grounded result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=583 prefill_ms=63 decode_tps=62.2 n_ctx=65536 rss=2080MiB
+ok:bench-small-models:Qwen3.5-9B-GGUF:4/5
+{"model": "Qwen3.5-9B-GGUF", "short_prompt_tokens": 1987, "ttft_ms_p50": 966, "ttft_ms_p90": 981, "decode_tps_median": 60.8}
+{"model": "Qwen3.5-9B-GGUF", "long_prompt_tokens": 20825, "ttft_ms": 10424, "prefill_tps": 1998, "decode_tps": 53.2}
+{"model": "Qwen3.5-9B-GGUF", "long_prompt_tokens": 20755, "ttft_ms": 10396, "prefill_tps": 1996, "decode_tps": 53.2}
+mem after gpu=6968 MiB ram_avail=6947MB swap_used=878MB
+112.60 W, 1830 MHz, 80.31, 98 %
+VmRSS:5613MB RssAnon:4706MB RssFile:718MB VmSwap:0MB 
+{"message":"All models unloaded successfully","status":"success"}=== 4B-MTP ctx131072
+##### Qwen3.5-4B-MTP-GGUF
+mem idle gpu=106 MiB ram_avail=11824MB swap_used=877MB
+{"checkpoint":"unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf","model_name":"Qwen3.5-4B-MTP-GGUF","recipe":"llamacpp","status":"success"}
+
+load_s=5
+2026-12-17 22:36:22.578 [Info] (Server) Ensuring model loaded: Qwen3.5-4B-MTP-GGUF ctx_size=131072, llamacpp_args=-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 1
+2026-12-17 22:36:22.579 [Info] (LlamaCpp) Loading model: Qwen3.5-4B-MTP-GGUF
+--ctx-size 131072 --port 8001 --jinja --metrics --mmproj /home/ollama/.ollama/models/.lemonade/hf/hub/models--unsloth--Qwen3.5-4B-MTP-GGUF/snapshots/86835bf9949e4d14d6860f7910b1340ad4f271a9/mmproj-F16.gguf --parallel 1 -b 2048 -ctk q8_0 -ctv q8_0 -fa on -ub 512 --spec-type draft-mtp 
+mem loaded gpu=6724 MiB ram_avail=10475MB swap_used=1090MB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=edit result=capped pass=0/3 capped=3 max_tokens=4096 thinking=on think_tokens=4096 prefill_ms=86 decode_tps=76.5 n_ctx=131072 rss=1867MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=test result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=2690 prefill_ms=86 decode_tps=72.9 n_ctx=131072 rss=1867MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=diff result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=1455 scoring=keyword prefill_ms=86 decode_tps=75.3 n_ctx=131072 rss=1867MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=toolcall result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=32 prefill_ms=87 decode_tps=84.2 n_ctx=131072 rss=1867MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=grounded result=capped pass=0/3 capped=3 max_tokens=4096 thinking=on think_tokens=4096 prefill_ms=87 decode_tps=81.7 n_ctx=131072 rss=1867MiB
+ok:bench-small-models:Qwen3.5-4B-MTP-GGUF:3/3:capped=2
+{"model": "Qwen3.5-4B-MTP-GGUF", "short_prompt_tokens": 1987, "ttft_ms_p50": 1106, "ttft_ms_p90": 1124, "decode_tps_median": 70.8}
+{"model": "Qwen3.5-4B-MTP-GGUF", "long_prompt_tokens": 20825, "ttft_ms": 11945, "prefill_tps": 1743, "decode_tps": 47.6}
+{"model": "Qwen3.5-4B-MTP-GGUF", "long_prompt_tokens": 20755, "ttft_ms": 11948, "prefill_tps": 1737, "decode_tps": 46.6}
+mem after gpu=6770 MiB ram_avail=6425MB swap_used=1052MB
+89.62 W, 1890 MHz, 75.88, 56 %
+VmRSS:6252MB RssAnon:4881MB RssFile:973MB VmSwap:157MB 
+{"message":"All models unloaded successfully","status":"success"}=== 4B-MTP ctx262144
+##### Qwen3.5-4B-MTP-GGUF
+mem idle gpu=106 MiB ram_avail=11853MB swap_used=894MB
+{"checkpoint":"unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf","model_name":"Qwen3.5-4B-MTP-GGUF","recipe":"llamacpp","status":"success"}
+
+load_s=6
+2026-12-17 22:45:38.287 [Info] (Server) Ensuring model loaded: Qwen3.5-4B-MTP-GGUF ctx_size=262144, llamacpp_args=-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 1
+2026-12-17 22:45:38.287 [Info] (LlamaCpp) Loading model: Qwen3.5-4B-MTP-GGUF
+--ctx-size 262144 --port 8001 --jinja --metrics --mmproj /home/ollama/.ollama/models/.lemonade/hf/hub/models--unsloth--Qwen3.5-4B-MTP-GGUF/snapshots/86835bf9949e4d14d6860f7910b1340ad4f271a9/mmproj-F16.gguf --parallel 1 -b 2048 -ctk q8_0 -ctv q8_0 -fa on -ub 512 --spec-type draft-mtp 
+mem loaded gpu=6600 MiB ram_avail=7511MB swap_used=938MB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=edit result=capped pass=0/3 capped=3 max_tokens=4096 thinking=on think_tokens=4096 prefill_ms=122 decode_tps=33.8 n_ctx=262144 rss=6761MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=test result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=1170 prefill_ms=122 decode_tps=39.0 n_ctx=262144 rss=6761MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=diff result=capped pass=0/3 capped=3 max_tokens=4096 thinking=on think_tokens=4096 scoring=keyword prefill_ms=123 decode_tps=34.8 n_ctx=262144 rss=6761MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=toolcall result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=32 prefill_ms=123 decode_tps=39.6 n_ctx=262144 rss=6761MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=grounded result=capped pass=0/3 capped=3 max_tokens=4096 thinking=on think_tokens=4096 prefill_ms=123 decode_tps=39.7 n_ctx=262144 rss=6761MiB
+ok:bench-small-models:Qwen3.5-4B-MTP-GGUF:2/2:capped=3
+{"model": "Qwen3.5-4B-MTP-GGUF", "short_prompt_tokens": 1987, "ttft_ms_p50": 1977, "ttft_ms_p90": 1992, "decode_tps_median": 35.5}
+{"model": "Qwen3.5-4B-MTP-GGUF", "long_prompt_tokens": 20825, "ttft_ms": 20919, "prefill_tps": 995, "decode_tps": 21.3}
+{"model": "Qwen3.5-4B-MTP-GGUF", "long_prompt_tokens": 20755, "ttft_ms": 20951, "prefill_tps": 991, "decode_tps": 21.8}
+mem after gpu=6674 MiB ram_avail=3358MB swap_used=887MB
+69.36 W, 1965 MHz, 69.31, 45 %
+VmRSS:10915MB RssAnon:7838MB RssFile:2416MB VmSwap:0MB 
+{"message":"All models unloaded successfully","status":"success"}

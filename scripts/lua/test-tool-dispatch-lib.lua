@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME TOOLBOX_PATH container
 -- @trace order:799-tb7q, order:956-llei, order:2387-b6v2, order:2654-vh6k
 --
@@ -20,7 +21,9 @@ local w = T:scratch()
 local function lib(path, fn, ...)
     local argv = { BASH, "-s", "--", LIB, fn, ... }
     -- A nested `toolbox run` (the fallback, from inside a toolbox) needs TOOLBOX_PATH and container.
-    local r = proc.run{ argv = argv, stdin = '. "$1" || exit 9\nshift; "$@"\n', env = { PATH = path or env.get("PATH"), HOME = env.get("HOME"), TOOLBOX_PATH = env.get("TOOLBOX_PATH"), container = env.get("container") }, timeout_ms = 30000 }
+    -- cwd = scratch (2654-vh6k): without XDG_RUNTIME_DIR toolbox writes its lock dir under
+    -- the CURRENT directory, so from the checkout root a cleared-env run left toolbox/ dirt.
+    local r = proc.run{ argv = argv, cwd = w.abs, stdin = '. "$1" || exit 9\nshift; "$@"\n', env = { PATH = path or env.get("PATH"), HOME = env.get("HOME"), TOOLBOX_PATH = env.get("TOOLBOX_PATH"), container = env.get("container") }, timeout_ms = 30000 }
     if r.code == 9 then T:refuse("cannot-source-the-lib", LIB) end
     return text.trim(r.stdout or ""), r.stderr or "", r.code
 end
@@ -54,11 +57,14 @@ if on_mask("jq") then
     T:arm("PRECONDITION: jq is unreachable on the masked PATH", false, "jq still reachable — the fallback arm would test nothing")
 elseif not on_mask("toolbox") then
     out.line("skip: no toolbox on this host: the fallback arm is not applicable")
-elseif T:run{ BASH, "-s", stdin = 'toolbox run --container tillandsias-builder true >/dev/null 2>&1\n' }.code ~= 0 then
+elseif T:run{ BASH, "-s", cwd = w.abs, stdin = 'toolbox run --container tillandsias-builder true >/dev/null 2>&1\n' }.code ~= 0 then
     -- 2654-vh6k: toolbox on PATH is not the container reachable. Under a cleared
     -- environment (the floor runs litmus that way: no XDG_RUNTIME_DIR, no session
     -- bus) toolbox cannot enter it, and the arm read '' as a dispatch failure.
     -- Measured on lenovinha 2026-12-06, red the same way on trunk's fixture.
+    -- cwd = scratch: without XDG_RUNTIME_DIR toolbox writes its lock dir
+    -- (toolbox/migrate.lock, pkcs11.lock) under the CURRENT directory, and from the
+    -- checkout root that is untracked dirt in the tree a gate is measuring.
     out.line("skip: the tillandsias-builder toolbox is not reachable from this environment: the fallback arm is not applicable")
 else
     got = lib(mask, "resolve_tool", "jq")
@@ -149,10 +155,13 @@ end
 T:arm("no caller carries the fixed-depth source path", #back == 0, #back .. " site(s): " .. table.concat(back, " "):sub(1, 300))
 
 local shipped = {}
-for _, f in ipairs{ "scripts/tray-diagnose.sh", "scripts/diagnose-macos-provision.sh" } do
+-- Everything that ships as a release asset must run without a sibling lib:
+-- the diagnostic and the curl-piped installers (2758-8dkc retired
+-- diagnose-macos-provision.sh and moved this property onto the installers).
+for _, f in ipairs{ "scripts/tray-diagnose.sh", "scripts/install.sh", "scripts/install-macos.sh", "scripts/uninstall.sh", "scripts/verify.sh" } do
     if #hits(f, SOURCES) > 0 then shipped[#shipped + 1] = f .. " SOURCES the shared lib" end
-    if not text.contains(src(f), "toolbox run --container tillandsias-builder jq") then shipped[#shipped + 1] = f .. " lost its inline dispatch" end
 end
+if not text.contains(src("scripts/tray-diagnose.sh"), "toolbox run --container tillandsias-builder jq") then shipped[#shipped + 1] = "scripts/tray-diagnose.sh lost its inline dispatch" end
 T:arm("shipped diagnostics keep self-contained inline dispatch (deliberate, guarded)", #shipped == 0, table.concat(shipped, "; "))
 local fallback = {}
 for _, f in ipairs{ "scripts/cycle-metrics.sh", "scripts/local-ci.sh" } do

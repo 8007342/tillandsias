@@ -611,7 +611,7 @@ fn chat(model: &str, slow: bool) -> String {
 #[test]
 fn the_chat_policy_is_the_profiles_roles_ctx_and_fat() {
     let (p, _) = chat_policy_from(ROLE_MAP_JSON, "linux-cuda");
-    assert_eq!(p.ctx_size, Some(131_072));
+    assert_eq!(p.ctx_size, Some(262_144));
     assert!(p.roles.contains("Qwen3-4B-Instruct-2507-GGUF"), "preload");
     assert!(
         p.roles.contains("Qwen3.6-35B-A3B-MTP-GGUF"),
@@ -684,21 +684,21 @@ async fn a_resident_non_role_model_is_served() {
 #[tokio::test]
 async fn linux_cuda_from_the_real_role_map_loads_the_4b_at_its_own_ctx_32768() {
     // 2875-3w9v: the 4B's param_set ctx_size (32768), not the profile's
-    // chat_ctx_size (131072, the main model's).
+    // chat_ctx_size (262144, the main model's).
     let (policy, _) = chat_policy_from(ROLE_MAP_JSON, "linux-cuda");
     let (_, seen) = one_chat(HEALTH, policy, "Qwen3-4B-Instruct-2507-GGUF").await;
     let load = load_of(&seen, "Qwen3-4B-Instruct-2507-GGUF");
     assert!(load.contains("\"ctx_size\":32768"), "{load}");
 }
 
-// 2875-3w9v: the main chat model loads at chat_ctx_size 131072.
+// 2875-3w9v: the main chat model loads at chat_ctx_size 262144 (2917-tgbj; was 131072).
 #[test]
-fn linux_cuda_from_the_real_role_map_loads_qwen4_at_ctx_131072() {
+fn linux_cuda_from_the_real_role_map_loads_qwen4_at_ctx_262144() {
     let (policy, _) = chat_policy_from(ROLE_MAP_JSON, "linux-cuda");
-    assert_eq!(policy.ctx_for("Qwen4-35B-A3B-GGUF"), Some(131_072));
+    assert_eq!(policy.ctx_for("Qwen4-35B-A3B-GGUF"), Some(262_144));
     assert_eq!(policy.ctx_for("Qwen3-4B-Instruct-2507-GGUF"), Some(32_768));
     // A role model with no param_set falls back to the profile's chat_ctx_size.
-    assert_eq!(policy.ctx_for("Qwen3.6-35B-A3B-MTP-GGUF"), Some(131_072));
+    assert_eq!(policy.ctx_for("Qwen3.6-35B-A3B-MTP-GGUF"), Some(262_144));
 }
 
 // (d)

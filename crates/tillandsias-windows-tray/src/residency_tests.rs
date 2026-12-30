@@ -146,6 +146,32 @@ fn residency_trim_keeps_the_embedder_and_only_the_picked_home() {
     assert_eq!(trim_to(&set, None).models, vec![embed]);
 }
 
+/// 2921-xsns: with the REAL costs, every windows-small chat model is a rung and
+/// the NPU one comes first (operator 2026-12-17: NPU, then GPU).
+#[test]
+fn residency_windows_small_rungs_are_costed_and_npu_first() {
+    let set = crate::role_preload::preload_set(crate::role_preload::ROLE_MAP_JSON, "windows-small")
+        .unwrap();
+    let dl: Vec<String> = [
+        "Qwen3-1.7B-GGUF",
+        "Qwen3-4B-Instruct-2507-GGUF",
+        "qwen3-it-4b-FLM",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let l = ladder_for(&set, &dl, catalog_size_mib);
+    let ids: Vec<&str> = l.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "qwen3-it-4b-FLM",
+            "Qwen3-4B-Instruct-2507-GGUF",
+            "Qwen3-1.7B-GGUF"
+        ]
+    );
+}
+
 #[test]
 fn residency_ladder_is_downloaded_ids_only_in_profile_order() {
     let set = crate::role_preload::preload_set(crate::role_preload::ROLE_MAP_JSON, "windows-small")

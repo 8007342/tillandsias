@@ -236,9 +236,17 @@ impl ServerState {
                 )
             })?),
         };
-        let mtime = std::fs::metadata(dir.join("chunks.jsonl"))
-            .and_then(|m| m.modified())
-            .ok();
+        let stamp = |p: std::path::PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        // ORDER 2937-xdxy: a project segment published in the background
+        // (or a progress step) is a new revision, so the cache reloads.
+        let mtime = [
+            stamp(dir.join("chunks.jsonl")),
+            stamp(dir.join(crate::project_embed::SEGMENTS)),
+            stamp(dir.join(crate::project_embed::PROGRESS)),
+        ]
+        .into_iter()
+        .flatten()
+        .max();
         let mut cache = self.entry_cache.lock().await;
         if let Some(c) = cache.as_ref()
             && c.dir == dir

@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-path-given-to-env-as-an-argument-works-on-native-windows
+    order: 2979-zyid
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, lua, testing]
+    related: [2974-q53a, 2969-m5zx, 2973-rqxz]
+    title: "proc.run leaves a PATH= argument of env in Windows form, where Git's env finds no program"
+    context: |
+      From the PATH group of 2974-q53a, on doris, 2026-12-19. 2969-m5zx translates a PATH in proc.run's env table. Fixtures
+      that run `env -i PATH=... bash` or `... node` pass it as an argument instead. Git's env searches only a POSIX list, so
+      they ended in "env: 'bash': No such file or directory". Seven of the 43 fixtures run natively that day failed this way.
+    next_action: "translate env's own PATH= arguments in base_env_command, the one place every Lua door builds a command"
+    exit_criteria:
+      - "a native `env PATH=<dir>:<inherited PATH> bash` finds bash, and no fixture that passed before fails"
+    verifiable_closure: "unit test a_path_given_to_env_takes_the_form_gits_env_searches, and a native run of the fixtures that use env"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: S
+    events:
+    - {type: filed, ts: "2026-12-19T15:24:45Z", host: doris, summary: "split from 2974-q53a"}

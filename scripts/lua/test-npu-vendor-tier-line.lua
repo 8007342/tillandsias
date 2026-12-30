@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2681-apqb, order:392, spec:inference-container
 -- @env PATH
 --
@@ -70,6 +71,10 @@ if DARWIN then
     -- No accel class on macOS, and the probe reports none for metal by design.
     out.line("skip: 3-7 NPU vendor arms: darwin has no /sys/class/accel")
     T:arm("2b darwin: npu=none:engine-absent", line:find("npu=none:engine-absent", 1, true) ~= nil, line)
+    T:finish{}
+end
+if not fixture.makes_links() then
+    out.line("skip: 3-7 NPU vendor arms: sysfs names its driver by a link, and this host makes none (Windows)")
     T:finish{}
 end
 T:arm("3 Intel-shaped sysfs: npu=intel-npu:engine-absent", line:find("npu=intel-npu:engine-absent", 1, true) ~= nil, line)

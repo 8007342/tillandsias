@@ -1,0 +1,161 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Findings relayed by memo-windows (Windows 11, Radeon 780M, ~61 GB unified, v56.12.25.1) on 2026-12-27,
+# at the operator's request, for durable fixes in later releases. Filed by macuahuitl-fedora.
+packets:
+  - packet_id: imagegen-studio-says-why-it-runs-on-cpu-and-routes-amd-to-vulkan
+    order: 3097-amdi
+    title: "on a non-NVIDIA GPU the image studio says it runs on CPU and points the forge to Lemonade's Vulkan sd-cpp"
+    status: ready
+    kind: enhancement
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3098-ofld, 3101-prmd]
+    unscoreable: false
+    verifiable_closure: "A studio start on a host with no NVIDIA CDI prints one line that says it is CPU-only and names the Lemonade sd-cpp relay route; the forge guidance names that route for image generation and edits."
+    context: >-
+      memo (Radeon 780M): images/imagegen-studio/Containerfile installs only torch 2.10.0+cu128,
+      imagegen_studio.rs attaches a GPU only when NVIDIA CDI exists, and gpu_fallback::start_studio
+      otherwise starts ComfyUI with --cpu, with no message to the forge. What works today is
+      Lemonade's sd-cpp Vulkan backend through the relay: SDXL-Turbo and a two-image /images/edits
+      on Flux-2-Klein-4B gave correct pictures. The forge had no guidance pointing it there.
+      Research, not a commitment: librocdxg 1.2.0 adds gfx1103 under WSL and
+      rocm.nightlies.amd.com/whl-multi-arch has torch[device-gfx1103] for py3.12 (nightly); a ROCm
+      studio variant would need /dev/dxg, libdxcore, librocdxg and libgomp1. Agent-facing guidance
+      text needs the operator's wording OK.
+    exit_criteria:
+      - "On a host without NVIDIA CDI the studio start line says CPU-only and names the relay route, and today's code prints nothing."
+      - "Forge guidance for image generation names the Lemonade sd-cpp route when the studio is CPU-only."
+    events:
+      - {type: filed, ts: "2026-12-27T19:46:27Z", host: macuahuitl, summary: "Filed from memo-windows findings 1-3."}
+  - packet_id: no-offload-to-cpu-on-unified-memory-gpus
+    order: 3098-ofld
+    title: "sd-cpp models on shared-memory GPUs run without --offload-to-cpu, and Qwen-Image-Edit-2511 has a Lemonade entry"
+    status: ready
+    kind: bugfix
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3097-amdi]
+    unscoreable: false
+    verifiable_closure: "On a unified-memory GPU the registered sd-cpp args omit --offload-to-cpu; a Qwen-Image-Edit-2511 entry exists, and the LoRA syntax it honours is documented."
+    context: >-
+      memo: with --offload-to-cpu (Lemonade's own Qwen-Image-2512 entry uses it), Qwen-Image-Edit-2511
+      Q6_K took 39 GB and one run drove free memory to 0; without it, 23 GB with 24 GB still free.
+      Lemonade has no Qwen-Image-Edit entry; memo registered one by hand. LoRAs must be passed as
+      <sd_cpp_extra_args>{"lora":[...]}</sd_cpp_extra_args> inside the prompt; <lora:...> tags are
+      silently ignored. Models: ungated Apache/MIT only.
+    exit_criteria:
+      - "A unified-memory host's sd-cpp registration has no --offload-to-cpu, and today's registration does."
+      - "A LoRA passed in <lora:...> form is refused or translated, never silently dropped."
+    events:
+      - {type: filed, ts: "2026-12-27T19:46:27Z", host: macuahuitl, summary: "Filed from memo-windows findings 4-5."}
+  - packet_id: relay-media-calls-are-not-starved-by-embed-jobs
+    order: 3099-rlsl
+    title: "project-embed jobs cannot hold every relay slot, and a refused large upload returns its 429"
+    status: ready
+    kind: bugfix
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "With five project-embed jobs running in one forge, an image call is admitted, and a refused large upload returns a 429 with retry_after, never an empty body."
+    context: >-
+      memo: five tillandsias-plan project-embed jobs ran at once in one forge and held both relay
+      slots (PER_LANE_CONCURRENCY = 2); an image call was refused 90 times in 93 s with
+      lane-concurrency-cap. Suggested fix: run embed jobs one at a time, or give media its own slot.
+      Separately, once, a relay refusal of a large upload reached the client as an empty reply
+      instead of the 429.
+    exit_criteria:
+      - "Five concurrent project-embed jobs leave a slot an image call can take, and today's code refuses it."
+      - "A refused large upload yields a 429 body with a remedy at the client."
+    events:
+      - {type: filed, ts: "2026-12-27T19:46:27Z", host: macuahuitl, summary: "Filed from memo-windows findings 6-7."}
+  - packet_id: imagegen-work-dir-is-writable-by-the-forge-user
+    order: 3100-imgw
+    title: "/work/tmp/imagegen is created writable by the forge user, not uid 1001 mode 755"
+    status: ready
+    kind: bugfix
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3097-amdi]
+    unscoreable: false
+    verifiable_closure: "A fresh studio volume lets the forge user (uid 1000) create /work/tmp/imagegen/in and write an input picture."
+    context: >-
+      memo: /work/tmp/imagegen was owned by uid 1001 with mode 755, so the forge user could not write
+      input pictures; memo created in/ by hand, which is lost with the volume. The same symptom was
+      reported by a second lean art host the same day. Fix the mount's ownership in the launcher;
+      never chown by hand.
+    exit_criteria:
+      - "On a new volume the forge user writes into /work/tmp/imagegen/in, and today's image refuses it."
+    events:
+      - {type: filed, ts: "2026-12-27T19:46:27Z", host: macuahuitl, summary: "Filed from memo-windows finding 8."}
+  - packet_id: studio-pinned-models-are-fetched-and-shared-with-lemonade
+    order: 3101-prmd
+    title: "the studio's pinned models are fetched before first use and it sees files Lemonade already holds"
+    status: ready
+    kind: enhancement
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: [3097-amdi]
+    unscoreable: false
+    verifiable_closure: "On a fresh host the studio's pinned files are fetched (or a named fetch is offered) before the first workflow, and a model already in Lemonade's store is not fetched twice."
+    context: >-
+      memo, and a second lean art host the same day: the five pinned Qwen/RealESRGAN files were not on
+      disk and no tool fetched them; the studio's tools do not see files Lemonade already has. Weights
+      go to the user's cache only, never into an image. Ungated Apache/MIT only.
+    exit_criteria:
+      - "A workflow needing a pinned file on a fresh host either fetches it or names the fetch, and today's code fails without saying."
+    events:
+      - {type: filed, ts: "2026-12-27T19:46:27Z", host: macuahuitl, summary: "Filed from memo-windows finding 9."}
+  - packet_id: blender-first-build-shows-progress
+    order: 3102-blnd
+    title: "the first Blender image build shows the caller its progress"
+    status: ready
+    kind: enhancement
+    priority: p3
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "A first Blender image build prints download progress or a status line the caller can see at least once a minute."
+    context: >-
+      memo: the first Blender image build downloads 427 MB and shows the caller nothing until it ends.
+    exit_criteria:
+      - "During a cold Blender build the caller sees a progress or status line within the first minute."
+    events:
+      - {type: filed, ts: "2026-12-27T19:46:27Z", host: macuahuitl, summary: "Filed from memo-windows finding 10."}
+  - packet_id: opencode-router-honours-the-relay-ctx-size
+    order: 3103-octx
+    title: "opencode-router reads the relay's flat ctx_size, and the default tool lists fit a Local Models first turn"
+    status: ready
+    kind: bugfix
+    priority: p2
+    owner_host: any
+    pickup_role: any
+    depends_on: []
+    related: []
+    unscoreable: false
+    verifiable_closure: "A Local Models OpenCode session's first turn is below its compaction threshold, and the router's context limit equals the relay's ctx_size."
+    context: >-
+      memo: opencode-router.mjs ignores the relay's flat ctx_size. OpenCode compacts at input limit
+      minus output limit (40,960 with a 65,536 context), but the first turn was already 50,283 tokens,
+      so it compacted every turn; host-browser's tool list (~13k tokens) and the lean MCP (~10.7k)
+      were the largest parts. memo holds an uncommitted fix on branch fix/windows-local-models-context
+      (from v56.12.25.1, 13 files): shorter tool lists, lean MCP off by default, flat ctx_size read,
+      coding context 131072; two Lua tests pass, Rust tests not run, not pushed (needs the operator's
+      ask). Tool-list wording changes are agent-facing text and need the operator's wording OK.
+    exit_criteria:
+      - "The router's advertised context equals the relay's ctx_size, and today's router ignores it."
+      - "A first turn with default MCPs on a 65,536 context stays below the compaction threshold."
+    events:
+      - {type: filed, ts: "2026-12-27T19:46:27Z", host: macuahuitl, summary: "Filed from memo-windows findings 11-12."}

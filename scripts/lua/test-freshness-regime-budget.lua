@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1038-d7vw, order:1083-gzqj, order:2373-f26m, order:2634-a4sn
 --
 -- test-freshness-regime-budget.lua — the freshness budget is selected by FILESYSTEM REGIME,

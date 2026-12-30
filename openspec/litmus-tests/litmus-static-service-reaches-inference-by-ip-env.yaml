@@ -1,0 +1,31 @@
+# @trace spec:default-image, order:3054-bviw
+#
+# A crt-static service binary (3050-h75w) cannot resolve `inference`, so
+# services.ensure passes TILLANDSIAS_INFERENCE_URL=http://<ip>:13305, resolved
+# by the host (services::endpoint_env_args). This litmus builds a static
+# connector in the forge, then runs it in the lean image on the enclave
+# network, given the variable built the way the host builds it. It connects
+# by the IP alone. The injection into the service's run arguments is pinned
+# by the unit test services_get_enclave_endpoints_as_ip_urls.
+# NEGATIVE CONTROL (verified 2026-12-22): without the variable, the
+# connector answers "FAIL: TILLANDSIAS_INFERENCE_URL is not set".
+name: litmus:static-service-reaches-inference-by-ip-env
+spec: default-image
+phase: post-build
+status: active
+description: >
+  Order 3054-bviw. A crt-static binary built in the forge runs in the lean
+  image on the enclave network and reaches the inference port using only
+  TILLANDSIAS_INFERENCE_URL, an IP URL resolved on the host.
+severity: medium
+size: e2e
+
+preconditions:
+  - a tillandsias-forge image and a tillandsias-lean image are present
+  - the tillandsias-inference container is running on tillandsias-enclave
+
+critical_path:
+  - step: "a static connector in the lean image reaches inference by the IP env var"
+    command: "imgs=\"$(podman images --format '{{.Repository}}:{{.Tag}}')\"; FORGE_IMAGE=\"${TILLANDSIAS_FORGE_IMAGE:-$(grep -m1 -E '(^|/)tillandsias-forge:' <<<\"$imgs\")}\"; LEAN_IMAGE=\"${TILLANDSIAS_LEAN_IMAGE:-$(grep -m1 -E '(^|/)tillandsias-lean:v' <<<\"$imgs\")}\"; test -n \"$FORGE_IMAGE\" || { echo 'FAIL: no tillandsias-forge image present'; exit 1; }; test -n \"$LEAN_IMAGE\" || { echo 'FAIL: no tillandsias-lean image present'; exit 1; }; ip=\"$(podman container inspect --format '{{(index .NetworkSettings.Networks \"tillandsias-enclave\").IPAddress}}' tillandsias-inference)\" || { echo 'FAIL: tillandsias-inference is not running'; exit 1; }; d=\"$PWD/target/litmus-static-connect\"; rm -rf \"$d\"; mkdir -p \"$d\"; podman run --rm --user 0 --network none -v \"$d:/w:z\" -v \"$PWD/images/lean/test:/t:ro,z\" --entrypoint rustc \"$FORGE_IMAGE\" -O -C target-feature=+crt-static /t/static-connect.rs -o /w/static-connect || { echo 'FAIL: crt-static build failed in the forge'; exit 1; }; podman run --rm --network tillandsias-enclave -e \"TILLANDSIAS_INFERENCE_URL=http://$ip:13305\" -v \"$d:/w:ro,z\" --entrypoint /w/static-connect \"$LEAN_IMAGE\"; rc=$?; rm -rf \"$d\"; exit $rc"
+    timeout_ms: 300000
+    expected_behavior: "ok:static-connect:"

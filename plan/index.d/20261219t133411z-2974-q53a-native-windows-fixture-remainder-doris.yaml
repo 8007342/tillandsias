@@ -1,0 +1,34 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: lua-fixtures-that-still-fail-on-native-windows-by-cause
+    order: 2974-q53a
+    status: ready
+    kind: enhancement
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, lua, testing]
+    related: [2969-m5zx, 2973-rqxz, 2974-tv3m, 2974-dabk, 2971-4pq2]
+    title: "Lua fixtures that still exit 1 on native Windows after the shared path fixes, and what each group needs"
+    context: |
+      Measured on doris, 2026-12-19. 779 of the fixtures that mention neither WSL nor a VM were run natively. The 136 that had
+      not passed were rerun with 2970-zb52, 2973-rqxz, 2974-tv3m and 2974-dabk merged together: 15 passed, 114 exited 1, 6 ran
+      past 150 s, 1 could not run. Fixtures that mention build.sh, preflight or wsl were left out of the second half.
+      Causes seen, by reading each one's first failing line; most of the 114 are not diagnosed beyond that line:
+      - needs what Windows does not have: podman, flock, getfattr, awk, unix file modes, symlinks, scratch.chmod, unix sockets
+      - stubs on a PATH passed as an argument (env PATH=...), which proc.run cannot translate: "env: 'bash': No such file"
+      - a stub gh the land queue does not reach: "fail:land-queue:queue-not-an-array"
+      - a /tmp path from mktemp as a working directory: "cwd '/tmp/...' is relative"
+      - Git's tar given a C:/ path
+      - a child ended by a signal reads as exit code 3840 (15 * 256), not as a signal
+    next_action: "give each fixture that needs a unix-only feature a named skip, then take the stub and /tmp groups"
+    exit_criteria:
+      - "every Lua fixture on native Windows either passes or names why it cannot run there"
+    verifiable_closure: "a native sweep on doris with no exit 1, its counts recorded in the closing event"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: L
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T13:34:11Z", host: doris, summary: "what the first native Windows sweep left"}

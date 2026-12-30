@@ -1,0 +1,30 @@
+packets:
+  - packet_id: measured-ram-cost-of-the-npu-4b-is-too-low
+    order: 3013-fpiu
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: windows
+    capability_tags: [local-models, npu, windows, tray]
+    related: [2921-xsns, 2848-iybw]
+    owned_files: [crates/tillandsias-windows-tray/src/residency.rs]
+    title: "The tray counts qwen3-it-4b-FLM as 3584 MiB, but it takes about 4.9 GB plus growth per prompt"
+    context: |
+      Asked for by the coordinator, 2026-12-20. MEASURED_MIB (2921-xsns, yolanda's own number of 2026-12-17) is too low.
+      Measured on yolanda, Lemonade 2026.51.5, ctx 8192: free RAM fell from 9.2 to 4.3 GB on load; each new prompt of
+      about 4300 tokens took about 0.6 GB more, 2.5 GB left after three. Whether the growth stops is not measured (FLM's
+      prefix cache has a 4 GB budget). In a separate run the load left 1.0 GB free and the harness stopped the benchmark.
+      Consequence to weigh: with an honest cost the tray may pick a smaller or GPU model on a 15 GB host, against the
+      operator's "NPU first" of 2026-12-17. If so, that choice goes to the operator.
+      NOTE, Goedel-Prover-V2-8B Q4_K_M on the same iGPU: llama-server (Vulkan) exits 0xC0000409 while loading. It failed
+      every time: two Lemonade loads at full offload, one direct start at -ngl 99 and one at -ngl 24, with over 3 GB free.
+      It loads at -ngl 0. Cause not found.
+    next_action: "Measure how far the NPU 4B grows over ten prompts and whether FLM takes a smaller prefix cache, then correct MEASURED_MIB and its test."
+    exit_criteria:
+      - "MEASURED_MIB for qwen3-it-4b-FLM is at least the measured load cost, with the growth allowed for or limited"
+      - "a unit test pins what the tray picks at 15 GB with the corrected cost"
+    verifiable_closure: "cargo test -p tillandsias-windows-tray residency, plus the ten-prompt measurement quoted in the row"
+    unscoreable: "the measurement needs an XDNA2 host"
+    events:
+    - {type: filed, ts: "2026-12-20T19:45:49Z", host: yolanda, summary: "measured on yolanda, filed at the coordinator's request"}

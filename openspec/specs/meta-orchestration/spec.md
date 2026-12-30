@@ -38,7 +38,7 @@ the local head is verifiably the converged remote head.
 ### Requirement: The startup boundary is inviolable
 <!-- req-id: 556ea573 -->
 
-A cycle snapshots the worktree at start (`meta-orchestration-worktree-guard.sh
+A cycle snapshots the worktree at start (`worktree-boundary-guard.lua
 snapshot`) and MUST leave every pre-existing dirty path byte-identical on
 every exit, verifying the boundary at the HEAD being attested. Dirty-start
 trees are refused, and refusal MUST be preceded by a salvage push
@@ -106,6 +106,6 @@ leaves the repository untouched.
 
 - `skills/meta-orchestration/SKILL.md` — the operational runbook
 - `scripts/lua/mo-full-attest.lua`, `methodology/mo-full-attestation.yaml`
-- `scripts/cycle-checkout-lock.sh`, `scripts/meta-orchestration-worktree-guard.sh`
+- `scripts/cycle-checkout-lock.sh`, `scripts/lua/worktree-boundary-guard.lua`
 - `scripts/check-credential-channel.sh`, `scripts/cycle-preflight.sh`
 - `openspec/litmus-bindings.yaml` (spec_id `meta-orchestration`)

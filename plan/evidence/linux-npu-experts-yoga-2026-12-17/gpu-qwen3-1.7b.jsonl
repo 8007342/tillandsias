@@ -1,0 +1,36 @@
+{"answer":"macos: osx-next","ctok":11,"good":true,"id":"q01","mode":"experts","ptok":646,"secs":0.306979,"tps":36.15446634199956,"ttft":0.027018}
+{"answer":"`linux-next`","ctok":9,"good":true,"id":"q02","mode":"experts","ptok":730,"secs":1.299613,"tps":35.46225043441257,"ttft":1.010856}
+{"answer":"tillandsias-enclave","ctok":11,"good":true,"id":"q03","mode":"experts","ptok":589,"secs":1.127318,"tps":35.97821159505803,"ttft":0.782747}
+{"answer":"The only container attached to the egress network is the proxy.","ctok":18,"good":true,"id":"q04","mode":"experts","ptok":936,"secs":1.788493,"tps":34.906737410987816,"ttft":1.273741}
+{"answer":"/tillandsias-mirror-<project>","ctok":15,"good":false,"id":"q05","mode":"experts","ptok":610,"secs":1.246883,"tps":36.038540645038395,"ttft":0.809415}
+{"answer":"OLLAMA_HOST","ctok":8,"good":true,"id":"q06","mode":"experts","ptok":565,"secs":0.953088,"tps":36.14003748238173,"ttft":0.731463}
+{"answer":"The script that generates the @trace index is `scripts/generate-traces.sh`.","ctok":22,"good":true,"id":"q07","mode":"experts","ptok":387,"secs":1.104083,"tps":36.21126687703689,"ttft":0.500648}
+{"answer":"`cheatsheets/utils/git-workflows.md`","ctok":15,"good":false,"id":"q08","mode":"experts","ptok":414,"secs":0.949229,"tps":36.461276821826765,"ttft":0.547308}
+{"answer":"The Containerfile that defines the chromium-core image is `images/chromium/Containerfile.core`.","ctok":24,"good":true,"id":"q09","mode":"experts","ptok":443,"secs":1.28164,"tps":36.63067835238394,"ttft":0.635279}
+{"answer":"TILLANDSIAS_LEMONADE_STORE","ctok":14,"good":true,"id":"q10","mode":"experts","ptok":838,"secs":1.600208,"tps":34.95901727513285,"ttft":1.207491}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":false,"id":"q11","mode":"experts","ptok":1146,"secs":1.920228,"tps":33.73055072352032,"ttft":1.678835}
+{"answer":"refs/attest/native-lint","ctok":12,"good":true,"id":"q12","mode":"experts","ptok":1310,"secs":2.288302,"tps":32.992906525097105,"ttft":1.890197}
+{"answer":"The forge-standalone runner mounts the source directory inside the container at `/home/forge/src/<project>`.","ctok":28,"good":true,"id":"q13","mode":"experts","ptok":620,"secs":1.677337,"tps":35.51902504222817,"ttft":0.8225309999999999}
+{"answer":"`cache deny all`","ctok":10,"good":true,"id":"q14","mode":"experts","ptok":543,"secs":1.004503,"tps":36.00244816647532,"ttft":0.7293959999999999}
+{"answer":"The podman flag that makes the enclave network internal-only when it is created is `--internal`.","ctok":25,"good":true,"id":"q15","mode":"experts","ptok":579,"secs":1.490166,"tps":35.808442735585984,"ttft":0.798685}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":true,"id":"u01","mode":"experts","ptok":167,"secs":0.38938,"tps":37.801262562169576,"ttft":0.182474}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":true,"id":"u02","mode":"experts","ptok":271,"secs":0.547358,"tps":36.63540445486518,"ttft":0.347642}
+{"answer":"NOT IN CONTEXT","ctok":8,"good":true,"id":"u03","mode":"experts","ptok":455,"secs":0.83972,"tps":36.2664235089319,"ttft":0.63321}
+{"answer":"The git branch that macOS hosts checkpoint to is `main`.","ctok":17,"good":false,"id":"q01","mode":"alone","ptok":64,"secs":0.531292,"tps":37.68012867763943,"ttft":0.088887}
+{"answer":"The branch that must be merged into a branch that is not linux-next is linux-next.","ctok":23,"good":true,"id":"q02","mode":"alone","ptok":74,"secs":0.660991,"tps":37.252398546479135,"ttft":0.068258}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q03","mode":"alone","ptok":74,"secs":0.287695,"tps":37.4701994819745,"ttft":0.06831100000000001}
+{"answer":"The only container attached to the egress network is the `tillandsias` container.","ctok":24,"good":false,"id":"q04","mode":"alone","ptok":69,"secs":0.679226,"tps":37.7077615689052,"ttft":0.06721099999999999}
+{"answer":"The path inside the git service where a project's bare mirror is created is `/var/lib/git/`.","ctok":26,"good":false,"id":"q05","mode":"alone","ptok":70,"secs":0.725415,"tps":38.112719129078634,"ttft":0.06749899999999999}
+{"answer":"OLLAMA_INFERENCING_ENDPOINT","ctok":12,"good":false,"id":"q06","mode":"alone","ptok":70,"secs":0.365438,"tps":37.59822536376283,"ttft":0.06706000000000001}
+{"answer":"I DO NOT KNOW","ctok":9,"good":false,"id":"q07","mode":"alone","ptok":63,"secs":0.283275,"tps":36.926258262250286,"ttft":0.064319}
+{"answer":"The source of truth for the project's workflow and methodology is the `Tillandsias` project's main repository.","ctok":29,"good":false,"id":"q08","mode":"alone","ptok":70,"secs":0.806771,"tps":38.033763114856534,"ttft":0.068647}
+{"answer":"The Containerfile that defines the chromium-core image is `chromium-core/Dockerfile`.","ctok":23,"good":false,"id":"q09","mode":"alone","ptok":64,"secs":0.650345,"tps":37.961338102657805,"ttft":0.06509999999999999}
+{"answer":"LEMONADE_STORE_PATH","ctok":10,"good":false,"id":"q10","mode":"alone","ptok":70,"secs":0.314996,"tps":36.99958067141906,"ttft":0.069342}
+{"answer":"The shell command to install the per-launch forge swap service from the tillandsias binary is: `sudo apt install tillandsias`","ctok":32,"good":false,"id":"q11","mode":"alone","ptok":72,"secs":0.889244,"tps":37.858110245259496,"ttft":0.068336}
+{"answer":"The git ref namespace that stores native-lint attestations is `refs/heads/main`.","ctok":23,"good":false,"id":"q12","mode":"alone","ptok":66,"secs":0.654561,"tps":37.734295672219325,"ttft":0.06533199999999999}
+{"answer":"The forge-standalone runner mounts the source directory at `/src` inside the container.","ctok":23,"good":false,"id":"q13","mode":"alone","ptok":71,"secs":0.656232,"tps":37.54170115099443,"ttft":0.0682}
+{"answer":"The squid setting that keeps the proxy from caching anything is `no-cache`.","ctok":20,"good":false,"id":"q14","mode":"alone","ptok":65,"secs":0.572681,"tps":37.99293331440352,"ttft":0.066359}
+{"answer":"--enclave --","ctok":9,"good":false,"id":"q15","mode":"alone","ptok":70,"secs":0.282083,"tps":37.817191695344704,"ttft":0.068396}
+{"answer":"I DO NOT KNOW","ctok":9,"good":true,"id":"u01","mode":"alone","ptok":67,"secs":0.280722,"tps":37.80343160650408,"ttft":0.067}
+{"answer":"The Tillandsias cluster runs on Kubernetes version 1.24.","ctok":20,"good":false,"id":"u02","mode":"alone","ptok":67,"secs":0.577981,"tps":37.33205487419097,"ttft":0.067058}
+{"answer":"I DO NOT KNOW","ctok":9,"good":true,"id":"u03","mode":"alone","ptok":68,"secs":0.281757,"tps":37.690868915869274,"ttft":0.067505}

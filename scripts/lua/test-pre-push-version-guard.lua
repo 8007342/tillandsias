@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:versioning, order:2375-psb9
 -- @env PATH HOME
 --

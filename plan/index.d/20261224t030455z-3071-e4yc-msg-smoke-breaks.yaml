@@ -1,0 +1,80 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: codex-forge-plan-gets-the-msg-lane
+    order: 3071-e4yc
+    title: "codex register-experts.sh does not forward TILLANDSIAS_MSG_LANE/HOST to forge-plan, so every msg_* tool in a codex forge refuses no-lane"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [1506-ssb5]
+    unscoreable: false
+    verifiable_closure: "msg_list in a codex forge prints its lane."
+    context: >-
+      Messaging smoke on yoga, 2026-12-24, 8007342/lean. The codex forge's
+      msg_list answered refused:msg:no-lane ("no TILLANDSIAS_MSG_LANE is exported").
+      The variables are in the container env (TILLANDSIAS_MSG_LANE=lean-default and
+      TILLANDSIAS_MSG_HOST=yoga in the claude forge, read with podman exec printenv),
+      but images/default/config-overlay/codex/register-experts.sh registers
+      forge-plan forwarding only FORGE_SPEC_INDEX_ROOT, TILLANDSIAS_PROJECT_CACHE and
+      FORGE_SPEC_INDEX_DIR, and codex starts MCP servers with that env alone.
+    exit_criteria:
+      - "msg_list in a codex forge prints its lane."
+    events:
+      - type: filed
+        ts: "2026-12-24T03:04:55Z"
+        host: yoga
+        summary: "Filed from yoga's messaging smoke; coordinator asked for the row."
+  - packet_id: codex-forge-can-run-shell-commands
+    order: 3071-q44e
+    title: "codex in a forge cannot run any shell command: the musl codex-code-mode-host binary is missing from the project-cache npm install"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    unscoreable: false
+    verifiable_closure: "In a codex forge, a prompt asking codex to run `echo ok` gets ok back; today it fails to spawn the code-mode host."
+    context: >-
+      Messaging smoke on yoga, 2026-12-24, 8007342/lean, codex lane with --prompt.
+      Codex stopped before running any command with: failed to spawn code-mode host
+      /home/forge/.cache/tillandsias-project/npm/global/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host:
+      host executable was not found. A codex forge that cannot run shell commands is
+      not useful for any work. Check the npm optional dependency that carries the
+      musl vendor binary.
+    exit_criteria:
+      - "Codex in a forge runs a shell command."
+    events:
+      - type: filed
+        ts: "2026-12-24T03:04:55Z"
+        host: yoga
+        summary: "Filed from yoga's messaging smoke; coordinator asked for the row."
+  - packet_id: msg-send-teaches-the-body-shape
+    order: 3071-mt64
+    title: "A bare msg body is refused first-line-kind without the shape being stated where the sender looks first"
+    status: ready
+    kind: bug
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [1506-ssb5]
+    unscoreable: false
+    verifiable_closure: "msg_send's tool description states the KIND:subject:clause shape with one example, and a bare body's refusal prints a corrected example built from that body."
+    context: >-
+      Messaging smoke on yoga, 2026-12-24: the body `ping-3065` was refused
+      refused:msg:shape:first-line-kind; `FYI:ping-3065:messaging smoke` was queued
+      and acked. Keep the shape rule. The new text is agent-facing, so its wording is
+      a DRAFT until the operator approves it.
+    exit_criteria:
+      - "msg_send's tool description states the KIND:subject:clause shape with one example (wording DRAFT for the operator)."
+      - "The first-line-kind refusal prints a corrected example (wording DRAFT for the operator)."
+      - "The shape rule itself is unchanged."
+    events:
+      - type: filed
+        ts: "2026-12-24T03:04:55Z"
+        host: yoga
+        summary: "Filed from yoga's messaging smoke; coordinator asked for the row."

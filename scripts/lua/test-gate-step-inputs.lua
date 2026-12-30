@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:2118-tnut, spec:ci-release
 -- @env PATH HOME
 --
