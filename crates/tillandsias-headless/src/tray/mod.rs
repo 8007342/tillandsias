@@ -1092,6 +1092,23 @@ fn notify_memory_stall(message: String) {
         .and_then(|mut c| c.wait());
 }
 
+/// The NVIDIA driver logged damage: the desktop may freeze within minutes.
+#[cfg(target_os = "linux")]
+fn notify_gpu_driver_fault(message: String) {
+    let _ = std::process::Command::new("notify-send")
+        .args([
+            "--app-name=Tillandsias",
+            "--urgency=critical",
+            "Tillandsias: save your work and restart",
+        ])
+        .arg(&message)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .and_then(|mut c| c.wait());
+}
+
 /// 3070-g43f: why a Lemonade click could not open the window. With
 /// `offer_build`, the notification carries a "Set it up" action and this waits
 /// for the operator's answer; true means they chose it. Best-effort, like the
@@ -4430,6 +4447,10 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
     // on the desktop, once per episode, instead of freezing silently.
     #[cfg(target_os = "linux")]
     crate::memory_stall_watch::spawn(Box::new(notify_memory_stall));
+    // @trace spec:gpu-driver-guard: a damaged NVIDIA driver is named on the
+    // desktop while there may still be time to save.
+    #[cfg(target_os = "linux")]
+    crate::nvidia::spawn_watch(Box::new(notify_gpu_driver_fault));
     // Order 363: the NDJSON MCP tool socket for in-forge agents. A bind
     // failure degrades the tray to no-agent-publish rather than killing
     // it — the control socket above is load-bearing, this one is not

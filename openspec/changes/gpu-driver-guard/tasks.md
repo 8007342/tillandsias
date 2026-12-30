@@ -1,0 +1,8 @@
+- [x] 1 Bounded `nvidia-smi`, one stuck process at most (`nvidia.rs`)
+- [x] 2 Cancellable GPU queue that refuses a damaged driver
+- [x] 3 Room for a render: unload idle models on any card, or refuse
+- [x] 4 Blender waits inside its session; exit 75; container confirmed gone
+- [x] 5 Desktop warning from the kernel log
+- [x] 6 `TILLANDSIAS_GPU`, `TILLANDSIAS_GPU_NEED_MIB` in the forge
+- [ ] 7 Live check on macuahuitl from a forge
+- [ ] 8 Hold back Lemonade reloads while a render runs
