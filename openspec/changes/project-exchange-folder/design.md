@@ -37,6 +37,7 @@ So only the mount protects the picked folder. Nothing about ownership does.
 ## Risks
 
 - The mounts end when podman's namespace ends (reboot, `podman system migrate`).
-  The tray attaches again at start and at forge launch.
+  The tray attaches again at start and at forge launch. A forge started before the
+  current hub mount needs a relaunch to see later folders; the command says so.
 - An output folder can fill the disk. It has a limit, and a copy that is not yet
   saved elsewhere is never deleted to make room.

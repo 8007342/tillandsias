@@ -1,10 +1,11 @@
 # Tasks — project-exchange-folder (3119-xdrv)
 
 ## Slice 1 — the folders on Linux
-- [ ] Hub, attach, detach and status, with folder rules
-- [ ] Both mounts in every forge launch; the mount audit test names them
-- [ ] A command to attach, detach and show status
-- [ ] Live test: attach to a running container, read, refused write, detach
+- [x] Hub, attach, detach and status, with folder rules
+- [x] Both mounts in every working forge launch; the mount audit test names them
+- [x] A command to attach, detach and show status
+- [x] Live test by hand (macuahuitl, 2026-12-29): attach to a running container, read, refused write as forge user and root, swap, busy detach
+- [ ] The same live test as a repeatable fixture
 
 ## Slice 2 — the tray
 - [ ] "Share a folder…" in the project menu, through the desktop portal
