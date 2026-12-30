@@ -1,11 +1,11 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:1384-bqhy, order:2375-psb9
+-- @trace order:1384-bqhy, order:2375-psb9, order:2630-n2mm
 -- @env PATH HOME TOOLBOX_PATH container TILLANDSIAS_SKIP_TOOLBOX TILLANDSIAS_SHARED_TARGET_HELD TILLANDSIAS_SHARED_TARGET CARGO_TARGET_DIR
 --
 -- test-script-run-verb.lua — `tillandsias-plan script run` is the ONE runner for a Lua
 -- decider, and `script classify` the ONE classifier the gate loop and the preflight door both
 -- read (1384-bqhy verifiable_closure). Ported from test-script-run-verb.sh (2375-psb9); same
--- seven arms, in its order.
+-- seven arms, in its order, plus arm 8.
 --
 --   1 OK          verdict.ok("x", 3) prints exactly `ok:x:3`, exit 0
 --   2 REFUSED     verdict.refused("x", detail): exit 1, `refused:x` on stdout, detail on stderr
@@ -20,6 +20,9 @@
 --   7 CLASSIFY    advisory is successful-only; skip / could-not-run / timed_out / plain
 --                 refusal keep the door's precedence; ONE outcome classifier in the tree, and
 --                 both build.sh call sites reach it through the binary
+--
+--   8 WRONG RUNNER  a .lua in STEP_SCRIPT, or a non-.lua in STEP_LUA, is refused before it
+--                 runs, naming the step file and the right field (2630-n2mm)
 --
 -- Hermetic: every tree it writes is under target/plan-scratch (1516-wru4).
 --
@@ -118,6 +121,24 @@ T:arm("ARM 5: build.sh's loop runs a STEP_LUA-only step and shows its verdict; a
         and r5b ~= 0 and text.contains(o5b, "names both STEP_SCRIPT and STEP_LUA"),
     "ok-root rc=" .. tostring(r5) .. w5 .. " missing rc=" .. tostring(r5m) .. w5m .. " both rc=" .. tostring(r5b) .. w5b
         .. "; ok-root tail: " .. table.concat(tail, "|"))
+
+-- ARM 8 (2630-n2mm): a script under the wrong runner. STEP_SCRIPT=*.lua used to reach bash,
+-- which failed as "line 1: --: command not found", or passed when the text was also valid bash.
+-- Both scripts here would pass if they ran, so "ran-anyway" means the loader ran one.
+-- One scratch root per step: the loop stops at the first refusal.
+local function wrong_runner(leaf, field, path, body)
+    local rel, abs = mkroot(leaf)
+    fs.write(rel .. "/" .. path, body)
+    fs.write(rel .. "/scripts/gate-steps.d/100-wrong.step", 'STEP_DESC="wrong runner"\n' .. field .. '="' .. path .. '"\n')
+    return gate(abs)
+end
+local r8s, o8s, w8s = wrong_runner("root-lua-in-script", "STEP_SCRIPT", "scripts/lua/wrong.lua", "echo ok:ran-anyway\n")
+local r8l, o8l, w8l = wrong_runner("root-sh-in-lua", "STEP_LUA", "scripts/wrong.sh", 'verdict.ok("ran-anyway")\n')
+T:arm("ARM 8: a .lua in STEP_SCRIPT and a non-.lua in STEP_LUA are refused before they run, naming the step file and the right field",
+    r8s ~= nil and r8s ~= 0 and text.contains(o8s, "100-wrong.step names scripts/lua/wrong.lua in STEP_SCRIPT") and text.contains(o8s, "use STEP_LUA")
+        and r8l ~= nil and r8l ~= 0 and text.contains(o8l, "100-wrong.step names scripts/wrong.sh in STEP_LUA") and text.contains(o8l, "use STEP_SCRIPT")
+        and not text.contains(o8s .. o8l, "ran-anyway"),
+    "lua-in-script rc=" .. tostring(r8s) .. w8s .. " out='" .. o8s:sub(-300) .. "' sh-in-lua rc=" .. tostring(r8l) .. w8l .. " out='" .. o8l:sub(-300) .. "'")
 end
 
 -- ARM 6: timing goes where it is told, and never to /tmp (outside the repo: no fs.*).
