@@ -23,6 +23,11 @@
 #            tracked file here is touched (cargo then rebuilds each workspace
 #            unit from THIS checkout's bytes; registry units stay cached) and
 #            the record is rewritten. Same checkout + same index: no touch.
+#   3. NESTED (3116-qvyi) Cargo writes a source that lies under the target dir
+#            relative to THAT dir ("work/wt-x/crates/c/src/lib.rs"), not to its
+#            package ("src/lib.rs"). Such a unit is judged by wt-x's files from
+#            every checkout, so no touch here reaches it. Each entry drops the
+#            units that name a source in a nested checkout other than this one.
 # Opt out: TILLANDSIAS_SHARED_TARGET=off. A caller-set CARGO_TARGET_DIR other
 # than the canonical dir is respected untouched (the toolbox's own).
 
@@ -36,6 +41,24 @@ shared_target_canon() { # ROOT -> absolute canonical target dir, or empty
 shared_target_digest() { # ROOT -> digest of the checkout path and its index
     local root="$1"
     { printf '%s\n' "$root"; git -C "$root" ls-files -s; } | sha256sum | cut -d' ' -f1
+}
+
+# @trace order:3116-qvyi
+shared_target_drop_foreign() { # ROOT CANON -> drops units built from another nested checkout
+    local root="$1" canon="$2" own="" d f n=0
+    case "$root" in "$canon"/*) own="|\\Q${root#"$canon"/}/\\E" ;; esac
+    # In a dep-info file a path is: type byte, u32 length, bytes. Type 1 is
+    # relative to the target dir. A build script's output there is legitimate,
+    # and an absolute path (include_str! by full name) is not relative at all.
+    # Cargo up to 1.99 keeps the records in <profile>/.fingerprint/<unit>/, a
+    # later one (seen: 1.101) in <profile>/build/<package>/<hash>/fingerprint/.
+    while IFS= read -r -d '' f; do
+        rm -rf -- "${f%/*}" && n=$((n + 1))
+    done < <(for d in "$canon"/{,*/}*/{.fingerprint,build/*/*/fingerprint}; do
+            [ ! -d "$d" ] || printf '%s\0' "$d"
+        done | LC_ALL=C xargs -0 grep -rlaPZ --include='dep-*' \
+            "\\x01[\\x00-\\xff]{2}\\x00\\x00(?!/|[A-Za-z]:|(?:[^\\x00]*/)?build/(?:[^/\\x00]+/){1,2}out/$own)[\\x20-\\x7e]+/" /dev/null 2>/dev/null)
+    [ "$n" -eq 0 ] || echo "shared-target: dropped $n unit(s) built from another checkout under $canon; cargo rebuilds them from this one (3116-qvyi)" >&2
 }
 
 shared_target_enter() { # ROOT ; exports CARGO_TARGET_DIR, takes the lock, touches on owner change
@@ -59,6 +82,10 @@ shared_target_enter() { # ROOT ; exports CARGO_TARGET_DIR, takes the lock, touch
     # exactly the other off paths above.
     if ! command -v flock >/dev/null 2>&1; then
         echo "shared-target: off (no flock on PATH to serialize the shared dir; this checkout keeps its own target/)" >&2; return 0
+    fi
+    # Without a grep that reads binary records, a foreign unit cannot be found.
+    if ! printf 'a\n' | grep -qP 'a(?!b)' 2>/dev/null; then
+        echo "shared-target: off (no grep -P on PATH to find units of nested checkouts; this checkout keeps its own target/)" >&2; return 0
     fi
     owner="$canon/.shared-target-owner"
     # NESTED ENTER (re-exec inside the toolbox, fixtures calling build.sh):
@@ -115,6 +142,7 @@ shared_target_enter() { # ROOT ; exports CARGO_TARGET_DIR, takes the lock, touch
         printf '%s %s\n' "$root" "$digest" > "$owner"
         echo "shared-target: owner changed (was: ${prev:-none}); tracked files of $root touched so cargo re-fingerprints from this checkout" >&2
     fi
+    shared_target_drop_foreign "$root" "$canon"
     export CARGO_TARGET_DIR="$canon"
     export TILLANDSIAS_SHARED_TARGET_HELD="$canon|$root|$$"
     echo "shared-target: on CARGO_TARGET_DIR=$canon (locked, owner $root)" >&2
