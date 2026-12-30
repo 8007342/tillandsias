@@ -51,6 +51,7 @@ pub fn descriptor() -> Value {
         "name": "image.generate",
         "description": format!(
             "Generate images locally on this computer (stable-diffusion.cpp; no hosted service, no cost). \
+             It needs a GPU and answers gpu_required at once without one. \
              Returns the saved PNG path under {FORGE_SCRATCH}/ and its metadata, never image bytes. \
              width/height/steps/seed/count are honoured exactly (sizes round to a multiple of 64, and the \
              result says so). Runs the biggest model already on this computer unless a tier is named. The first call may build the engine and \
@@ -649,6 +650,19 @@ fn available(tier: &TierRow, present: Option<&[String]>) -> bool {
 #[cfg(test)]
 pub static SEAM_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// 3097-amdi: `Err` on a host whose probe found no GPU that containers can use,
+/// before the consent question, the download and the engine build.
+fn host_can_render(envelope: &str) -> Result<(), String> {
+    if imagegen_tiers::envelope_facts(envelope).gpu_usable {
+        return Ok(());
+    }
+    Err(crate::gpu_fallback::gpu_required(
+        "image.generate",
+        "the hardware probe found no GPU that containers can use on this computer",
+        "Use a computer with a GPU.",
+    ))
+}
+
 /// The tool call. `progress` receives each event as it happens.
 pub fn call(
     project: &str,
@@ -667,6 +681,7 @@ pub fn call(
                 let env = crate::accel_probe::accel_envelope(&crate::accel_probe::load_or_probe(
                     crate::effective_inference_tier(),
                 ));
+                host_can_render(&env)?;
                 (
                     Arc::new(PodmanSdCli::for_this_host()),
                     imagegen_tiers::ceiling(&ladder, &env).tier.clone(),
@@ -1292,6 +1307,20 @@ impl Engine for PodmanSdCli {
 
 #[cfg(test)]
 mod tests {
+    /// 3097-amdi. Pre-fix: FAILS, every host was offered at least tier I0.
+    #[test]
+    fn a_host_without_a_usable_gpu_is_refused_before_anything_else() {
+        for env in [
+            "accel_gpu=none accel_ram_gb=64",
+            "accel_gpu=present-unusable accel_ram_gb=64",
+            "",
+        ] {
+            let e = super::host_can_render(env).unwrap_err();
+            assert!(e.starts_with("gpu_required:"), "{env}: {e}");
+        }
+        assert!(super::host_can_render("accel_gpu=usable accel_ram_gb=13").is_ok());
+    }
+
     /// 2767-ehtn: with no podman seam, the lane volume helpers refuse before
     /// spawning anything, so a fixed tillandsias-* name never reaches a real
     /// store; with the seam set they run as before (control).

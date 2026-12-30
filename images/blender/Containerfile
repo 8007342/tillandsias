@@ -7,9 +7,16 @@
 # render script needs no per-launch install (lenovinha 2026-12-21: a forge
 # repeated a 430 MB, two-minute `uv pip install bpy` on every launch).
 #
-# Headless: no display, no GPU passthrough. Cycles renders on the CPU and
-# EEVEE needs no window under bpy's background mode. The X/GL libraries below
-# are what the wheel's shared objects link against, measured with ldd.
+# Headless: no display. Cycles renders on the CPU. Workbench and EEVEE render
+# through Mesa's OpenGL: on the GPU where the host passes a WSL2 one in
+# (toolchain_exec.rs blender_gpu_args), else in software. With an NVIDIA card
+# passed in through CDI, Blender uses NVIDIA's own Vulkan driver and no Mesa. The
+# X/GL libraries below are what the wheel's shared objects link against (ldd).
+# Mesa comes from bookworm-backports: measured on memo 2026-12-27 (Radeon 780M,
+# WSL2), bookworm's 22.3.6 d3d12 driver fails Blender's OpenGL 4.3 context
+# (EGL_BAD_MATCH) and 25.0.7 gives 4.6. No Mesa Vulkan driver: Blender prefers
+# Vulkan, and under WSL2 that chose the software one over the GPU's OpenGL.
+# The version is not pinned, so the build log names the one installed.
 FROM docker.io/library/python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 
 LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
@@ -23,6 +30,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
          libx11-6 libxrender1 libxxf86vm1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6 \
          libgl1 libegl1 libgomp1 libxext6 libwayland-client0 libdecor-0-0 \
+    && echo 'deb http://deb.debian.org/debian bookworm-backports main' > /etc/apt/sources.list.d/backports.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t bookworm-backports \
+         libegl-mesa0 libglx-mesa0 libgl1-mesa-dri \
+    && dpkg-query -W -f 'blender-image-mesa: ${Package} ${Version}\n' \
+         libegl-mesa0 libglx-mesa0 libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -u 1000 -m -s /bin/bash forge
 

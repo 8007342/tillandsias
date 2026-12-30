@@ -220,7 +220,7 @@
     "lean": {
       "type": "local",
       "command": ["/usr/local/bin/lean-mcp"],
-      "enabled": true
+      "enabled": false
     }
   },
   "lsp": true

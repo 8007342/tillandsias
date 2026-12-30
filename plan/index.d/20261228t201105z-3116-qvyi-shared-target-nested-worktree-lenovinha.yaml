@@ -1,0 +1,43 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-worktree-under-the-shared-target-dir-makes-cargo-reuse-its-units
+    order: 3116-qvyi
+    title: "a worktree under the shared cargo target dir makes other worktrees' gates reuse its stale units"
+    status: ready
+    kind: bug
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [1807-shtg, 2162-bpqz, 1599-egzz, 3112-bldx]
+    unscoreable: false
+    verifiable_closure: "After a build in a worktree under <main checkout>/target, a gate in another worktree with a changed source of the same crate compiles that crate from its own bytes."
+    context: >-
+      Measured on lenovinha 2026-12-28 at 484ca449e, cargo 1.99.0. build.sh --check failed three times to compile
+      tillandsias-plan (tillandsias_msg::presence not found), a crate the branch did not touch, while the source
+      had the module. The linked unit, target/debug/.fingerprint/tillandsias-msg-750581e9ba19719d, dates from
+      2026-12-17, and its dep-info names work/wt-69kq/crates/tillandsias-msg/src/store.rs and so on. Cargo writes
+      a source under the target dir relative to that dir, so the unit's freshness is judged on wt-69kq's files from every
+      worktree, and neither the owner touch (shared-target.sh) nor the gate touch (build.sh) reaches them.
+      A unit built from a worktree outside the target dir records src/store.rs, relative to its package, and is rebuilt.
+      TILLANDSIAS_SHARED_TARGET=off made the same check pass. When the stale library still compiles, a gate would
+      pass on another checkout's old code; that case is reasoned, not observed.
+    exit_criteria:
+      - "A checkout under the canonical target dir does not build into the shared dir, or the entry refuses it by name."
+      - "Units already recorded with such paths are found and dropped, or rebuilt, before a gate trusts them."
+      - "A fixture with a nested scratch worktree is red on today's code."
+    events:
+      - {type: filed, ts: "2026-12-28T20:11:05Z", host: lenovinha, agent_id: linux-lenovinha-claude-20261228t201103z, summary: "Filed from the gate of 3112-bldx."}
+events:
+  - packet_id: blender-toolchain-gets-the-wsl-gpu
+    event:
+      type: note
+      ts: "2026-12-28T20:11:05Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t201103z
+      summary: |-
+        PR 2836 (head 484ca449e) takes over PR 2827, stacked on PR 2828; build.sh --check rc=0 with the shared target dir off.
+        The operator approved the merge after the full check and accepted counts.json "can" 0.89 to 0.891 (relayed by memo and macuahuitl-fedora).
+        Lean's tolerance rule for later changes of the Blender image (lean-forge, relayed by macuahuitl-fedora), old image against new:
+        integers and asserted facts identical; part_seen at most 0.01 apart; centres at most 1 px; friend gaps at most 2 px apart and never under 40 px;
+        masks at most 0.1 % of the pixels; one run on one computer per layout; need_gpu.py stays.

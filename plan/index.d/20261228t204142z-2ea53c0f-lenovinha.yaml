@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-blender-toolchain-session-gets-the-nvidia-gpu
+    field: status
+    value: implemented
+    ts: "2026-12-28T20:41:42Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261228t204141z
+
+events:
+  - packet_id: a-blender-toolchain-session-gets-the-nvidia-gpu
+    event:
+      type: progress
+      ts: "2026-12-28T20:41:42Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t204141z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: land:59d32425e
+  - packet_id: a-blender-toolchain-session-gets-the-nvidia-gpu
+    event:
+      type: note
+      ts: "2026-12-28T20:41:42Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20261228t204141z
+      summary: |-
+        PR 2828 landed; a session through a real lane launch is still to be run, once a release contains it

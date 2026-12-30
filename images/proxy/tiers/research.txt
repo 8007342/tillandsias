@@ -126,3 +126,38 @@ www.digitale-sammlungen.de
 .ca.archive.org
 aleph0.clarku.edu
 mathcs.clarku.edu
+
+# --- School handwriting, stroke order and app publishing (operator approval 2026-12-28, relayed for the escriba forge; read-only GET, exact hosts) ---
+# Dropped: www.kaggle.com (downloads need sign-in). Datasets are reputable
+# institutional hosts only.
+www.gov.uk
+assets.publishing.service.gov.uk
+eduscol.education.fr
+cache.media.eduscol.education.fr
+www.education.gouv.fr
+www.educacionfpydeportes.gob.es
+eng.mataurangamaori.tki.org.nz
+www.zaner-bloser.com
+www.lwtears.com
+primarium.info
+edsoo.ru
+resh.edu.ru
+nsportal.ru
+infourok.ru
+www.gov.il
+meyda.education.gov.il
+kotar.cet.ac.il
+users.cs.jmu.edu
+ncert.nic.in
+calligraphyqalam.com
+www.sakkal.com
+developer.apple.com
+www.apple.com
+escriba.tlatoani.net
+archive.ics.uci.edu
+zenodo.org
+www.nist.gov
+fki.tic.heia-fr.ch
+tc11.cvc.uab.es
+lipitk.sourceforge.net
+kanjivg.tagaini.net

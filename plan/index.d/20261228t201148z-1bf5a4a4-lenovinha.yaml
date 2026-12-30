@@ -1,0 +1,19 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: a-worktree-under-the-shared-target-dir-makes-cargo-reuse-its-units
+    event:
+      type: list-replace
+      ts: "2026-12-28T20:11:48Z"
+      agent_id: linux-lenovinha-claude-20261228t201147z
+      host: lenovinha
+      field: exit_criteria
+      items:
+        - "build.sh --check and --preflight refuse by name (refused:shared-target:nested-worktree:<path>) when any registered worktree of the repository lies under the shared target dir, with a remedy that deletes nothing."
+        - "Units already recorded with paths of a nested worktree are found and dropped, or rebuilt, before a gate trusts them; the gate prints how many (0 on a clean host)."
+        - "A fixture with a scratch repository, a shared target dir and a worktree under it runs in the gate, is red on trunk a7c2b3c78, and is green with a worktree outside the dir as control."
+      summary: |-
+        macuahuitl-fedora asked for criteria a gate can show; its host has worktrees under target/scratch too

@@ -1,0 +1,65 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: macos-release-job-compiles-zig-from-source
+    order: 3114-fhqp
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [release, ci, macos]
+    related: [3095-ce5n]
+    title: "The macOS release job spends 75 minutes compiling cmake and zig, because Homebrew has no Intel bottles for them"
+    context: |
+      Run 52190233690, job 161400362313 (v56.12.27.1, macos-15-intel) ran 00:30:56Z to 02:49:32Z. "Install guest cross-build
+      tools" took 4680 s. Its log shows brew building five formulae from source: cmake 00:33 to 01:04, zig 01:08 to 01:49.
+      The bundle build itself took 3320 s. ziglang.org publishes a prebuilt zig-x86_64-macos tarball with a sha256.
+    next_action: "Replace brew install zig in release.yml's macos-release job with a pinned zig tarball checked against a pinned sha256; use a version known to build the guest binaries."
+    exit_criteria:
+      - "the macos-release job installs zig from a pinned, sha256-checked download and never through brew"
+      - "a cut's guest cross-build tools step finishes in under 10 minutes on macos-15-intel"
+    unscoreable: "the timing is only observable in a release run on a hosted Intel Mac"
+    events:
+      - {type: filed, ts: "2026-12-28T06:04:23Z", host: tlatoanis-macbook-air, summary: "filed from the v56.12.27.1 smoke"}
+  - packet_id: project-answer-refuses-orientation-on-tillandsias
+    order: 3114-i2hm
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [forge, mcp, local-models]
+    related: [619-pfsj, 669-h987, 2685-jycj]
+    title: "project_answer refuses a plain orientation question on a Tillandsias checkout, and a small local model repeats the refusal"
+    context: |
+      v56.12.27.1 on tlatoanis-macbook-air: a Local Models forge asked "Give me a quick orientation of this project in three
+      short sentences..." called project_answer three times and answered "the query is not recognized by the local experts".
+      Two runs with a shorter prompt called project_type and project_metadata instead and did answer; the same three-sentence
+      prompt also got a good answer on a dev build on 2026-12-26, so it depends on the tool the model picks.
+      From reading project-info.sh (the tool's raw reply was not captured): a checkout with its own plan ledger takes the plan
+      lane, and an unsupported plan answer that is not synthesis-shaped is forwarded as is. The generic lane's overview answer
+      (type, name, README description) is never tried there.
+    next_action: "In project_answer's plan lane, when the plan engine is unsupported and the question is not synthesis-shaped, try the generic lane's cited answer before refusing."
+    exit_criteria:
+      - "on a Tillandsias-shaped fixture, project_answer to 'Give me a quick orientation of this project.' returns a cited overview, not unsupported"
+      - "a ledger question the plan engine can cite still gets the plan answer, and a synthesis question still refuses typed"
+    verifiable_closure: "litmus:generic-index-deterministic-subset"
+    events:
+      - {type: filed, ts: "2026-12-28T06:04:23Z", host: tlatoanis-macbook-air, summary: "filed from the v56.12.27.1 smoke"}
+status:
+  - packet_id: macos-release-builds-on-hosted-intel-mac
+    field: status
+    value: completed
+    ts: "2026-12-28T06:04:23Z"
+    host: tlatoanis-macbook-air
+
+events:
+  - packet_id: macos-release-builds-on-hosted-intel-mac
+    event:
+      type: completed
+      ts: "2026-12-28T06:04:23Z"
+      host: tlatoanis-macbook-air
+      summary: |-
+        Landed in PR #2815. Run 52190233690 built and published the v56.12.27.1 macOS assets on macos-15-intel, and that
+        tray passed the in-place smoke on an Apple Silicon Mac (refs/attest/smoke/darwin/68b1c91fd, pass).
+        Report: plan/issues/smoke-e2e-findings-v56.12.27.1-2026-12-28-macos-tlatoanis-macbook-air.md

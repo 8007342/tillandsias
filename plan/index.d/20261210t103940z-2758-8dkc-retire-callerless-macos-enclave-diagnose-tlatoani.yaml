@@ -9,14 +9,17 @@ packets:
     capability_tags: [shell-to-lua, macos, debt]
     estimated_hours: 0.5
     observed_by: tlatoanis-macbook-air
-    verifiable_closure: "test ! -e scripts/diagnose-macos-enclave.sh"
+    verifiable_closure: "test ! -e scripts/diagnose-macos-enclave.sh && test ! -e scripts/diagnose-macos-provision.sh"
     unscoreable: |
       a deletion: no litmus can pin the absence of a caller-less script beyond the verifiable_closure file test
     title: |
-      Retire the caller-less scripts/diagnose-macos-enclave.sh
+      Retire the caller-less scripts/diagnose-macos-enclave.sh and diagnose-macos-provision.sh
     context: |
       Shell-to-Lua census row (vm-guest, 146 lines). The script has no executing caller: no build.sh step, litmus, fixture, skill or Rust reference; only a path-case comment in promote-stable.sh and an unread inputs: entry in test-promote-stable-evidence-gate.lua, both dropped here. It predates the tray's own --provision / --diagnose / --status-once surfaces, which the smoke skills drive instead, and it polls a log file once a second for up to 120 s, which the no-polling rule forbids. Retired under the caller-less rule (precedent 91474682a, diagnose-proxy.sh) rather than ported.
     exit_criteria:
       - the script deleted
       - no tracked reader outside plan prose names its path
-      - diagnose-macos-provision.sh is kept: fixtures pin it as a shipped diagnostic (litmus:shipped-diagnostic-tool-dispatch), so it needs a port, not a retirement
+      - diagnose-macos-provision.sh retired too (macuahuitl ruling 2026-12-10: caller-less, unshipped, and it deleted rootfs.img itself)
+      - the three fixtures that pinned it keep their population: the no-brew and does-not-source-the-lib properties now cover the shipped installers (install.sh, install-macos.sh, uninstall.sh, verify.sh), and the inline jq dispatch arms pin tray-diagnose.sh
+      - test-portability-idioms' same-line fallback control moved to claim-ledger-node.sh:168, with an arm proving the chain is still on that line
+      - scripts/build-macos-dmg.sh allowlisted as bootstrap shell: the macOS release job has no plan binary

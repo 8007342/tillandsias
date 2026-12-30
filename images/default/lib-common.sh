@@ -5238,7 +5238,11 @@ seed_agy_workspace_trust() {
 # without INDEX.md present.
 populate_hot_paths() {
     if [ -d /opt/cheatsheets-image ] && [ -d /opt/cheatsheets ]; then
-        if cp -a /opt/cheatsheets-image/. /opt/cheatsheets/ 2>/tmp/tillandsias-hot-paths-cp.err; then
+        # Order 1747-we43: copy the entries, not `.`. `cp -a src/. dst/` also
+        # sets times on dst itself, a tmpfs root the forge uid does not own,
+        # so it exited 1 on every launch (EPERM) after copying everything.
+        if find /opt/cheatsheets-image -mindepth 1 -maxdepth 1 \
+            -exec cp -a -t /opt/cheatsheets/ {} + 2>/tmp/tillandsias-hot-paths-cp.err; then
             if [ -f /opt/cheatsheets/INDEX.md ]; then
                 trace_lifecycle "hot-paths" "cheatsheets copied to tmpfs (/opt/cheatsheets)"
             else
@@ -5922,6 +5926,16 @@ inject_startup_context() {
         _inference_count=0
         _inference_status="NOT-READY (probe-helper-missing: ${_inference_state_lib} not present in this image)"
     fi
+    # Order 1747-we43: launch steps that logged FAILED, so a failure is not
+    # known only to whoever opens /tmp/forge-lifecycle.log by hand.
+    local _launch_failures="launch_failures=helper-missing"
+    local _launch_failures_lib="${BASH_SOURCE[0]%/*}/lib-launch-failures.sh"
+    if [[ -r "$_launch_failures_lib" ]]; then
+        # shellcheck source=lib-launch-failures.sh
+        source "$_launch_failures_lib"
+        tillandsias_launch_failures /tmp/forge-lifecycle.log
+        _launch_failures="$TILLANDSIAS_LAUNCH_FAILURES"
+    fi
     # Order 965-hz3f: the model warm-up verdict, written to tmpfs by
     # warm_tier_model_fail_soft during the lifecycle lane. Absent means the
     # lane has not reached the warm step yet — reported as `pending` rather
@@ -6227,6 +6241,7 @@ inject_startup_context() {
         _inference_status="${_inference_status:-}" \
         _inference_warm="${_inference_warm:-}" \
         _lane_state="${_lane_state:-}" \
+        _launch_failures="${_launch_failures:-}" \
         _ledger_lag_h="${_ledger_lag_h:-}" \
         _ledger_newest="${_ledger_newest:-}" \
         _model_warm_line="${_model_warm_line:-}" \

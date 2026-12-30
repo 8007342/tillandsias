@@ -16,6 +16,9 @@
 
 ## Infrastructure (all transparent — zero configuration needed)
 
+- **Launch failures** — machine-readable (order 1747-we43, branch on this): `${_launch_failures}`
+  - Each name is a launch step that logged `FAILED` in `/tmp/forge-lifecycle.log` before this file was written; read that log's `[lifecycle] <step> | FAILED:` line for the cause. `none` means no step failed; `unreadable` means the log was missing, which is not a clean launch.
+
 - **Git**: push/fetch route through the enclave git mirror; GitHub token is handled automatically.
   - ${_push_line}${_push_branch_line:+
   - ${_push_branch_line}}

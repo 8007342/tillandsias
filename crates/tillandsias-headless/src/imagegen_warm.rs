@@ -380,13 +380,12 @@ fn start(
     {
         use crate::gpu_fallback as gf;
         let cause = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        gf::notice(
-            "the image engine",
-            &cause,
-            "retrying without the NVIDIA card",
-        );
         stop(&name);
-        out = run(&gf::without_cdi(&a, gf::engine_second_device()))?;
+        let Some(second) = gf::engine_second_device() else {
+            return Err(gf::engine_no_second_gpu(&cause));
+        };
+        gf::notice("the image engine", &cause, "retrying on the other GPU");
+        out = run(&gf::without_cdi(&a, Some(second)))?;
         if !out.status.success() {
             return Err(gf::both(
                 format!(
@@ -412,6 +411,16 @@ fn start(
             let backend = crate::imagegen_placement::placement_from_log(&text)
                 .backend_label()
                 .to_string();
+            // 3097-amdi: a GPU that did not take the model is known here,
+            // before the first image.
+            if backend == "cpu" {
+                stop(&name);
+                return Err(crate::gpu_fallback::gpu_required(
+                    "the image engine",
+                    "the GPU of this host did not take the model",
+                    "Check the GPU driver, or use another computer with a GPU.",
+                ));
+            }
             return Ok(Started {
                 name,
                 log,
