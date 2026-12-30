@@ -2,7 +2,8 @@
 
 - classification: research (feasibility and proposed design)
 - filed: 2026-12-29 (linux/macuahuitl, coordinator), order 3119-xdrv
-- status: PROPOSAL, for discussion with the operator. Nothing is implemented.
+- status: direction given by the operator 2026-12-29 (input read-only, output writable);
+  design continues in `openspec/changes/project-exchange-folder/`
 - labels: **M** = measured, **D** = documented, **I** = inferred
 - first customer: EXPLāiN, whose frames and scenes do not go in Git
 
@@ -23,8 +24,9 @@ Measured on macuahuitl, podman 6.2.1 rootless, with the forge's own options
 - **M** Remounting read-only AFTER attaching does not reach the container: a write
   still succeeded. Preparing a read-only mount first and attaching that one works;
   container root was refused.
-- **M** The forge user (uid 1000) can read the user's files and cannot write them.
-  They appear owned by container root.
+- **M, CORRECTED** The forge user IS the host user, because forges start with
+  `--userns=keep-id`. A folder attached writable is writable by the forge. The first
+  version of this note said the opposite; that test had left the option out.
 - **M** Detaching a folder that is in use fails with "target is busy".
 - **I** The mounts live in podman's namespace, so a reboot drops them. The tray
   must attach them again at start.
@@ -56,10 +58,9 @@ Measured on macuahuitl, podman 6.2.1 rootless, with the forge's own options
 1. **One `/exchange` per project,** always present, empty until the user picks. Not
    one folder shared by all forges: that would let any project read or damage
    another's work. The user may pick the same folder for two projects.
-2. **Read-only inside the forge.** Agents save through a tool
-   (`exchange.put` / `exchange.get`), carried out by the host side, which owns the
-   files. This follows from the ownership result above and protects the drive from a
-   stray delete.
+2. **Input read-only, output writable** (operator, 2026-12-29). Output is a local
+   folder that starts empty; the tray copies finished results on to the drive, so a
+   stray delete in a forge cannot reach it.
 3. **Named by content.** Files live under `objects/<sha256>`; Git keeps a manifest
    with id, hash, size, type and recipe. A put is complete only after the copy has
    been read back and hashed, then renamed into place. A separate `inbox/` holds
@@ -100,6 +101,6 @@ mount and forbids folders under the user's home. This needs a fifth, named one.
 ## Order of work, if approved
 
 1. Spec change and the tray picker on Linux, attached read-only.
-2. `exchange.put` / `exchange.get` and the manifest.
+2. Collecting results from the output folder, and the manifest.
 3. The same mount in the studio and Blender containers.
 4. Probes on a Mac and a Windows host before promising either.
