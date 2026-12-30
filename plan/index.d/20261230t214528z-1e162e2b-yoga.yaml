@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: shell-test-fixtures-are-ported-to-lua-in-waves-sized-by-the-pilot
+    field: status
+    value: completed
+    ts: "2026-12-30T21:45:28Z"
+    host: yoga
+
+events:
+  - packet_id: shell-test-fixtures-are-ported-to-lua-in-waves-sized-by-the-pilot
+    event:
+      type: completed
+      ts: "2026-12-30T21:45:28Z"
+      host: yoga
+      summary: |-
+        status 'completed' with evidence_refs: Closed as coordinator-approved (macuahuitl-fedora, 2026-12-30) under the restated criterion. scripts/test-*.sh and helpers went from 543 files, 93929 lines (6c4679d76) to 11 files, 2571 lines; all bash under scripts/ from 176599 to 48157. My earlier note on this row gave 94472 and 2582 for the test lines; these are the corrected counts. The five top-level fixtures left, with sources. Stay shell, coordinator ruling 2026-12-09, 2717-7v6d and scripts/portability/bootstrap-shell-allowlist.txt - test-gate-stamp-memoization, test-pending-capability-row-does-not-wedge, test-nix-cache-service. Deferred to the Rust/Go phase, coordinator 2026-11-25, fragment 20261125t111648z-3120575c-yolanda, now row 3117-abkm - test-wsl-builder-kill-reaches-guest. Not scheduled, module-bound list 2026-12-01, needs a Mac, now row 3117-ijm6 - test-macos-vsock-inference-closure. The pilot note was never written, so its target is void.
