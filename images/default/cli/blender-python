@@ -20,6 +20,7 @@
 --   TILLANDSIAS_GPU_NEED_MIB=N   the graphics memory it needs (default 6144, at
 --                                most half of a small card)
 -- Exit 75 means "not now": too little graphics memory is free. Retry later.
+-- Exit 71 means the graphics driver is damaged: the computer needs a restart.
 -- `blender-python a.py | blender-python b.py` needs TILLANDSIAS_GPU=0 on one
 -- side, or b waits for a's turn while a waits for b to read.
 --

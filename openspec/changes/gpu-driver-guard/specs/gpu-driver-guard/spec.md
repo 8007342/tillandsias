@@ -38,7 +38,7 @@ unloaded. A host that cannot measure SHALL let the render start.
 
 ### Requirement: No GPU job starts on a damaged driver
 When this boot's kernel log holds the NVIDIA mapping failure, when `nvidia-smi`
-cannot be killed, or when a GPU container cannot be stopped, the host SHALL
+cannot be killed, or when a GPU container's process survives being killed, the host SHALL
 start no new GPU job, SHALL give the reason as `gpu_driver_fault`, and SHALL
 show it in `gpu.status` as `driver_fault`. On the log line, the Linux tray SHALL
 warn the operator on the desktop, once, to save and restart.
@@ -48,8 +48,12 @@ warn the operator on the desktop, once, to save and restart.
 - **THEN** the operator is warned, and jobs that were waiting do not start
 
 #### Scenario: A Blender session after the fault
-- **WHEN** a forge runs `blender-python`
-- **THEN** it runs without the card and says why
+- **WHEN** a forge runs `blender-python` without declining the card
+- **THEN** no program starts, and it exits 71 with the reason and the way to run without the card
+
+#### Scenario: Podman is only slow
+- **WHEN** podman does not confirm in time that a container is gone, and its process has ended
+- **THEN** no fault is recorded
 
 ### Requirement: Questions to the driver are bounded
 Every `nvidia-smi` the host program runs SHALL have a time limit. While one

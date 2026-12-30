@@ -16,9 +16,11 @@ fault is shared the same way, as a note that ends with the boot.
 and runs the script in a CPU-only environment. A refusal for memory must be
 retried, not answered with a different renderer.
 
-**A damaged driver means no card, not no Blender.** The session runs without the
-device and says so, as it already does when podman cannot attach the card.
-Image and studio jobs, which cannot run without it, are refused.
+**A damaged driver refuses the session.** A session that did not set
+`TILLANDSIAS_GPU=0` has asked for the card, and a slow render on the processor is
+not what it asked for. It exits 71, not 75, because only a restart helps. Image
+and studio jobs are refused too. (Changed in review by lenovinha: the first
+version ran the session without the card.)
 
 **6 GiB by default, at most half the card.** Three renders in 3.4 GB hung the
 driver. 6 GiB is a chosen margin, not a measured limit; a script that knows
@@ -38,4 +40,6 @@ that hangs never ends its turn.
 
 **The turn ends when the container does.** Ending podman's client does not end
 a render that hangs in the driver. If the container cannot be removed, that is
-remembered as a fault, so the next job does not start on the same card.
+remembered as a fault, so the next job does not start on the same card. The
+proof is the container's own process, still alive after SIGKILL. Podman being
+slow is not proof: it would stop all GPU work until a restart for nothing.

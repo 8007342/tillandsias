@@ -882,13 +882,28 @@ fn gpu_memory_short(need: u64, free: u64) -> Refused {
     }
 }
 
+/// EX_OSERR: the computer needs a restart; trying again does not help. Not 69,
+/// for the reason above.
+const DRIVER_FAULT: i32 = 71;
+
+/// A session that did not decline the card has asked for it, so it is refused
+/// rather than run slowly on the processor.
+fn gpu_faulty(why: &str) -> Refused {
+    Refused {
+        code: DRIVER_FAULT,
+        why: format!(
+            "{why} This session was not started, and retrying does not help. \
+             A script that needs no GPU runs with TILLANDSIAS_GPU=0."
+        ),
+    }
+}
+
 /// Take the card for one blender session: wait for the turn, then make room.
-/// `Ok(None)` is a session that runs without the card, its caller told why.
 /// `talk` sends the caller a message and answers whether it is still there.
 fn gpu_for_blender(
     asked: Option<u64>,
     talk: &mut dyn FnMut(Option<&str>) -> bool,
-) -> Result<Option<crate::gpu_queue::GpuTurn>, Refused> {
+) -> Result<crate::gpu_queue::GpuTurn, Refused> {
     use crate::gpu_queue::{NoTurn, arbiter, wait_for_gpu_while};
     let arbiter = arbiter();
     let need = arbiter.render_need(asked);
@@ -904,26 +919,27 @@ fn gpu_for_blender(
     let turn = match turn {
         Ok(t) => t,
         Err(NoTurn::GaveUp) => return Err(Refused::cancelled()),
-        Err(NoTurn::Fault(why)) => {
-            talk(Some(&format!(
-                "[tillandsias] {why} This session runs without the graphics card."
-            )));
-            return Ok(None);
-        }
+        Err(NoTurn::Fault(why)) => return Err(gpu_faulty(&why)),
     };
     crate::imagegen_warm::release("a Blender session takes the GPU");
     let evicted = arbiter
         .admit_render(need)
         .map_err(|free| gpu_memory_short(need, free))?;
+    // Measuring asks the driver. One that hung just then gave no figure, which
+    // reads like a host that cannot measure; it is not one to render on.
+    if let Some(why) = crate::nvidia::fault() {
+        return Err(gpu_faulty(&why));
+    }
     if !talk(gpu_room_notice(&evicted).as_deref()) {
         return Err(Refused::cancelled());
     }
-    Ok(Some(turn))
+    Ok(turn)
 }
 
 /// The session is over, but is its container? Killing podman's client does not
 /// end a render that hangs inside the driver. The next job must not get the
 /// card then, so that is remembered as a driver fault before the turn ends.
+/// Only a process still alive after SIGKILL proves it: podman may just be slow.
 fn settle_gpu_container(name: &str) {
     let podman = |args: &[&str], secs| {
         crate::podman_command()
@@ -936,14 +952,33 @@ fn settle_gpu_container(name: &str) {
     if gone() {
         return;
     }
+    let main = podman(&["inspect", "--format", "{{.State.Pid}}", name], 10)
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .filter(|pid: &u32| *pid > 0)
+        .and_then(|pid| Some((pid, process_start(pid)?)));
     let _ = podman(&["rm", "--force", "--time", "5", name], 30);
-    if !gone() {
+    if gone() {
+        return;
+    }
+    if main.is_some_and(|(pid, start)| process_start(pid) == Some(start)) {
         crate::nvidia::remember(&format!(
             "gpu_driver_fault: {name} still holds the graphics card and cannot be stopped. \
              Save your work and restart the computer soon: the screen may freeze."
         ));
         tracing::error!(container = %name, "a GPU container cannot be stopped; no GPU job starts now");
+    } else {
+        tracing::warn!(container = %name, "podman did not confirm that a GPU container is gone; its process is");
     }
+}
+
+/// When a process started, in clock ticks since boot; with its id, that names
+/// one process even after the id is used again. `None` when it is gone.
+fn process_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name, in parentheses, may hold spaces; field 22 is 20th after it.
+    let after = &stat[stat.rfind(')')? + 1..];
+    after.split_whitespace().nth(19)?.parse().ok()
 }
 
 /// Podman options go before the image, never after it.
@@ -1611,9 +1646,7 @@ pub(crate) fn serve_exec(
     let before = (takes_gpu && (has_cdi || !wsl.is_empty())).then(|| {
         let (args, turn) = (&args, &turn);
         move |talk: &mut dyn FnMut(Option<&str>) -> bool| {
-            let Some(t) = gpu_for_blender(req.gpu_need, talk)? else {
-                return Ok(());
-            };
+            let t = gpu_for_blender(req.gpu_need, talk)?;
             let image = image_tag("blender");
             let (gpu, notice) = blender_gpu(wsl, has_cdi, || try_nvidia(&image));
             if !talk(notice.as_deref()) {
@@ -2811,6 +2844,28 @@ mod tests {
         let why = seen.iter().find_map(|v| v["notice"].as_str()).unwrap();
         assert!(why.starts_with("runtime_busy: ") && why.contains("3.0 GiB is free"));
         assert!(!seen.iter().any(|v| v["out"].is_string()), "{seen:?}");
+    }
+
+    /// Told to restart, not to retry, and never 69 (a silent CPU render).
+    #[test]
+    fn a_damaged_driver_refuses_the_session_and_names_the_way_out() {
+        let r = gpu_faulty("gpu_driver_fault: x.");
+        assert_eq!(r.code, 71);
+        assert!(r.why.starts_with("gpu_driver_fault: x. "));
+        assert!(r.why.contains("not started") && r.why.contains("TILLANDSIAS_GPU=0"));
+    }
+
+    #[test]
+    fn a_process_is_known_by_its_start_until_it_is_gone() {
+        let mut c = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let first = process_start(c.id());
+        assert!(first.is_some() && first == process_start(c.id()));
+        c.kill().unwrap();
+        c.wait().unwrap();
+        assert_ne!(process_start(c.id()), first);
     }
 
     /// Ctrl-C, a forwarded signal and a closed connection all end the wait.
