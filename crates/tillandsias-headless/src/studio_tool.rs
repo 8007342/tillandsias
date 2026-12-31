@@ -1629,7 +1629,7 @@ pub fn call(
     // D3: one GPU queue per host; the turn covers the prompts, then /free.
     let turn = gpu_queue::wait_for_gpu(Some(need), &mut |position| {
         progress(Progress::Queued { position })
-    });
+    })?;
     stages.mark("gpu_wait");
     // 1971-3erz: a studio job takes the device; the resident image engine yields.
     #[cfg(feature = "host-services")]

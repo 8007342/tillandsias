@@ -130,6 +130,29 @@ fn try_lock(_file: &File, _mode: LockMode) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Take the exclusive lock for `resource` if nobody has it: `Ok(None)` when
+/// another holder does. For a caller with its own way of waiting.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) fn try_acquire(resource: &str) -> Result<Option<ResourceLockGuard>, String> {
+    let path = lock_path(resource);
+    let file = fs::create_dir_all(lock_dir())
+        .and_then(|()| {
+            fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+        })
+        .map_err(|e| format!("resource-lock: {}: {e}", path.display()))?;
+    Ok(try_lock(&file, LockMode::Exclusive)?.then_some(ResourceLockGuard { _file: file }))
+}
+
+/// A note every tillandsias process of this user can read until a restart.
+#[cfg_attr(not(feature = "host-services"), allow(dead_code))]
+pub(crate) fn note_path(name: &str) -> PathBuf {
+    lock_dir().join(name)
+}
+
 /// Acquire the exclusive advisory lock for `resource`, waiting up to
 /// `timeout` on contention. Returns a guard that releases on drop.
 ///

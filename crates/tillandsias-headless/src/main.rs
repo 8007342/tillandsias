@@ -195,6 +195,8 @@ mod oom_posture;
 // 2067-dwqd: the tray names a container held at its memory.high.
 #[cfg(target_os = "linux")]
 mod memory_stall_watch;
+// @trace spec:gpu-driver-guard: every question to the NVIDIA driver, bounded.
+mod nvidia;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
 // 2699-thhe A4: the curated metrics socket and its one digest writer.
@@ -8037,13 +8039,7 @@ fn detect_inference_tier() -> &'static str {
     // The other arm was always honest — it runs nvidia-smi and rocminfo and
     // falls back to a MEASURED floor. This makes the whole function that shape.
     {
-        let nvidia = std::process::Command::new("nvidia-smi")
-            .arg("-L")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
-            .unwrap_or(false);
+        let nvidia = nvidia::smi(&["-L"]).is_some_and(|o| !o.trim().is_empty());
         if nvidia {
             return "gpu-cuda";
         }
@@ -8369,12 +8365,7 @@ fn wsl2_vulkan_opt_in_tier(
 /// host so the launch arguments can pin one runner deterministically.
 // @trace spec:inference-engine-slots
 fn detected_cuda_major() -> Option<u32> {
-    std::process::Command::new("nvidia-smi")
-        .arg("-q")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| engine_slots::parse_cuda_major(&String::from_utf8_lossy(&output.stdout)))
+    nvidia::smi(&["-q"]).and_then(|out| engine_slots::parse_cuda_major(&out))
 }
 
 /// Order 392: can rootless podman actually deliver the NVIDIA GPU to a

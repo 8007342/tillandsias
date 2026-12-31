@@ -3673,13 +3673,8 @@ pub fn memory_model_from_dxgi(
 /// `nvidia-smi --query-gpu=memory.total` (MiB), or `None`.
 #[cfg(target_os = "linux")]
 fn nvidia_memory_total_bytes() -> Option<u64> {
-    let out = Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    parse_nvidia_memory_total_mib(&String::from_utf8_lossy(&out.stdout))
-        .map(|mib| mib * 1024 * 1024)
+    let out = crate::nvidia::smi(&["--query-gpu=memory.total", "--format=csv,noheader,nounits"])?;
+    parse_nvidia_memory_total_mib(&out).map(|mib| mib * 1024 * 1024)
 }
 
 /// The first line of `nvidia-smi --query-gpu=memory.total
@@ -3817,12 +3812,8 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
 
     #[cfg(target_os = "linux")]
     {
-        let nvidia_present = Command::new("nvidia-smi")
-            .arg("-L")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        let nvidia_present = crate::nvidia::smi(&["-L"])
+            .map(|o| o.trim().to_string())
             .filter(|s| !s.is_empty());
 
         if let Some(nvidia_output) = nvidia_present {

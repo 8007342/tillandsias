@@ -352,12 +352,7 @@ fn report_of(
 pub(crate) fn read_measurement(tier: &str) -> Result<(Measurement, Option<String>), i32> {
     let doc = crate::accel_probe::load_or_probe(tier);
     let meminfo = read_meminfo_text();
-    let nvidia = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let nvidia = crate::nvidia::smi(&["--query-gpu=memory.free", "--format=csv,noheader,nounits"]);
     // 2977-45dt: the host port, else inside the inference container.
     let health = match crate::lemonade_host::lemonade_call(
         "GET",

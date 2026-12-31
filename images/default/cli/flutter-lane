@@ -200,6 +200,14 @@ def run(argv):
     if "memory_mib" not in params and "memory_class" not in params \
             and ceiling.isdigit() and int(ceiling) > 0:
         params["memory_mib"] = int(ceiling)
+    # A blender session takes the graphics card, one job at a time, unless it
+    # says it needs none; it may say how much memory it will use.
+    if TOOLCHAIN == "blender":
+        if os.environ.get("TILLANDSIAS_GPU") == "0":
+            params["gpu"] = False
+        need = os.environ.get("TILLANDSIAS_GPU_NEED_MIB", "")
+        if need.isdigit() and int(need) > 0:
+            params["gpu_need_mib"] = int(need)
     s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tillandsias/exec", "params": params}) + "\n").encode())
 
     buf = b""
