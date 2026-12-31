@@ -67,13 +67,18 @@ A forge SHALL NOT receive a storage key or a machine credential, in its files, e
 
 ### Requirement: Eviction honours both pin lists and defaults to a dry run
 
-`r2.evict` SHALL delete nothing unless it names a recent dry run, and then only what that dry run listed. It SHALL skip every object in the ledger's pins or in `state/pins.json`, and SHALL do nothing at all when that file is missing, unreadable, of another version, incomplete, older than the approvals it must cover, or holds a sha256 that does not match. The `r2.*` tools SHALL refuse to write or delete under `state/`.
+`r2.evict` SHALL delete nothing unless it names a recent dry run, and then only what that dry run listed. It SHALL skip every object in the ledger's pins or in `state/pins.json`, and SHALL do nothing at all when that file is missing, unreadable, of another version, incomplete, or holds a sha256 that does not match. It SHALL take the highest `pins_seq` in `state/operator-notes.jsonl`, counting a line without the field as none, and SHALL do nothing at all when that file is missing or unreadable or when `state/pins.json` has a lower `seq`. The `r2.*` tools SHALL refuse to write or delete under `state/`.
 
 @trace spec:r2-storage, order:3122-u8ks
 
 #### Scenario: An approval is newer than the pin file
 
-- **WHEN** the approvals need pin file number 8 and `state/pins.json` is number 7
+- **WHEN** a line of `state/operator-notes.jsonl` has `pins_seq` 8 and `state/pins.json` has `seq` 7
+- **THEN** eviction deletes nothing and says why
+
+#### Scenario: The notes file cannot be read
+
+- **WHEN** `state/operator-notes.jsonl` is missing or holds a line that is not JSON
 - **THEN** eviction deletes nothing and says why
 
 #### Scenario: A clip is approved after the dry run

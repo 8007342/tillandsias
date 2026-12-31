@@ -1,6 +1,8 @@
 # Proposal — r2-storage-tools
 
-Status: **design only. Not approved, and nothing is built.** No token, bucket, Worker or deploy was made for this change.
+Status, 2026-12-31: **the operator asked for it to be built** (relayed by the coordinator), starting with the simple way: one of our computers holds the key. The gateway described below is the later step.
+
+Not approved yet, so not done: making a token, a bucket or a Worker, the extra read permission, and deleting files automatically. Until then the tools say what is missing and store nothing.
 
 @trace order:3122-u8ks
 
@@ -28,8 +30,10 @@ Status: **design only. Not approved, and nothing is built.** No token, bucket, W
 ## What changes
 
 - A new tool family `r2.*` on the lane's MCP socket: `usage`, `list`, `get`, `put`, `pin`, `unpin`, `evict`, `delete`. Files go by path.
-- One gateway Worker with a Durable Object that holds the ledger: reservations, use, pins, computers and their projects.
-- One credential per computer, kept in its vault, which can be withdrawn alone.
+- First step: one computer (macuahuitl) holds the storage key in its vault and the ledger in its state folder. Films are made on that computer only.
+- Later step, when a second computer uploads: one gateway Worker with a Durable Object that holds the ledger, and one credential per computer that can be withdrawn alone.
+- Both sit behind the same `Store`, so agents see no difference.
+- Metering, waiting, repeating and the refusal shape come from the shared gate (3124-ys7n).
 - An eviction policy per project, in Git.
 - The `cloudflare.*` family does not change. It stays GET-only.
 

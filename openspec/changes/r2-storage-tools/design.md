@@ -1,6 +1,10 @@
 # Design — r2-storage-tools
 
-Not approved. Read "In plain words" in [proposal.md](proposal.md) first. The request comes from a private project (2026-12-31); its file names and content stay there.
+**Decided 2026-12-31** (the operator, relayed by the coordinator): build it; start with way B of section 2 on macuahuitl, behind the `Store`; way A follows when a second computer uploads. Old forges must keep working with a new host and new forges with an old one, and no forge is told to relaunch.
+
+**Still open:** section 12, questions 2, 4 and 6. Nothing is made at Cloudflare and nothing is deleted before they are answered.
+
+Read "In plain words" in [proposal.md](proposal.md) first. The request comes from a private project (2026-12-31); its file names and content stay there.
 
 ## 1. Figures, read on Cloudflare's pages on 2026-12-31
 
@@ -41,9 +45,15 @@ The R2 page does not say "per account" in words. This design assumes it, as the 
 | Losing the ledger | Uploads stop. It is rebuilt by listing the bucket; `r2.pin` pins are lost, so eviction stays off until the operator says otherwise | Same |
 | A stolen computer | Withdraw its token; the key was never there | Replace the storage key |
 
-**Recommendation.** If more than one computer will upload, choose A. If only one will, for some months, start with B: it is smaller, and the operator does not need to trust something they do not yet understand. The tools, the refusals, the policy file and the ledger rules are the same in both. The host code asks a `Store`, which is either the gateway or the local one, so B can become A without a change for agents.
+**Chosen: B first, A later.** One computer uploads today. B is smaller, and nothing runs at Cloudflare. The tools, the refusals, the policy file and the ledger rules are the same in both. The host code asks a `Store`, which is either the gateway or the local one, so B can become A without a change for agents.
 
-The rest describes A. In B, the same ledger is a SQLite file on the one host.
+Sections 3 to 8 describe A. In B:
+
+- the ledger is one file in the host's state folder, changed under the same lock as the call counts, written whole and renamed into place. If it is lost, uploads stop until the bucket has been listed again;
+- the host signs requests to R2's S3 address itself, with a key that can read and write objects in the named buckets only;
+- the key is read from the vault for each call and never leaves the host process;
+- a computer without the key answers that storage is not set up there, and says which one has it when it knows;
+- files up to 95 MB too, so that moving to A changes nothing for agents.
 
 ## 3. Shape
 
@@ -113,12 +123,12 @@ This needs one more read permission on the sign-in: **Account Analytics: Read**.
 
 **Two pin lists, both honoured.** `state/pins.json` is written by the project's own web dashboard and holds what the operator approved or has an open note on. The pins from `r2.pin` are in the ledger. The gateway refuses `put`, `delete` and `evict` under `state/`. `r2.unpin` removes only a ledger pin, so an agent cannot unpin what the operator approved.
 
-**Eviction does nothing at all when `state/pins.json`** is missing, unreadable, not version 1, not `complete: true`, or when a pinned key's sha256 differs from the stored object's.
+**Eviction does nothing at all when `state/operator-notes.jsonl`** is missing or has a line that is not JSON, **or when `state/pins.json`** is missing, unreadable, not version 1, not `complete: true`, or when a pinned key's sha256 differs from the stored object's.
 
 **The gap: a new approval that is missing from an old, still valid file.** Proposed rules for the dashboard and the gateway:
 
 1. *Pin first, approve second.* The dashboard writes `pins.json` with the new pin. Only when that worked does it save the approval. If the write fails, the operator sees "not approved, try again". Removing goes the other way: save the removal, then drop the pin. A failure at any point leaves one pin too many, never one too few.
-2. *Numbered.* `pins.json` gets a `seq` that rises by one on each write. The approvals file records the `seq` it needs, as `pins_seq`. Eviction does nothing when `pins.json` has a lower `seq`. This catches a dashboard that breaks rule 1.
+2. *Numbered.* `pins.json` gets a `seq` that rises by one on each write. The approvals are in `state/operator-notes.jsonl`; each of its note lines carries `pins_seq`, the `seq` it needs, or 0 when it needs none. Other lines have no such field and are passed over. Eviction takes the highest `pins_seq` in the file and does nothing when `pins.json` has a lower `seq`, or when the notes file is missing or unreadable. This catches a dashboard that breaks rule 1. The first dashboard already follows both rules.
 3. *No lost update.* The dashboard writes `pins.json` only if it is still the version it read (`If-Match`), so two open tabs do not drop each other's pin.
 4. *Mark, wait, look again.* Eviction marks its candidates, and deletes at the earliest 24 hours later, after reading `pins.json` again. A clip approved in between is saved.
 
@@ -164,18 +174,18 @@ The same shape as `host-resource-quotas`:
 | A missing permission is named, never a zero | Same: `unknown`, and which permission is missing |
 | No token in a result, log or error; Cloudflare's text is never quoted | Same, for the service token too |
 
-## 11. Slices, once approved
+## 11. Slices
 
-1. Measure the four unknowns of section 1 on a test bucket. *Needs the operator's approval: it creates things at Cloudflare.*
-2. The ledger rules as pure code with tests: two reservations at once, unknown use, settling.
-3. The host tools against a local fake: `usage`, `list`, `get`, `put`.
-4. The gateway, deployed by the existing Worker deploy tool.
-5. Pins, then eviction as a dry run only.
-6. Real eviction, after the operator has read a dry run.
+1. The shared gate: count, share, wait, repeat, one refusal (3124-ys7n).
+2. The ledger rules and the tools `usage`, `list`, `get`, `put`, `pin`, `unpin`, `delete` on the one-host `Store`, tested against a local stand-in (3124-twya).
+3. Eviction as a dry run only, reading both state files.
+4. Measure the unknowns of section 1 on a test bucket. *Needs question 6.*
+5. Real eviction. *Needs question 4 and a trial list the operator has read.*
+6. The gateway. *Needs a second computer that uploads.*
 
 ## 12. Decisions for the operator
 
-1. **Will more than one computer upload clips in the next months?** Yes: the gateway. No: one computer holds the key, and nothing runs at Cloudflare. This is the main question.
+1. ~~Will more than one computer upload clips in the next months?~~ Answered: one computer for now, so the simple way first.
 2. **May the Cloudflare sign-in also read usage numbers?** (Account Analytics: Read.) Without it we cannot see what others use, and uploads stay refused.
 3. **Are the stops right?** 8 GB for the account and 5 GB for the first project, of 10 GB free.
 4. **May old clips be deleted without asking each time,** after you have seen one trial list? Approved clips, clips with open notes and clips under 30 days are never touched.
