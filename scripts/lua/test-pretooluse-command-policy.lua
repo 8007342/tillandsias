@@ -69,6 +69,7 @@ local function expect_deny(label, token, cmd, ...)
     local rc, out, err = hook(cmd)
     local good = rc == 2 and out == "" and lines_has(err, "refused:bash-policy:" .. token)
         and starts_line(err, "why: ") and starts_line(err, "remedy: ")
+        and starts_line(err, "note: nothing in this command ran") -- 3122-3wc6
     for _, r in ipairs{ ... } do if not has(err, r) then good = false end end
     T:arm(label, good, "rc=" .. tostring(rc) .. " out=[" .. out .. "] err=[" .. err .. "]")
 end

@@ -1,0 +1,29 @@
+# @trace spec:expert-serve-grounded-pipeline
+# @trace order:3121-wbzz
+#
+# Order 3121-wbzz: forge-expert-corpus.sh published a new index copy for every
+# corpus change and never deleted one. On macuahuitl (2026-12-31) one project
+# held 27 copies, about 40 GB, on the drive every forge there shares.
+name: litmus:forge-expert-corpus-prune
+spec: expert-serve-grounded-pipeline
+phase: pre-build
+description: >
+  The real forge-expert-corpus.sh with a fake chunker, embedder and df. The
+  served index copy and the one it replaced stay and older ones go, after a
+  publish and at forge start; a copy with a live project embed, one replaced a
+  moment ago, one that becomes current while it is dropped, and anything not
+  named by a fingerprint all stay; nothing goes without a complete served copy;
+  low free space starts no build, keeps the served copy and says why once.
+severity: high
+size: instant
+
+preconditions:
+  - workspace contains scripts/lua/test-forge-expert-corpus-prune.lua
+  - node, git, curl and sha256sum on PATH, or the fixture answers skip
+  - a runnable tillandsias-plan that knows `script`, or the fixture answers could-not-run
+
+critical_path:
+  - step: "publish, start, embed-lock, grace, no-current, names, read-only, low-space, re-publish, race and wired arms all hold"
+    command: ". scripts/plan-binary-probe.sh; P=$(resolve_plan_binary) && \"$P\" script run scripts/lua/test-forge-expert-corpus-prune.lua"
+    timeout_ms: 240000
+    expected_behavior: "ok:forge-expert-corpus-prune:11 arms"
