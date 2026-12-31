@@ -510,6 +510,9 @@ fn host_tool_list(
     // 1966-47vt: cloud.usage, right after the cloudflare.* family.
     #[cfg(feature = "vault")]
     tools.push(crate::cloud_usage::descriptor());
+    // 3124-twya: listed only where the operator opened storage to this project.
+    #[cfg(feature = "vault")]
+    tools.extend(crate::r2_tools::descriptors(project_label));
     // 1860-auhm: the web-studio co-edit tools (webstudio.*, 1969-7qm7).
     tools.extend(crate::studio::tool_descriptors());
     // 1969-7qm7: the index tool, then the deprecated flat aliases last.
@@ -712,6 +715,24 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                     resp["id"] = id.clone();
                 }
                 return Some(resp);
+            }
+
+            #[cfg(feature = "vault")]
+            if crate::r2_tools::is_tool(tool_name) {
+                return Some(
+                    match crate::r2_tools::call(project_label, instance, tool_name, args) {
+                        Ok(v) => serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": req.get("id").cloned().unwrap_or(serde_json::Value::Null),
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(v),
+                        }),
+                        Err((text, data)) => {
+                            let mut e = mcp_error(req, text);
+                            e["error"]["data"] = data;
+                            e
+                        }
+                    },
+                );
             }
 
             #[cfg(feature = "vault")]

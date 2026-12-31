@@ -305,18 +305,32 @@ impl<'a> Gate<'a> {
             .unwrap_or(n)
     }
 
-    /// A GET through the gate. Every call here is a read, so all may repeat.
+    /// A GET through the gate.
     fn get(&self, url: &str, bearer: &str) -> Result<HttpResponse, String> {
+        self.run(
+            |r: &HttpResponse| (r.status, r.retry_after_s),
+            || self.http.get_with_bearer(url, bearer),
+        )
+    }
+
+    /// Make one call that is SAFE TO REPEAT: counted, held back when it must
+    /// be, and repeated after a passing failure. `facts` reads the status and
+    /// Retry-After from an answer.
+    pub fn run<T>(
+        &self,
+        facts: impl Fn(&T) -> (u16, Option<u64>),
+        mut call: impl FnMut() -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut repeats = 0;
         loop {
             if let Err(n) = self.enter() {
                 *self.last.borrow_mut() = Some(n);
                 return Err("gate:throttled".into());
             }
-            let out = self.http.get_with_bearer(url, bearer);
-            let told = out.as_ref().ok().and_then(|r| r.retry_after_s);
-            let passing = match &out {
-                Ok(r) if r.status == 429 => {
+            let out = call();
+            let answer = out.as_ref().ok().map(&facts);
+            let passing = match (&out, answer) {
+                (_, Some((429, told))) => {
                     // Every lane holds off, not only this one.
                     let s = told.unwrap_or(DEFAULT_COOLDOWN_S);
                     let _ = self.with_counts(|c, now| {
@@ -324,16 +338,16 @@ impl<'a> Gate<'a> {
                     });
                     Some(("throttled", s))
                 }
-                Ok(r) if matches!(r.status, 500 | 502 | 503 | 504) => {
+                (_, Some((500 | 502 | 503 | 504, told))) => {
                     Some(("unknown", told.unwrap_or(1 << repeats)))
                 }
-                Ok(_) => None,
                 // Our own unsupported or misbuilt request does not pass by itself.
-                Err(e) if e.ends_with("unsupported") || e.ends_with("request-build") => None,
-                Err(_) => Some(("unknown", 1 << repeats)),
+                (Err(e), _) if e.ends_with("unsupported") || e.ends_with("request-build") => None,
+                (Err(_), _) => Some(("unknown", 1 << repeats)),
+                _ => None,
             };
             let Some((state, s)) = passing else {
-                if out.as_ref().is_ok_and(|r| r.status < 400) {
+                if answer.is_some_and(|(status, _)| status < 400) {
                     *self.last.borrow_mut() = None;
                     let _ = self.with_counts(|c, _| {
                         if let Some(p) = c.projects.get_mut(self.project) {
@@ -357,6 +371,11 @@ impl<'a> Gate<'a> {
             *self.last.borrow_mut() = Some(self.refuse(n));
             return out;
         }
+    }
+
+    /// Why the last call gave up, if it did.
+    pub fn gave_up(&self) -> Option<NotNow> {
+        self.last.borrow().clone()
     }
 
     /// This project's and the host's calls in the window, and today's.

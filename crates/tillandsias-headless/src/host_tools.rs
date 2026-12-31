@@ -105,6 +105,12 @@ pub(crate) const GROUPS: &[Group] = &[
         use_when: "the user asks what is deployed, built or configured on their Cloudflare account",
     },
     Group {
+        prefix: "r2.*",
+        does: "this project's private file storage at Cloudflare R2; listed only where the user opened it for this project (r2.usage says what is missing)",
+        starts: "r2.put uploads one file; nothing stored is ever replaced",
+        use_when: "the user wants a finished file on their web pages or on another computer",
+    },
+    Group {
         prefix: "cloud.*",
         does: "read-only usage of the operator's cloud accounts: GitHub Actions and Cloudflare Workers Builds minutes used against their free-tier caps (1966-47vt)",
         starts: "nothing; cloud.usage reads with the host's stored GitHub App and Cloudflare tokens and names any permission a provider refuses",

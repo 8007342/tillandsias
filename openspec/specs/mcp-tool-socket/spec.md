@@ -259,3 +259,46 @@ error. `tillandsias --cloud-usage` prints the same result on the host.
 - **WHEN** GitHub answers 403 on the billing usage path
 - **THEN** `billing_usage` is `unavailable: permission-missing:github:Plan: Read` with used null
 - **AND** the cache and run metrics still report numbers
+
+### Requirement: r2.* is a project's own file storage, bounded before it is billed
+<!-- req-id: 3124f7a1 -->
+
+The socket SHALL carry `r2.usage`, `r2.list`, `r2.get`, `r2.put`, `r2.pin`,
+`r2.unpin` and `r2.delete` (order 3124-twya), listed only for a project the
+operator opened in `r2.toml` on this computer.
+
+- The host SHALL take the project from the lane's socket and the bucket from
+  `r2.toml`. A call naming a project, bucket or account SHALL be refused.
+- The host SHALL sign requests itself with a key read from the vault. The key
+  SHALL appear in no result, error or log line, and never enter a forge.
+- `r2.put` SHALL reserve its size and its request in the host's ledger before
+  anything is sent, and SHALL be refused, with nothing sent, while the
+  account's use cannot be read or when a project or account limit would be
+  passed. A reservation SHALL be settled by what storage says it holds, never by
+  time alone. A ledger that cannot be read SHALL stop every call.
+- An existing name SHALL never be replaced; the same content again answers
+  `already stored`.
+- A file SHALL be pinned only when storage itself keeps its sha256.
+- `r2.delete` SHALL refuse a pinned file, a file the project's `state/pins.json`
+  lists, and names under `state/`. It SHALL delete nothing when `state/pins.json`
+  or `state/operator-notes.jsonl` is missing, unreadable, or when a note needs a
+  higher `pins_seq` than the pins file has.
+- Every refusal SHALL carry what was used and the limit where known, when to
+  ask again, and one sentence saying what to do next.
+
+@trace spec:mcp-tool-socket, order:3124-twya
+
+#### Scenario: Two uploads that fit alone but not together
+
+- **WHEN** two lanes upload at once and only one file fits the limit
+- **THEN** one is stored and the other is refused with the use and the limit
+
+#### Scenario: Use cannot be read
+
+- **WHEN** the sign-in lacks the permission to read the account's use
+- **THEN** `r2.put` is refused, the refusal names the permission, and nothing is sent
+
+#### Scenario: An upload's answer is lost
+
+- **WHEN** storage kept the file but its answer never arrived
+- **THEN** the host asks storage, and the file is counted once and reported stored

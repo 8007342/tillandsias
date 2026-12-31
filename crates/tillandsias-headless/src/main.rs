@@ -25683,6 +25683,14 @@ mod cloudflare_mcp;
 // @trace order:3124-ys7n — counts, slows and repeats every provider API read.
 #[cfg(all(feature = "host-services", feature = "vault"))]
 mod provider_gate;
+// @trace order:3124-twya — r2.*: a project's private file storage. The ledger,
+// the signed requests, and the tools.
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_ledger;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_store;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_tools;
 // @trace order:1966-47vt — cloud.usage: per-provider used vs free-tier cap,
 // read-only, beside the cloudflare.* family.
 #[cfg(all(feature = "host-services", feature = "vault"))]
