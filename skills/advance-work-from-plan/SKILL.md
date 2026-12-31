@@ -1104,11 +1104,11 @@ status `ready`. The packet closes only when every agent named in
     TOOL, not chosen by you (1162-qbrx).** Pick the slot you mean between its
     neighbours and land with `scripts/land-on-platform-branch.sh`: after its
     own integrate and before the gate it runs
-    `scripts/allocate-gate-step-prefix.sh --base origin/<branch> --commit`,
-    which moves a step THIS push adds — and only that — to the smallest free
-    integer below the next occupied prefix when the integrate brought in a
+    `scripts/lua/allocate-gate-step-prefix.lua -- --base origin/<branch> --commit`,
+    which moves a step THIS push adds — and only that — to the
+    midpoint below the next occupied prefix when the integrate brought in a
     sibling's step with the same number, and commits the rename
-    (`gate-step-prefix: 280-<order>.step -> 281-<order>.step (280 taken by
+    (`gate-step-prefix: 280-<order>.step -> 285-<order>.step (280 taken by
     …)`). The old advice, "choose the prefix after the integrate", cannot
     close this race because the window is the gate itself: MEASURED
     2026-09-13, lenovinha's 280 followed it exactly and still collided

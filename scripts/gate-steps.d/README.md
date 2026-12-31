@@ -13,10 +13,10 @@ between two without renaming either. No two files may share a prefix
 
 You pick the slot you mean; the LAND TOOL keeps it free (1162-qbrx). After
 its integrate and before the gate, scripts/land-on-platform-branch.sh runs
-`scripts/allocate-gate-step-prefix.sh --base origin/<branch> --commit`: a
+`scripts/lua/allocate-gate-step-prefix.lua -- --base origin/<branch> --commit`: a
 step THIS push adds whose prefix the integrate has just taken moves to the
-smallest free integer below the next occupied prefix (280 -> 281 when 290
-is next) and the rename is committed, so the gate sees the final tree.
+midpoint below the next occupied prefix (280 -> 285 when 290 is next)
+and the rename is committed, so the gate sees the final tree.
 Existing steps are never renumbered. `refused:gate-step-prefix:no-gap` means
 every integer up to the next occupied prefix is taken: renumber by hand so
 the step keeps its intended place. Hand-rolled push: run the allocator

@@ -282,21 +282,25 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     # final tree. On a platform branch the trunk merge above brings in
     # trunk's own steps, which read as "added" against origin/$BRANCH and
     # are PUBLISHED — --exclude keeps them out of the added set.
-    if [ -f scripts/allocate-gate-step-prefix.sh ]; then
+    if [ -f scripts/lua/allocate-gate-step-prefix.lua ]; then
         _alloc_rc=0
-        if [ "$BRANCH" != "$TRUNK" ]; then
-            _alloc_out="$(bash scripts/allocate-gate-step-prefix.sh --base "origin/$BRANCH" --exclude "origin/$TRUNK" --commit 2>&1)" || _alloc_rc=$?
+        _alloc_args=(--base "origin/$BRANCH")
+        [ "$BRANCH" = "$TRUNK" ] || _alloc_args+=(--exclude "origin/$TRUNK")
+        _alloc_plan="$(cd "$ROOT" && . scripts/plan-binary-probe.sh 2>/dev/null && resolve_plan_binary 2>/dev/null)" || _alloc_plan=""
+        case "$_alloc_plan" in ""|/*) ;; *) _alloc_plan="$ROOT/${_alloc_plan#./}" ;; esac
+        if [ -z "$_alloc_plan" ]; then
+            _alloc_out="could-not-run:gate-step-prefix:no-plan-binary"; _alloc_rc=3
         else
-            _alloc_out="$(bash scripts/allocate-gate-step-prefix.sh --base "origin/$BRANCH" --commit 2>&1)" || _alloc_rc=$?
+            _alloc_out="$("$_alloc_plan" script run scripts/lua/allocate-gate-step-prefix.lua -- "${_alloc_args[@]}" --commit 2>&1)" || _alloc_rc=$?
         fi
         case "$_alloc_out" in
             ok:gate-step-prefix:no-collision) ;;
             *) printf '%s\n' "$_alloc_out" | sed "s/^/land: attempt $attempt — /" ;;
         esac
         if [ "$_alloc_rc" -ne 0 ]; then
-            echo "refused:land:gate-step-prefix — $(grep -m1 '^refused:' <<<"$_alloc_out" || tail -1 <<<"$_alloc_out")" >&2
-            _afford "scripts/allocate-gate-step-prefix.sh could not keep this push's new gate step at a free prefix" \
-                "renumber the step by hand into a free prefix (scripts/gate-steps.d/README.md), commit, then re-run"
+            echo "refused:land:gate-step-prefix — $(grep -m1 -E '^(refused|could-not-run):' <<<"$_alloc_out" || tail -1 <<<"$_alloc_out")" >&2
+            _afford "scripts/lua/allocate-gate-step-prefix.lua could not keep this push's new gate step at a free prefix" \
+                "follow the remedy printed above; for a taken prefix, renumber the step by hand (scripts/gate-steps.d/README.md), commit, then re-run"
             exit 8
         fi
     fi
