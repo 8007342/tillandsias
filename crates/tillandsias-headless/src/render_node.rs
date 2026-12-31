@@ -206,8 +206,11 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
-    /// A computer with the given nodes: (number, driver, sysfs figures, mode).
-    fn computer(nodes: &[(u32, &str, &[(&str, u64)], u32)]) -> (tempfile::TempDir, Nodes) {
+    /// A node: its number, driver, sysfs figures and mode.
+    type Card<'a> = (u32, &'a str, &'a [(&'a str, u64)], u32);
+
+    /// A computer with these cards.
+    fn computer(nodes: &[Card]) -> (tempfile::TempDir, Nodes) {
         let t = tempfile::tempdir().unwrap();
         let dri = t.path().join("dri");
         std::fs::create_dir(&dri).unwrap();
@@ -259,7 +262,7 @@ mod tests {
 
     #[test]
     fn the_reason_names_what_is_wrong() {
-        let why = |nodes: &[(u32, &str, &[(&str, u64)], u32)]| computer(nodes).1.none_usable();
+        let why = |nodes: &[Card]| computer(nodes).1.none_usable();
         assert_eq!(why(&[]), "this computer has no graphics card");
         assert!(why(&[(128, "nvidia", &[], 0o666)]).contains("no CDI file"));
         let (t, n) = computer(&[]);

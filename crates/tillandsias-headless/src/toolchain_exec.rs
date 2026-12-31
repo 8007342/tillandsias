@@ -767,6 +767,9 @@ pub(crate) fn blender_gpu_args(dxg_present: bool, wsl_tree_present: bool) -> Vec
     .to_vec()
 }
 
+/// The podman options for a card, and what the caller is told about it.
+type GivenCard = (Vec<String>, Option<String>);
+
 /// 3115-jwkn, 3123-4nhd: what gives one blender session a graphics card, and what
 /// its caller is told; or why nothing does. In order:
 ///  1 a WSL2 host's D3D12 path, alone, also with an NVIDIA card: the two must
@@ -784,7 +787,7 @@ fn blender_gpu(
     nodes: &crate::render_node::Nodes,
     attach: impl FnOnce() -> Result<(), String>,
     mut prove: impl FnMut(&crate::render_node::RenderNode) -> Result<Result<String, String>, Refused>,
-) -> Result<Result<(Vec<String>, Option<String>), String>, Refused> {
+) -> Result<Result<GivenCard, String>, Refused> {
     if !wsl.is_empty() {
         return Ok(Ok((wsl, None)));
     }
