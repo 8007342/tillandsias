@@ -336,7 +336,11 @@ fn cli(args: &[String]) -> Result<String, String> {
     };
     let x = Exchange::for_project(project)?;
     if let Some(folder) = folder {
-        let home = dirs::home_dir().ok_or("no-home: the home folder is unknown")?;
+        // Not `dirs`: this module is in every build, that crate is not.
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+            .ok_or("no-home: the home folder is unknown")?;
         let (real, new_hub) = x.attach(Path::new(folder), &home)?;
         let note = if new_hub {
             "; forges of this project that are already running see it after a relaunch"
