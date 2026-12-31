@@ -71,12 +71,8 @@ former behaviour: a session without the card, and a notice when one was present.
 - **THEN** the call exits 72 and names podman's reason
 
 #### Scenario: A computer without a usable card
-- **WHEN** the host has neither an NVIDIA CDI device nor the WSL2 one
-- **THEN** the call exits 72 without waiting for a turn
-
-#### Scenario: A card that is not passed to Blender yet
-- **WHEN** that host has a render node, such as an AMD or Intel GPU on Linux
-- **THEN** the reason says that Tillandsias cannot give the card to Blender yet, not that there is none
+- **WHEN** the host has no NVIDIA CDI device, no WSL2 one and no render node Blender can use
+- **THEN** the call exits 72 without waiting for a turn, and says whether there is no card, no CDI file, or no permission
 
 #### Scenario: The host does not run the script
 - **WHEN** the host lane is absent or refuses, and the forge has a cached bpy environment
@@ -89,6 +85,29 @@ former behaviour: a session without the card, and a notice when one was present.
 #### Scenario: An older forge
 - **WHEN** the client does not say whether it wants the card, and podman refuses it
 - **THEN** the session runs without the card and says so
+
+### Requirement: An AMD or Intel card on Linux reaches Blender
+Where neither WSL2 nor NVIDIA through CDI gives Blender a card, the host SHALL
+pass one render node that its user can open, a discrete card before an
+integrated one, and SHALL tell the caller which card is used. It SHALL first run
+Blender once with that node and SHALL NOT start the session on it when Blender
+would still draw in software. It SHALL NOT change permissions on the host.
+
+#### Scenario: Two cards
+- **WHEN** a host has an integrated and a discrete AMD card
+- **THEN** the session gets the discrete card's node only, and the caller sees its name
+
+#### Scenario: The NVIDIA card does not attach
+- **WHEN** podman refuses the NVIDIA device and the host has another card
+- **THEN** the session uses that one, and the caller is told why
+
+#### Scenario: The node attaches but Blender would draw in software
+- **WHEN** no node gives Blender a real driver
+- **THEN** the call exits 72 and names each node with its reason
+
+#### Scenario: A card that shares system memory
+- **WHEN** such a card's memory and the free RAM, less a reserve for the desktop, are short
+- **THEN** idle local models are unloaded, and the call exits 75 when that is not enough
 
 ### Requirement: Questions to the driver are bounded
 Every `nvidia-smi` the host program runs SHALL have a time limit. While one

@@ -12,3 +12,5 @@
 - [x] 9 A render without a card is refused early, on the host and in the client; exit 72
 - [ ] 10 The operator confirms the written rule in 9
 - [ ] 11 Live check of 9 from a forge
+- [x] 12 AMD and Intel cards on Linux through one render node, proven before each session
+- [ ] 13 Measure 12 through a lane on an AMD host, and on an Intel one

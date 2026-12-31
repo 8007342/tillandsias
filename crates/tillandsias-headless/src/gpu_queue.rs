@@ -494,6 +494,16 @@ impl Arbiter {
             .is_some_and(|t| t < SMALL_CARD_BYTES)
     }
 
+    /// The same arbiter, judging another card (3123-4nhd).
+    pub fn measuring(&self, meter: Arc<dyn VramMeter>) -> Arbiter {
+        Arbiter {
+            llm: self.llm.clone(),
+            meter,
+            policy: self.policy,
+            settle: self.settle,
+        }
+    }
+
     /// How much of the card a render must find free: what it asked for, else
     /// [`RENDER_NEED`], never more than half of a small card.
     pub fn render_need(&self, asked: Option<u64>) -> u64 {

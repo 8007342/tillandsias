@@ -25703,6 +25703,9 @@ mod studio_stages;
 // mcp_socket (1713-1dnx), so the VM guest's forges get `flutter` too.
 #[cfg(feature = "host-services")]
 mod toolchain_exec;
+// @trace spec:gpu-driver-guard, order:3123-4nhd
+#[cfg(feature = "host-services")]
+mod render_node;
 // 3040-3hhg: project-declared service containers, beside the toolchains.
 #[cfg(feature = "host-services")]
 mod services;
