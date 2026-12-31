@@ -78,9 +78,21 @@ swap_off() {
     return 4
 }
 
+# 2x RAM, or SWAP_TOTAL_CAP_GB (0 turns the cap off). 3118-2rmb: with no usable
+# number there is no cap to check, so REFUSE; it used to go on uncapped.
 total_cap_gb() {
-    if [ -n "$SWAP_TOTAL_CAP_GB" ]; then echo "$SWAP_TOTAL_CAP_GB"; return; fi
-    awk '/^MemTotal:/ { print int($2 * 1024 * 2 / 1000000000) }' "$MEMINFO" 2>/dev/null
+    local kb
+    if [ -n "$SWAP_TOTAL_CAP_GB" ]; then
+        [[ "$SWAP_TOTAL_CAP_GB" =~ ^[0-9]{1,9}$ ]] && { echo $(( 10#$SWAP_TOTAL_CAP_GB )); return 0; }
+        echo "refused:swap-total-cap-config:SWAP_TOTAL_CAP_GB=$SWAP_TOTAL_CAP_GB — not a whole number of GB, so no swapfile is made" >&2
+        return 3
+    fi
+    kb="$(awk '/^MemTotal:/ { print $2; exit }' "$MEMINFO" 2>/dev/null)"
+    [[ "$kb" =~ ^[0-9]{1,15}$ ]] && [ $(( 10#$kb )) -gt 0 ] || {
+        echo "refused:swap-total-ram-unreadable:$MEMINFO:MemTotal=${kb:-none} — the total cap is unknown, so no swapfile is made" >&2
+        return 3
+    }
+    echo $(( 10#$kb * 1024 * 2 / 1000000000 ))
 }
 
 # Every per-launch swapfile in $SWAP_DIR, each rounded up. 3118-2rmb: a size that
@@ -106,8 +118,8 @@ used_gb() {
 size_capped() {
     local free="$1" size cap used t1 t2 t3 s
     size="$(size_for_free_gb "$free")" || return 3
-    cap="$(total_cap_gb)"
-    [ -n "$cap" ] && [ "$cap" -gt 0 ] || { echo "$size"; return 0; }
+    cap="$(total_cap_gb)" || return 3
+    [ -n "$SWAP_TOTAL_CAP_GB" ] && [ "$cap" -eq 0 ] && { echo "$size"; return 0; }
     used="$(used_gb)" || return 3
     IFS=: read -r t1 t2 t3 <<<"$SWAP_TIERS_GB"
     for s in $size $t3 $t2 $t1; do

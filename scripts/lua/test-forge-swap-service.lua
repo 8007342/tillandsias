@@ -24,6 +24,7 @@
 --     active, a failed rm is refused: never ok:, and gc collects a mount-relative orphan;
 --   7 the §9.6 size policy; 7b the total across instances is capped (default 2x RAM);
 --   7c-7g (3118-2rmb) a swapfile whose size cannot be read is refused, one that vanished counts 0;
+--   7h-7n (3118-2rmb) no usable total RAM is refused, and start then runs no swap tool;
 --   8-12 --swap on writes the staged files with their modes, a second on changes
 --     nothing and keeps an edited swap.conf, a hostile --user is refused, off removes every installed path and the per-launch swapfile, the removal
 --     list is complete, and off on an empty root removes nothing.
@@ -356,6 +357,45 @@ do
     stat_that("echo boom >&2; exit 1")
     g, rc, err = ask({ PATH = bad.PATH, TILLANDSIAS_SWAP_MEMINFO = bad.TILLANDSIAS_SWAP_MEMINFO, SWAP_DIR = SD, SWAP_TOTAL_CAP_GB = "0" })
     T:arm("7f negative control: with the cap off an unreadable size refuses nothing", rc == 0 and g == "24", "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+
+    -- 3118-2rmb: without a usable total RAM there is no cap to apply, so the helper refuses.
+    -- It used to go on with no cap at all.
+    fs.write(W.rel .. "/mem-none", "MemFree:        16000000 kB\n")
+    fs.write(W.rel .. "/mem-zero", "MemTotal:              0 kB\n")
+    fs.write(W.rel .. "/mem-junk", "MemTotal:       plenty kB\n")
+    for _, c in ipairs({ { "7h a missing meminfo", "mem-absent" }, { "7i a meminfo without MemTotal", "mem-none" },
+        { "7j a MemTotal of zero", "mem-zero" }, { "7k a MemTotal that is not a number", "mem-junk" } }) do
+        g, rc, err = ask({ PATH = path, SWAP_DIR = SD, TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/" .. c[2] })
+        T:arm(c[1] .. " is refused, with no size", rc == 3 and g == "" and err:find("refused:swap-total-ram-unreadable:" .. W.abs .. "/" .. c[2], 1, true) ~= nil,
+            "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+    end
+    g, rc, err = ask({ PATH = path, SWAP_DIR = SD, TILLANDSIAS_SWAP_MEMINFO = E.TILLANDSIAS_SWAP_MEMINFO, SWAP_TOTAL_CAP_GB = "lots" })
+    T:arm("7l a configured cap that is not a number is refused", rc == 3 and g == "" and err:find("refused:swap-total-cap-config:", 1, true) ~= nil,
+        "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+
+    -- `start` itself, with every tool that could make or enable swap replaced by a logger.
+    local SB, SN = W.abs .. "/stubstart", W.abs .. "/swapstart"
+    T:must{ "mkdir", "-p", SB }
+    for _, n in ipairs({ "btrfs", "fallocate", "mkswap", "swapon", "chcon" }) do
+        fs.write(W.rel .. "/stubstart/" .. n, "#!/bin/sh\necho \"" .. n .. " $*\" >> \"" .. W.abs .. "/start.log\"\n")
+    end
+    fs.write(W.rel .. "/stubstart/df", "#!/bin/sh\necho Avail; echo 250000000000\n")
+    for _, n in ipairs({ "btrfs", "fallocate", "mkswap", "swapon", "chcon", "df" }) do T:must{ "chmod", "+x", SB .. "/" .. n } end
+    local function start(mem)
+        fs.write(W.rel .. "/start.log", "")
+        -- premise: the loggers are found first, so no real swapon can run
+        if sh("command -v swapon\n", {}, { PATH = SB .. ":" .. path }) ~= SB .. "/swapon" then return "", -1, "swapon is not the stub", "" end
+        local o, code, r = helper({ "start", "ram-1" }, { PATH = SB .. ":" .. path, SWAP_DIR = SN,
+            TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/" .. mem, TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/meminfo" })
+        return o, code, r.stderr or "", fs.read(W.rel .. "/start.log")
+    end
+    local o, code, e2, log = start("mem-absent")
+    T:arm("7m start with no total RAM fails and runs no swap tool", code == 3 and o == "" and log == "",
+        "rc=" .. tostring(code) .. " out=[" .. o .. "] log=[" .. log .. "] err=[" .. e2 .. "]")
+    -- fallocate is a stub, so chmod finds no file on a host that is not btrfs: the log is the verdict.
+    o, code, e2, log = start("meminfo")
+    T:arm("7n control: with total RAM known, start does reach the swap tools", log:find("24", 1, true) ~= nil,
+        "rc=" .. tostring(code) .. " out=[" .. o .. "] log=[" .. log .. "] err=[" .. e2 .. "]")
 
     -- Last: this one removes c-2, as a forge that ends between the listing and the stat does.
     stat_that("rm -f -- \"$4\"")
