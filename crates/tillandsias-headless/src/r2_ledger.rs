@@ -358,9 +358,13 @@ impl Ledger {
     }
 
     /// The whole bucket as listed: what is gone leaves the book, what is new
-    /// enters it, and known checksums and pins stay.
+    /// enters it, and known checksums and pins stay. Only the first listing
+    /// counts: a slower one, begun before it, would drop what was stored since.
     pub fn count_bucket(&mut self, project: &str, listed: Vec<(String, u64)>) {
         let book = self.projects.entry(project.into()).or_default();
+        if book.counted {
+            return;
+        }
         let mut old = std::mem::take(&mut book.objects);
         for (key, size) in listed {
             let o = old.remove(&key).filter(|o| o.size == size);
@@ -577,6 +581,9 @@ mod tests {
         assert!(l.object("a", "keep").unwrap().pinned);
         assert!(l.object("a", "gone").is_none());
         assert_eq!(l.object("a", "new").unwrap().sha256, None);
+        // Another lane's first listing, begun earlier, arrives late.
+        l.count_bucket("a", vec![]);
+        assert!(l.object("a", "keep").is_some() && l.object("a", "new").is_some());
     }
 
     #[test]
