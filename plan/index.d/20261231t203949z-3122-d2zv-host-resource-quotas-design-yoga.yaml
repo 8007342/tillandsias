@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: host-resource-quotas-one-rule-over-local-and-remote-resources-design
+    order: 3122-d2zv
+    title: "Design: one quota rule on the host for memory, GPU, NPU, disk, GitHub Actions and Cloudflare, with a share per project"
+    status: in_progress
+    kind: design
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [quota, disk, cloud-usage, mcp, openspec, design]
+    size: M
+    depends_on: []
+    related: [2094-ay52, 2918-ciqi, 1966-47vt, 1878-2cwt, 3121-pqyi, 3122-u8ks]
+    owned_files: [openspec/changes/host-resource-quotas/]
+    verifiable_closure: "unscoreable: design only; closed when the operator has answered the change's list of decisions."
+    unscoreable: "design only; closed when the operator has answered the change's list of decisions."
+    context: |
+      REQUESTED by the coordinator 2026-12-31 for the operator: the host knows load and quota for every resource, allows, slows or refuses each forge request on projected use, and tells an agent what to do instead.
+      Design only. It extends the queues and cloud.usage that exist and adds no second monitor. Disk is the first slice.
+    exit_criteria:
+      - "The change says what exists and is reused for each resource."
+      - "It covers disk and the GitHub Actions cache, one error shape, no polling, and a single project that is never limited by its percentage."
+      - "It names exactly which further Cloudflare read permission is needed."
+      - "It is ordered in small slices, disk first, and ends with the operator's decisions."
+    next_action: "Operator answers design.md section 10; then file a row per slice."
+    events:
+      - {type: filed, ts: "2026-12-31T20:39:49Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed and taken at the coordinator's request, design only."}

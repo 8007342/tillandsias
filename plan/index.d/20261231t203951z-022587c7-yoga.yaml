@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-browser-screenshot-returns-base64-not-a-file-2065-9hfj
+    field: status
+    value: implemented
+    ts: "2026-12-31T20:39:51Z"
+    host: yoga
+
+events:
+  - packet_id: forge-browser-screenshot-returns-base64-not-a-file-2065-9hfj
+    event:
+      type: progress
+      ts: "2026-12-31T20:39:51Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2851 head e2b3012c6: browser.screenshot saves a PNG in the lane's project cache and returns path, width, height, bytes; not yet tried with a real window in a running forge
