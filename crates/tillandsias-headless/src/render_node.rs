@@ -199,6 +199,17 @@ pub(crate) fn probed(stdout: &str) -> Result<String, String> {
     }
 }
 
+/// What to say about the lines Mesa prints on an AMD chip newer than its LLVM:
+/// 46 of them on yoga's gfx1152 (2026-12-31), in a render that ran on the card and was
+/// fast, because Mesa compiles its shaders without LLVM there.
+pub(crate) fn harmless_noise(renderer: &str) -> &'static str {
+    if renderer.contains("radeonsi") {
+        " Lines saying that LLVM does not support or recognize this processor are harmless."
+    } else {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +289,29 @@ mod tests {
         );
     }
 
+    /// yoga's 840M, idle: a render is asked to fit in half of what it can use,
+    /// and does when the RAM is mostly free. The frame measured there took 1.2 GB.
+    #[test]
+    fn a_small_laptop_chip_has_room_when_the_ram_is_free() {
+        let (_t, n) = computer(&[(
+            128,
+            "amdgpu",
+            &[
+                ("mem_info_vram_total", 536_870_912),
+                ("mem_info_vis_vram_total", 536_870_912),
+                ("mem_info_vram_used", 278_650_880),
+                ("mem_info_gtt_total", 7_929_778_176),
+                ("mem_info_gtt_used", 130_494_464),
+            ],
+            0o666,
+        )]);
+        let ram = 15_124 << 20;
+        let (total, free) = n.usable[0].memory(Some(ram), Some(10 * GIB));
+        assert!(free.unwrap() >= total.unwrap() / 2, "{free:?} of {total:?}");
+        let (_, busy) = n.usable[0].memory(Some(ram), Some(2 * GIB));
+        assert!(busy.unwrap() < total.unwrap() / 2, "{busy:?} of {total:?}");
+    }
+
     #[test]
     fn a_shared_card_counts_free_ram_and_keeps_a_reserve() {
         let (_t, n) = computer(&[(128, "amdgpu", CEZANNE, 0o666)]);
@@ -311,5 +345,9 @@ mod tests {
         let soft = probed("tillandsias-gpu|SOFTWARE|llvmpipe (LLVM 15.0.6)\n").unwrap_err();
         assert!(soft.contains("still draw in software") && soft.contains("llvmpipe"));
         assert!(probed("").is_err());
+        assert!(
+            harmless_noise("AMD Radeon Graphics (radeonsi, gfx1152, ACO)").contains("harmless")
+        );
+        assert_eq!(harmless_noise("Mesa Intel(R) Graphics"), "");
     }
 }

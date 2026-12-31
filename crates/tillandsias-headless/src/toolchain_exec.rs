@@ -809,8 +809,9 @@ fn blender_gpu(
             Ok(renderer) => {
                 let instead = causes.first().map(|c| format!("{c}; ")).unwrap_or_default();
                 let said = format!(
-                    "[tillandsias] {instead}Blender uses {renderer}, {}.",
-                    node.name()
+                    "[tillandsias] {instead}Blender uses {renderer}, {}.{}",
+                    node.name(),
+                    crate::render_node::harmless_noise(&renderer)
                 );
                 return Ok(Ok((node.args(), Some(said))));
             }
