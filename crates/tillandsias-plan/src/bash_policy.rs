@@ -40,6 +40,9 @@ pub const RETIREMENT_CONDITION: [&str; 3] = [
     "(c) the operator flips the Bash tool's default",
 ];
 
+/// Closes every refusal the hook prints: it cancels the whole Bash call.
+pub const NOTHING_RAN: &str = "note: nothing in this command ran, not only the part named above. If it held other commands, run them again on their own.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
@@ -917,14 +920,102 @@ fn stage_env_preauthorises(
     )
 }
 
+/// ORDER 3122-3wc6: a stage as the shell sees it: the words it passes and reads,
+/// and whether its stdout goes to a file. Works on RAW words, so a quoted `>`
+/// stays an argument. `cat > plan/x.md <<'E'` WRITES that path; until this, the
+/// rule below took the target for a file being read and refused the write.
+fn split_redirects(stage: &[String]) -> (Vec<String>, bool) {
+    #[derive(PartialEq)]
+    enum Next {
+        Word,
+        Out(bool),
+        In,
+        Skip,
+    }
+    let mut words = Vec::new();
+    let mut to_file = false;
+    let mut next = Next::Word;
+    for raw in stage {
+        let mut rest = raw.as_str();
+        while !rest.is_empty() {
+            let op = redirect_at(rest);
+            let (before, after) = rest.split_at(op.unwrap_or(rest.len()));
+            // `2>`: digits touching the operator are its descriptor.
+            let is_fd = op.is_some()
+                && next == Next::Word
+                && !before.is_empty()
+                && before.chars().all(|c| c.is_ascii_digit());
+            if !before.is_empty() && !is_fd {
+                let w = unquote(before);
+                match next {
+                    Next::Out(true) if !w.starts_with("/dev/") && !w.starts_with("/proc/") => {
+                        to_file = true
+                    }
+                    Next::Word | Next::In => words.push(w),
+                    _ => {}
+                }
+                next = Next::Word;
+            }
+            if op.is_none() {
+                break;
+            }
+            let run = after.chars().take_while(|c| *c == '>').count();
+            if run > 0 {
+                next = Next::Out(!is_fd || before == "1");
+                rest = &after[run..];
+            } else {
+                let run = after.chars().take_while(|c| *c == '<').count();
+                rest = &after[run..];
+                // `<<<` takes a string, `<` a file that is read.
+                next = if run == 1 { Next::In } else { Next::Skip };
+            }
+        }
+    }
+    (words, to_file)
+}
+
+/// The first unquoted `>` or `<` of a raw word. A `$(…)`, a backtick span and
+/// a process substitution `<(…)` are not redirects of this stage.
+fn redirect_at(raw: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut depth = 0usize;
+    let mut chars = raw.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (Some('\''), '\'') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => {
+                chars.next();
+            }
+            (Some(q), _) if q == c => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"' | '`') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth = depth.saturating_sub(1),
+            (None, '<' | '>') if depth == 0 && !matches!(chars.peek(), Some((_, '('))) => {
+                return Some(i);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Classify one raw Bash-tool command.
 /// ORDER 3073-2eep: in a FORGE, reading the plan, specs or docs with grep, rg
 /// or cat is steered to the expert tools, which answer with citations. Returns
 /// the path that matched. Never fires under a dependency tree (.lake/,
 /// node_modules/, target/, vendor/, .git/), where no tool covers the files.
-/// Words after a `#` are a comment, not arguments.
-fn expert_tool_first(argv: &[String]) -> Option<String> {
+/// Words after a `#` are a comment, not arguments. A redirect's target is
+/// written, not read, and a `cat` into a file is a write (3122-3wc6); a grep or
+/// rg into a file is still a search by hand.
+fn expert_tool_first(stage: &[String]) -> Option<String> {
+    let (words, to_file) = split_redirects(stage);
+    let argv = argv_of(&words);
     let prog = cp::program_name(argv.first()?);
+    if to_file && prog == "cat" {
+        return None;
+    }
     if !matches!(prog.as_str(), "grep" | "egrep" | "fgrep" | "rg" | "cat") {
         return None;
     }
@@ -1059,7 +1150,7 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
                 );
             }
             if ctx.host_kind == cp::HostKind::Forge
-                && let Some(path) = expert_tool_first(&argv)
+                && let Some(path) = expert_tool_first(stage)
             {
                 // 3073-2eep: agent-facing wording approved by the operator 2026-12-24.
                 match no_tool_reason(cmd) {
@@ -1431,6 +1522,46 @@ mod tests {
             classify("grep -rn foo plan/ # no-tool:", &forge()).rule,
             "expert-tool-first"
         );
+    }
+
+    /// 3122-3wc6, both kinds. The refusal cancels the whole compound command,
+    /// so a write read as a read silently skipped the commit after it.
+    #[test]
+    fn a_write_is_not_a_hand_read_and_a_read_still_is() {
+        for cmd in [
+            "cat > plan/x.md <<'E'\nbody\nE\ngit add -A && git commit -m x",
+            "cat <<'E' > plan/x.md\nbody\nE\n",
+            "cat >plan/x.md <<-'E'\nbody\nE\n",
+            "cat <<'E'>plan/x.md\nbody\nE\n",
+            "cat >> openspec/specs/x/spec.md <<'E'\nbody\nE\n",
+            "cat 1> README.md <<'E'\nbody\nE\n",
+            "cat > \"docs/a b.md\" <<'E'\nbody\nE\n",
+            "cat part1.md part2.md > docs/whole.md",
+            "cat a.txt > plan/x.md",
+            "grep -n foo src/a.rs > plan/out.md",
+            "rg foo src/ 2> plan/err.md",
+        ] {
+            assert_eq!(classify(cmd, &forge()).verdict, Verdict::Allow, "{cmd}");
+        }
+        for cmd in [
+            "cat plan/x.md",
+            "cat < plan/x.md",
+            "cat <plan/index.yaml",
+            "cat plan/x.md 2>/dev/null",
+            "cat plan/x.md 2> /tmp/err",
+            "cat plan/x.md >&2",
+            "cat plan/x.md > /dev/stdout",
+            "cat plan/x.md | head -5 > /tmp/y",
+            "cat > /tmp/y <<'E'\nbody\nE\ncat plan/x.md",
+            "grep '>' plan/x.md",
+            "cat 'a>b.md'",
+            "grep \\> plan/x.md",
+            "grep \"a > b\" README.md",
+            "grep -rn foo plan/ > /tmp/hits",
+            "grep -f <(echo x) plan/x.md",
+        ] {
+            assert_eq!(classify(cmd, &forge()).rule, "expert-tool-first", "{cmd}");
+        }
     }
 
     #[test]
