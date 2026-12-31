@@ -55,6 +55,37 @@ warn the operator on the desktop, once, to save and restart.
 - **WHEN** podman does not confirm in time that a container is gone, and its process has ended
 - **THEN** no fault is recorded
 
+### Requirement: A render without a graphics card is refused early
+Status: proposed. The operator's words (2026-12-27) are "CPU only should be a
+quick fail-fast instead [...] and should be an early no go"; this written form
+awaits their confirmation.
+
+A `blender-python` call that does not set `TILLANDSIAS_GPU=0` asks for the
+graphics card. When it cannot have one, no program SHALL start: the call SHALL
+exit 72 with a `gpu_required` or `gpu-required` reason and the way to run
+without the card. A forge whose client cannot decline the card SHALL keep its
+former behaviour: a session without the card, and a notice when one was present.
+
+#### Scenario: Podman cannot attach the card
+- **WHEN** podman refuses the NVIDIA device
+- **THEN** the call exits 72 and names podman's reason
+
+#### Scenario: A computer without a usable card
+- **WHEN** the host has neither an NVIDIA CDI device nor the WSL2 one
+- **THEN** the call exits 72 without waiting for a turn
+
+#### Scenario: The host does not run the script
+- **WHEN** the host lane is absent or refuses, and the forge has a cached bpy environment
+- **THEN** the call exits 72, and that environment is not used
+
+#### Scenario: A script that needs no card, without a host lane
+- **WHEN** `TILLANDSIAS_GPU=0` is set and the forge has a cached bpy environment
+- **THEN** the script runs there
+
+#### Scenario: An older forge
+- **WHEN** the client does not say whether it wants the card, and podman refuses it
+- **THEN** the session runs without the card and says so
+
 ### Requirement: Questions to the driver are bounded
 Every `nvidia-smi` the host program runs SHALL have a time limit. While one
 cannot be killed, no other SHALL be started.

@@ -457,7 +457,9 @@ pub(crate) struct ExecRequest {
     pub memory: LeanMemory,
     /// Whether a blender session gets the graphics card. A script that only
     /// joins pictures or builds a scene says no, and then waits for nobody.
-    pub gpu: bool,
+    /// `None` is a client from before this setting: it cannot say no, so it
+    /// still gets a session without the card where there is none to give.
+    pub gpu: Option<bool>,
     /// The GPU memory it will use, when it says.
     pub gpu_need: Option<u64>,
 }
@@ -557,7 +559,7 @@ pub(crate) fn parse_exec(params: &Value) -> Result<ExecRequest, String> {
         rows: dim("rows", 24),
         cols: dim("cols", 80),
         memory: parse_lean_memory(params)?,
-        gpu: params["gpu"].as_bool().unwrap_or(true),
+        gpu: params["gpu"].as_bool(),
         gpu_need: params["gpu_need_mib"]
             .as_u64()
             .filter(|m| (1..=1 << 20).contains(m))
@@ -765,47 +767,29 @@ pub(crate) fn blender_gpu_args(dxg_present: bool, wsl_tree_present: bool) -> Vec
     .to_vec()
 }
 
-/// 3115-jwkn: the NVIDIA card for a blender session, and what to tell the caller
-/// when it stays away. `attach` starts a container with the device once: some
-/// hosts refuse it under keep-id (2284-p6is), and a script that only builds or
-/// exports a scene must keep running there. Whether software drawing is good
-/// enough is the script's to decide, never decided here.
-pub(crate) fn blender_nvidia(
-    has_cdi: bool,
-    attach: impl FnOnce() -> Result<(), String>,
-) -> (Vec<String>, Option<String>) {
-    if !has_cdi {
-        return (Vec::new(), None);
-    }
-    match attach() {
-        Ok(()) => (
-            vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()],
-            None,
-        ),
-        Err(cause) => (
-            Vec::new(),
-            Some(format!(
-                "[tillandsias] podman could not give Blender this host's NVIDIA GPU ({}); \
-                 this session runs without it, so Blender draws in software.",
-                cause.trim()
-            )),
-        ),
-    }
-}
-
-/// What one blender session is given, and what its caller is told. A WSL2 host
-/// takes the D3D12 path alone, also with an NVIDIA card: the two must not mix,
-/// because `GALLIUM_DRIVER` and the CDI libraries select different drivers.
+/// 3115-jwkn: what gives one blender session the graphics card, or why nothing
+/// does. A WSL2 host takes the D3D12 path alone, also with an NVIDIA card: the
+/// two must not mix, because `GALLIUM_DRIVER` and the CDI libraries select
+/// different drivers. `attach` starts a container with the NVIDIA device once:
+/// some hosts refuse it under keep-id (2284-p6is).
 pub(crate) fn blender_gpu(
     wsl: Vec<String>,
     has_cdi: bool,
     attach: impl FnOnce() -> Result<(), String>,
-) -> (Vec<String>, Option<String>) {
-    if wsl.is_empty() {
-        blender_nvidia(has_cdi, attach)
-    } else {
-        (wsl, None)
+) -> Result<Vec<String>, String> {
+    if !wsl.is_empty() {
+        return Ok(wsl);
     }
+    if !has_cdi {
+        return Err("this computer has no graphics card that Blender can use here".into());
+    }
+    attach().map_err(|cause| {
+        format!(
+            "podman could not give Blender this computer's NVIDIA card ({})",
+            cause.trim()
+        )
+    })?;
+    Ok(vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()])
 }
 
 /// The podman argv of that one trial: this session's image and id mapping.
@@ -896,6 +880,34 @@ fn gpu_faulty(why: &str) -> Refused {
              A script that needs no GPU runs with TILLANDSIAS_GPU=0."
         ),
     }
+}
+
+/// This session would have to draw in software. The forge's front uses the same
+/// code when the host cannot run Blender at all, so that one number means it.
+const NO_CARD: i32 = 72;
+
+/// Rendering without a graphics card takes far too long to be of use, so a
+/// session that asked for one is refused at once, never started slowly.
+fn gpu_missing(cause: &str) -> Refused {
+    Refused {
+        code: NO_CARD,
+        why: format!(
+            "gpu_required: {cause}. This session was not started, because drawing without a card is too slow. \
+             A script that needs no GPU runs with TILLANDSIAS_GPU=0."
+        ),
+    }
+}
+
+/// What a session that did not get the card is told, or its refusal. Only a
+/// client too old to say `TILLANDSIAS_GPU=0` goes on: refused, its scripts that
+/// draw nothing would have no way to run.
+fn without_card(must_have_gpu: bool, cause: &str) -> Result<String, Refused> {
+    if must_have_gpu {
+        return Err(gpu_missing(cause));
+    }
+    Ok(format!(
+        "[tillandsias] {cause}; this session runs without it, so Blender draws in software."
+    ))
 }
 
 /// Take the card for one blender session: wait for the turn, then make room.
@@ -1583,7 +1595,8 @@ pub(crate) fn serve_exec(
     };
     // The card is taken, and its flags added, once the session has begun: the
     // wait can be long, and the caller must hear from it.
-    let takes_gpu = req.toolchain == "blender" && req.gpu;
+    let takes_gpu = req.toolchain == "blender" && req.gpu != Some(false);
+    let must_have_gpu = req.gpu == Some(true);
     let args = if slot.is_some() {
         let start = build_pool_start_args(
             &req,
@@ -1643,19 +1656,29 @@ pub(crate) fn serve_exec(
         std::path::Path::new("/usr/lib/wsl").is_dir(),
     );
     let has_cdi = crate::imagegen_studio::host_has_cdi_gpu();
-    let before = (takes_gpu && (has_cdi || !wsl.is_empty())).then(|| {
+    let has_card = has_cdi || !wsl.is_empty();
+    let before = (takes_gpu && (has_card || must_have_gpu)).then(|| {
         let (args, turn) = (&args, &turn);
         move |talk: &mut dyn FnMut(Option<&str>) -> bool| {
-            let t = gpu_for_blender(req.gpu_need, talk)?;
+            // No card is known at once: nobody waits in line to hear it.
+            let held = if has_card {
+                Some(gpu_for_blender(req.gpu_need, talk)?)
+            } else {
+                None
+            };
             let image = image_tag("blender");
-            let (gpu, notice) = blender_gpu(wsl, has_cdi, || try_nvidia(&image));
-            if !talk(notice.as_deref()) {
-                return Err(Refused::cancelled());
-            }
-            // Without the device there is nothing to hold the turn for.
-            if !gpu.is_empty() {
-                insert_before_image(&mut args.borrow_mut(), &image, gpu);
-                *turn.borrow_mut() = Some(t);
+            match blender_gpu(wsl, has_cdi, || try_nvidia(&image)) {
+                Ok(gpu) => {
+                    insert_before_image(&mut args.borrow_mut(), &image, gpu);
+                    *turn.borrow_mut() = held;
+                }
+                // Without the device there is nothing to hold the turn for.
+                Err(cause) => {
+                    drop(held);
+                    if !talk(Some(&without_card(must_have_gpu, &cause)?)) {
+                        return Err(Refused::cancelled());
+                    }
+                }
             }
             Ok(())
         }
@@ -2412,7 +2435,7 @@ mod tests {
     /// a host without one is not even asked, and a refused device costs the
     /// session its GPU, not its start.
     #[test]
-    fn a_blender_session_gets_the_nvidia_gpu_or_says_why_not() {
+    fn a_blender_session_gets_the_graphics_card_or_says_why_not() {
         let req = parse_exec(
             &json!({"toolchain": "blender", "argv": ["blender-python", "x.py"], "cwd": "."}),
         )
@@ -2421,30 +2444,32 @@ mod tests {
         let plain = build_exec_args(&req, "lean", "s1", "vol", "cache", "forge1", &[]);
         let at = plain.iter().position(|a| *a == image).unwrap();
 
-        let (none, quiet) = blender_nvidia(false, || panic!("no CDI spec, so no trial"));
-        assert!(none.is_empty() && quiet.is_none());
+        let none = blender_gpu(vec![], false, || panic!("no CDI spec, so no trial"));
+        assert!(none.unwrap_err().contains("no graphics card"));
 
-        let (gpu, quiet) = blender_nvidia(true, || Ok(()));
+        let gpu = blender_gpu(vec![], true, || Ok(())).unwrap();
         assert_eq!(gpu, ["--device", "nvidia.com/gpu=all"]);
-        assert!(quiet.is_none());
         let mut with_gpu = plain.clone();
         insert_before_image(&mut with_gpu, &image, gpu);
         assert_eq!(with_gpu[..at], plain[..at]);
         assert_eq!(with_gpu[at..at + 2], ["--device", "nvidia.com/gpu=all"]);
         assert_eq!(with_gpu[at + 2..], plain[at..]);
 
-        let (none, said) = blender_nvidia(true, || Err("mount_setattr refused\n".into()));
-        assert!(none.is_empty());
-        let said = said.expect("the caller hears of it");
+        let said = blender_gpu(vec![], true, || Err("mount_setattr refused\n".into()));
+        let said = said.unwrap_err();
         assert!(said.contains("(mount_setattr refused)"), "{said}");
+        // Its own code: not 69 (the front's "no host lane"), 71 or 75.
+        let r = without_card(true, &said).unwrap_err();
+        assert_eq!(r.code, 72);
+        assert!(r.why.starts_with("gpu_required: podman") && r.why.contains("TILLANDSIAS_GPU=0"));
 
-        // WSL2 takes its own path, without the NVIDIA trial; elsewhere NVIDIA's.
+        let old_client = without_card(false, &said).unwrap();
+        assert!(old_client.contains("(mount_setattr refused)"));
+
+        // WSL2 takes its own path, without the NVIDIA trial.
         let wsl = blender_gpu_args(true, true);
-        let (given, quiet) = blender_gpu(wsl.clone(), true, || panic!("no trial under WSL2"));
-        assert_eq!(given, wsl);
-        assert!(quiet.is_none());
-        let (given, _) = blender_gpu(Vec::new(), true, || Ok(()));
-        assert_eq!(given, ["--device", "nvidia.com/gpu=all"]);
+        let given = blender_gpu(wsl.clone(), true, || panic!("no trial under WSL2"));
+        assert_eq!(given.unwrap(), wsl);
 
         // The trial must meet the refusal the session would meet.
         let trial = nvidia_trial_args(&image);
@@ -2908,20 +2933,23 @@ mod tests {
             let r = parse_exec(&p).unwrap();
             (r.gpu, r.gpu_need)
         };
-        // A forge from before this setting asks for neither.
-        assert_eq!(ask(json!({})), (true, None));
-        assert_eq!(ask(json!({"gpu": false})), (false, None));
-        assert_eq!(ask(json!({"gpu_need_mib": 2048})), (true, Some(2 << 30)));
-        assert_eq!(ask(json!({"gpu_need_mib": 0})), (true, None));
-        assert_eq!(ask(json!({"gpu_need_mib": u64::MAX})), (true, None));
+        // A forge from before this setting says neither, and is known by that.
+        assert_eq!(ask(json!({})), (None, None));
+        assert_eq!(ask(json!({"gpu": true})), (Some(true), None));
+        assert_eq!(ask(json!({"gpu": false})), (Some(false), None));
+        assert_eq!(ask(json!({"gpu_need_mib": 2048})), (None, Some(2 << 30)));
+        assert_eq!(ask(json!({"gpu_need_mib": 0})), (None, None));
+        assert_eq!(ask(json!({"gpu_need_mib": u64::MAX})), (None, None));
     }
 
     /// The forge's real client, from environment to request.
     #[test]
     fn shim_passes_the_gpu_settings_for_blender_only() {
-        for (toolchain, gpu, need) in [
-            ("blender", json!(false), json!(2048)),
-            ("flutter", Value::Null, Value::Null),
+        for (toolchain, said, gpu, need) in [
+            ("blender", "0", json!(false), json!(2048)),
+            // Always said, so that the host can tell this client from an old one.
+            ("blender", "", json!(true), json!(2048)),
+            ("flutter", "0", Value::Null, Value::Null),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let sock = dir.path().join("mcp.sock");
@@ -2951,7 +2979,7 @@ mod tests {
             };
             let out = cmd
                 .env("TILLANDSIAS_LANE_TOOLCHAIN", toolchain)
-                .env("TILLANDSIAS_GPU", "0")
+                .env("TILLANDSIAS_GPU", said)
                 .env("TILLANDSIAS_GPU_NEED_MIB", "2048")
                 .output()
                 .unwrap();

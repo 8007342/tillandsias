@@ -202,9 +202,9 @@ def run(argv):
         params["memory_mib"] = int(ceiling)
     # A blender session takes the graphics card, one job at a time, unless it
     # says it needs none; it may say how much memory it will use.
+    # Always said: a client that says nothing is one that cannot decline.
     if TOOLCHAIN == "blender":
-        if os.environ.get("TILLANDSIAS_GPU") == "0":
-            params["gpu"] = False
+        params["gpu"] = os.environ.get("TILLANDSIAS_GPU") != "0"
         need = os.environ.get("TILLANDSIAS_GPU_NEED_MIB", "")
         if need.isdigit() and int(need) > 0:
             params["gpu_need_mib"] = int(need)
@@ -333,6 +333,8 @@ def die_with_parent():
 def main():
     argv = sys.argv[1:]
     die_with_parent()
+    if TOOLCHAIN == "blender":
+        project_cwd()  # a wrong folder is known now, not after a long image build
     prepare()
     sys.exit(run(argv))
 

@@ -9,7 +9,9 @@ description: >
   client (its code is the answer, unless it says 69); otherwise a cached SDK in
   the durable project cache runs (never one under the src tmpfs); otherwise a
   typed `refused:flutter:<reason> remedy=...` with exit 69. No Python is needed
-  on the host to test it.
+  on the host to test it. Order 3117-gpux: blender-python has the same shape,
+  but its cached venv has no graphics card, so it runs only with
+  TILLANDSIAS_GPU=0; any other call is refused with exit 72.
 severity: medium
 size: instant
 preconditions:
@@ -18,7 +20,7 @@ critical_path:
   - step: "Req: lane down and no cache refuses typed with a remedy; a cached SDK in the project cache runs instead; one under the src tmpfs does not; a ready lane runs the lane client (control) and falls back only when it says 69 (pre-fix: a Python shim exiting a bare 69)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-flutter-shim-fallback.lua 2>&1"
     timeout_ms: 120000
-    success_pattern: "ok:flutter-shim-fallback:6 arms"
+    success_pattern: "ok:flutter-shim-fallback:11 arms"
 observability:
   traces:
     - "@trace spec:local-web-preview"
