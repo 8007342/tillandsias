@@ -1,0 +1,25 @@
+packets:
+  - packet_id: r2-evict-lists-what-the-rules-would-delete-and-deletes-nothing
+    order: 3125-h3c3
+    title: "r2.evict lists which stored files a project's own rules would let go; it cannot delete"
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [r2, storage, rust]
+    size: M
+    depends_on: []
+    related: [3124-twya, 3122-u8ks]
+    owned_files: [crates/tillandsias-headless/src/r2_evict.rs]
+    verifiable_closure: "cargo test -p tillandsias-headless --features tray,listen-vsock --bin tillandsias -- r2_"
+    context: |
+      REQUESTED by the coordinator 2026-12-31 as the last slice of 3122-u8ks: a trial list only, until the operator has seen one.
+      Rules come from .tillandsias/r2-policy.toml on the project's default branch, read in its git mirror.
+    exit_criteria:
+      - "No call to r2.evict deletes anything."
+      - "Approved, pinned, newest, young, undated and state/ files are never listed."
+      - "It lists nothing when the approvals cannot be trusted or an approved file is not stored as approved."
+    next_action: "Review the PR. Real deletion is a separate row and needs the operator's approval of a trial list."
+    events:
+      - {type: filed, ts: "2026-12-31T21:25:53Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed at the coordinator's request."}
