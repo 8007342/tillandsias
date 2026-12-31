@@ -581,7 +581,7 @@ fn main() {
             // 2000-camv: a read. It never starts Vault and never mints the CA.
             set_read_only_process();
             let debug = user_args.iter().any(|a| a == "--debug");
-            match cloud_usage::call_live(None, debug) {
+            match cloud_usage::call_live("host", None, debug) {
                 Ok(v) => {
                     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
                     std::process::exit(0);
@@ -25656,6 +25656,9 @@ mod lemonade_web;
 mod dead_run;
 #[cfg(feature = "host-services")]
 mod mcp_socket;
+// 2065-9hfj: browser.screenshot saves into the calling lane's forge.
+#[cfg(feature = "host-services")]
+mod screenshot_store;
 // 1969-7qm7: the grouped host tool index and the deprecated flat aliases.
 #[cfg(feature = "host-services")]
 mod host_tools;
@@ -25671,6 +25674,19 @@ mod lane_events;
 // bound to the tray. Needs the store, so `vault` as well.
 #[cfg(all(feature = "host-services", feature = "vault"))]
 mod cloudflare_mcp;
+// @trace order:3124-ys7n — counts, slows and repeats every provider API read.
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod provider_gate;
+// @trace order:3124-twya — r2.*: a project's private file storage. The ledger,
+// the signed requests, and the tools.
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_evict;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_ledger;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_store;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_tools;
 // @trace order:1966-47vt — cloud.usage: per-provider used vs free-tier cap,
 // read-only, beside the cloudflare.* family.
 #[cfg(all(feature = "host-services", feature = "vault"))]

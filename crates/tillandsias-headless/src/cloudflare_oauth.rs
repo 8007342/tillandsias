@@ -263,11 +263,12 @@ impl HttpClient for ReqwestHttpClient {
                 .await
                 .map_err(|e| transport_error("get", &e))?;
             let status = resp.status().as_u16();
+            let retry_after_s = retry_after_secs(resp.headers());
             let body = resp.text().await.map_err(|e| transport_error("get", &e))?;
             Ok(HttpResponse {
-                retry_after_s: None,
                 status,
                 body,
+                retry_after_s,
             })
         })
     }

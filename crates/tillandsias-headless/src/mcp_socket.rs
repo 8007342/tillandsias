@@ -510,6 +510,9 @@ fn host_tool_list(
     // 1966-47vt: cloud.usage, right after the cloudflare.* family.
     #[cfg(feature = "vault")]
     tools.push(crate::cloud_usage::descriptor());
+    // 3124-twya: listed only where the operator opened storage to this project.
+    #[cfg(feature = "vault")]
+    tools.extend(crate::r2_tools::descriptors(project_label));
     // 1860-auhm: the web-studio co-edit tools (webstudio.*, 1969-7qm7).
     tools.extend(crate::studio::tool_descriptors());
     // 1969-7qm7: the index tool, then the deprecated flat aliases last.
@@ -700,7 +703,7 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
             // Cloudflare tokens here, host-side; the forge only names it.
             #[cfg(feature = "vault")]
             if tool_name == crate::cloud_usage::TOOL_NAME {
-                let body = match crate::cloud_usage::call_live(args, debug) {
+                let body = match crate::cloud_usage::call_live(project_label, args, debug) {
                     Ok(result) => serde_json::json!({
                         "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                     }),
@@ -715,13 +718,36 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
             }
 
             #[cfg(feature = "vault")]
+            if crate::r2_tools::is_tool(tool_name) {
+                return Some(
+                    match crate::r2_tools::call(project_label, instance, tool_name, args) {
+                        Ok(v) => serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": req.get("id").cloned().unwrap_or(serde_json::Value::Null),
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(v),
+                        }),
+                        Err((text, data)) => {
+                            let mut e = mcp_error(req, text);
+                            e["error"]["data"] = data;
+                            e
+                        }
+                    },
+                );
+            }
+
+            #[cfg(feature = "vault")]
             if tool_name.starts_with("cloudflare.") {
-                let body = match crate::cloudflare_mcp::call_live(tool_name, args, debug) {
-                    Ok(result) => serde_json::json!({
-                        "result": tillandsias_browser_mcp::framing::tool_result_content(result)
-                    }),
-                    Err(e) => return Some(mcp_error(req, e)),
-                };
+                let body =
+                    match crate::cloudflare_mcp::call_live(project_label, tool_name, args, debug) {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err((text, data)) => {
+                            let mut e = mcp_error(req, text);
+                            e["error"]["data"] = data;
+                            return Some(e);
+                        }
+                    };
                 let mut resp = body;
                 resp["jsonrpc"] = serde_json::json!("2.0");
                 if let Some(id) = req.get("id") {
@@ -1858,6 +1884,12 @@ pub(crate) fn lane_browser_server(
     )
     .with_lane(instance)
     .with_windows(windows, debounce)
+    .with_screenshot_store(std::sync::Arc::new(
+        crate::screenshot_store::LaneScreenshots {
+            project: project.to_string(),
+            instance: instance.to_string(),
+        },
+    ))
 }
 
 /// Global registry tracking active per-lane MCP listeners.
