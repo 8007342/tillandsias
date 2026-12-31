@@ -184,6 +184,13 @@ used when the root has no `crates/tillandsias-plan/lua`.
   `expert-serve | starting`, and `tellme howto <question>` answers grounded
   with cheatsheet or checkout citations, or with a typed refusal
 
+#### Scenario: many commits, two index copies
+- **WHEN** a corpus change publishes a new index copy, or a forge starts
+- **THEN** only the served copy and the one it replaced remain (order
+  3121-wbzz), besides a copy still being embedded or replaced within the grace
+  period; and with too little free space no build starts, the served copy stays
+  and the reason is logged once
+
 ### Requirement: R8 — the image's binary serves unless the checkout's crate is newer
 <!-- req-id: be25dfec -->
 A forge on a project that carries `crates/tillandsias-plan` SHALL serve Local
