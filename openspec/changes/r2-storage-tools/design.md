@@ -114,7 +114,8 @@ The ledger knows its own operations. Others can use the same allowance: a web pa
 
 - The higher of the two numbers counts. A report can therefore only make the gateway stricter; a computer that lies low gains nothing.
 - Use is `known` when a report is younger than 24 hours (proposed). Hosts send one with a `put`, when the last is older than 6 hours. Nothing polls.
-- `unknown` refuses `put` and `evict`. `get` and `list` go on inside their daily limits.
+- `unknown` refuses `put` and any real eviction. `get`, `list` and the trial list of `r2.evict` go on inside their daily limits: they only read.
+- **Open until tried on real R2:** Cloudflare's S3 page does not list `x-amz-checksum-sha256` for `PutObject` (read 2026-12-31). If R2 keeps no checksum of its own, files are stored but `r2.pin` refuses them. The host also writes the sha256 as metadata, which names the content but was not checked by R2.
 - At first use, the ledger lists the bucket to count what is already there. Until that has finished, use is `unknown`.
 
 This needs one more read permission on the sign-in: **Account Analytics: Read**. The [token page](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/) names it for account analytics; the R2 page names none. It gives numbers, not files. "Workers R2 Storage Read" is not needed.
