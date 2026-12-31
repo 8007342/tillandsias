@@ -74,6 +74,10 @@ former behaviour: a session without the card, and a notice when one was present.
 - **WHEN** the host has neither an NVIDIA CDI device nor the WSL2 one
 - **THEN** the call exits 72 without waiting for a turn
 
+#### Scenario: A card that is not passed to Blender yet
+- **WHEN** that host has a render node, such as an AMD or Intel GPU on Linux
+- **THEN** the reason says that Tillandsias cannot give the card to Blender yet, not that there is none
+
 #### Scenario: The host does not run the script
 - **WHEN** the host lane is absent or refuses, and the forge has a cached bpy environment
 - **THEN** the call exits 72, and that environment is not used

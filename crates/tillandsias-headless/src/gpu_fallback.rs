@@ -52,7 +52,7 @@ pub fn engine_second_device() -> Option<&'static str> {
 
 /// A display-only `/dev/dri` (card0, no renderD*) cannot render an image.
 #[cfg(feature = "host-services")]
-fn has_render_node(dri: &std::path::Path) -> bool {
+pub(crate) fn has_render_node(dri: &std::path::Path) -> bool {
     std::fs::read_dir(dri).is_ok_and(|d| {
         d.flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with("renderD"))

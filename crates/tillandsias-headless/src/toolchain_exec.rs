@@ -781,7 +781,9 @@ pub(crate) fn blender_gpu(
         return Ok(wsl);
     }
     if !has_cdi {
-        return Err("this computer has no graphics card that Blender can use here".into());
+        return Err(no_device(crate::gpu_fallback::has_render_node(
+            std::path::Path::new("/dev/dri"),
+        )));
     }
     attach().map_err(|cause| {
         format!(
@@ -790,6 +792,19 @@ pub(crate) fn blender_gpu(
         )
     })?;
     Ok(vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()])
+}
+
+/// Why there is nothing to attach. A computer whose card Tillandsias does not
+/// hand to Blender yet (AMD or Intel on Linux, 3123-4nhd; NVIDIA without its CDI
+/// file) must not be told that it has none.
+fn no_device(render_node: bool) -> String {
+    if render_node {
+        "this computer has a graphics card, but Tillandsias cannot give it to Blender yet; \
+         that works for an NVIDIA card with a CDI file, and under WSL2"
+    } else {
+        "this computer has no graphics card"
+    }
+    .into()
 }
 
 /// The podman argv of that one trial: this session's image and id mapping.
@@ -892,7 +907,7 @@ fn gpu_missing(cause: &str) -> Refused {
     Refused {
         code: NO_CARD,
         why: format!(
-            "gpu_required: {cause}. This session was not started, because drawing without a card is too slow. \
+            "gpu_required: {cause}. This session was not started, because drawing in software is too slow. \
              A script that needs no GPU runs with TILLANDSIAS_GPU=0."
         ),
     }
@@ -2445,7 +2460,11 @@ mod tests {
         let at = plain.iter().position(|a| *a == image).unwrap();
 
         let none = blender_gpu(vec![], false, || panic!("no CDI spec, so no trial"));
-        assert!(none.unwrap_err().contains("no graphics card"));
+        let none = none.unwrap_err();
+        assert!([no_device(true), no_device(false)].contains(&none));
+        assert!(no_device(false).ends_with("has no graphics card"));
+        let undelivered = gpu_missing(&no_device(true)).why;
+        assert!(undelivered.contains("has a graphics card, but Tillandsias cannot give it"));
 
         let gpu = blender_gpu(vec![], true, || Ok(())).unwrap();
         assert_eq!(gpu, ["--device", "nvidia.com/gpu=all"]);
