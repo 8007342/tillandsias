@@ -304,27 +304,53 @@ fn group_exists() -> bool {
 }
 
 fn status(root: &Path, live: bool) -> String {
+    let swaps = live.then(|| std::fs::read_to_string("/proc/swaps"));
+    status_line(root, swaps)
+}
+
+/// The status line. `swaps` is what reading /proc/swaps gave, or `None` under a
+/// `--prefix`, where no swap can be active.
+///
+/// 3119-348r: a path this user may not look at is `not-visible`, never missing
+/// (/etc/polkit-1/rules.d is closed to normal users), and a swapfile is matched
+/// by NAME, as the helper does: the kernel lists it by its path inside its
+/// mount, which need not start with SWAP_DIR.
+fn status_line(root: &Path, swaps: Option<std::io::Result<String>>) -> String {
     let paths = removal_paths();
-    let present = paths.iter().filter(|p| root_join(root, p).exists()).count();
+    let mut present = 0usize;
+    let mut hidden = Vec::new();
+    for p in &paths {
+        match root_join(root, p).try_exists() {
+            Ok(true) => present += 1,
+            Ok(false) => {}
+            Err(_) => hidden.push(*p),
+        }
+    }
+    let total = paths.len();
     let installed = match present {
         0 => "no".to_string(),
-        n if n == paths.len() => "yes".to_string(),
-        n => format!("partial-{n}/{}", paths.len()),
+        n if n == total => "yes".to_string(),
+        n if n + hidden.len() == total => format!("unconfirmed-{n}/{total}"),
+        n => format!("partial-{n}/{total}"),
     };
-    // Active per-launch swapfiles: /proc/swaps lines under SWAP_DIR.
-    let active = if live {
-        let dir = swap_dir(root).display().to_string();
-        std::fs::read_to_string("/proc/swaps")
-            .map(|t| {
-                t.lines()
-                    .filter(|l| l.starts_with(&format!("{dir}/tillandsias-")))
-                    .count()
-            })
-            .unwrap_or(0)
-    } else {
-        0
+    let active = match swaps {
+        None => "0".to_string(),
+        Some(Ok(t)) => t.lines().filter(|l| is_forge_swap(l)).count().to_string(),
+        Some(Err(_)) => "unknown".to_string(),
     };
-    format!("ok:swap-status:installed={installed}:active={active}")
+    let mut line = format!("ok:swap-status:installed={installed}:active={active}");
+    if !hidden.is_empty() {
+        line.push_str(&format!(":not-visible={}", hidden.join(",")));
+    }
+    line
+}
+
+/// Is this /proc/swaps line a per-launch swapfile (`tillandsias-<id>`)?
+fn is_forge_swap(line: &str) -> bool {
+    line.split_whitespace()
+        .next()
+        .and_then(|path| path.rsplit('/').next())
+        .is_some_and(|name| name.starts_with("tillandsias-"))
 }
 
 fn run_system(prog: &str, args: &[&str]) -> Result<(), String> {
@@ -474,5 +500,59 @@ mod tests {
             .unwrap();
             assert!(!changed, "{p}");
         }
+    }
+
+    /// 3119-348r: measured on macuahuitl, a normal user got `partial-5/6` because
+    /// the polkit directory is closed to them. That is not a missing file.
+    #[test]
+    fn status_says_not_visible_for_a_file_it_may_not_look_at() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        install(d.path(), false, "tester").unwrap();
+        let rules = root_join(d.path(), "/etc/polkit-1/rules.d");
+        let mode =
+            |m| std::fs::set_permissions(&rules, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o000);
+        let closed = std::fs::read_dir(&rules).is_err();
+        let hidden = status(d.path(), false);
+        std::fs::remove_file(root_join(d.path(), CONF_PATH)).unwrap();
+        let hidden_and_missing = status(d.path(), false);
+        mode(0o755);
+        let missing = status(d.path(), false);
+        // root reads through mode 000, so nothing is hidden from it
+        if closed {
+            assert_eq!(
+                hidden,
+                format!(
+                    "ok:swap-status:installed=unconfirmed-5/6:active=0:not-visible={POLKIT_PATH}"
+                )
+            );
+            assert_eq!(
+                hidden_and_missing,
+                format!("ok:swap-status:installed=partial-4/6:active=0:not-visible={POLKIT_PATH}")
+            );
+        }
+        assert_eq!(missing, "ok:swap-status:installed=partial-5/6:active=0");
+    }
+
+    /// 3119-348r: the kernel lists a swapfile by its path inside its mount.
+    #[test]
+    fn status_counts_forge_swapfiles_by_name_wherever_the_kernel_lists_them() {
+        let d = tempfile::tempdir().unwrap();
+        let active = |swaps| status_line(d.path(), Some(swaps));
+        let table = "Filename\tType\tSize\tUsed\tPriority\n\
+            /swap/tillandsias-a-1 file 25165820 0 10\n\
+            /var/swap/tillandsias-b-2 file 8388604 0 10\n\
+            /swap/tillandsias-old/other.swap file 8388604 0 -2\n\
+            /dev/zram0 partition 8388604 0 100\n";
+        assert_eq!(
+            active(Ok(table.into())),
+            "ok:swap-status:installed=no:active=2"
+        );
+        let gone = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            active(Err(gone)),
+            "ok:swap-status:installed=no:active=unknown"
+        );
     }
 }

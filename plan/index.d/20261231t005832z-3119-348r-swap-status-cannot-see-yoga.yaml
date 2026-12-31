@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: swap-status-separates-cannot-see-from-missing-and-counts-active-swap-by-name
+    order: 3119-348r
+    title: "tillandsias --swap status says when it cannot see a file, and counts an active forge swapfile whatever path the kernel lists it under"
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [swap, forge, rust]
+    size: S
+    depends_on: []
+    related: [1448-kmyn, 2981-3ueb, 3118-2rmb]
+    owned_files: [crates/tillandsias-headless/src/swap_cmd.rs, scripts/lua/test-forge-swap-service.lua]
+    unscoreable: "the fixture is gate step 440 and has no litmus of its own"
+    verifiable_closure: "cargo test -p tillandsias-headless --bin tillandsias swap_cmd passes with a test for each cause, each red on the status code before the fix."
+    context: |
+      MEASURED by macuahuitl-fedora 2026-12-30, app v56.12.30.1, as a normal user. The answer was `ok:swap-status:installed=partial-5/6:active=0` while a forge's 24 GB swapfile was active as /swap/tillandsias-... and its unit was active.
+      Cause 1, read from swap_cmd.rs. status() counts a path with Path::exists(), which is false for "permission denied" as well as for "missing". /etc/polkit-1/rules.d is mode 750 root:polkitd, on yoga too, so a normal user can never see the polkit rule.
+      Cause 2, read from swap_cmd.rs. active counts /proc/swaps lines that start with SWAP_DIR/tillandsias-. The kernel lists a swapfile by its path inside its mount, so the prefix does not match. The helper had the same fault and matches by file name since 2981-3ueb.
+      Nothing acts on this status. swap_cmd is called only from the --swap dispatch in main.rs, and the only other reader of the line is the fixture. The launch checks the unit template itself.
+    exit_criteria:
+      - "A file the caller may not look at is reported as not visible, never as missing."
+      - "A forge swapfile listed under any directory in /proc/swaps is counted, and other swaps are not."
+      - "An unreadable /proc/swaps is not reported as zero."
+    next_action: "Fix goes on work/3119-348r, stacked on work/3118-2rmb (PR #2845)."
+    events:
+      - {type: filed, ts: "2026-12-31T00:58:31Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed at the coordinator's request; no open row covered it."}

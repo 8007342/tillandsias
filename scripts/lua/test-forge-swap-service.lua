@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
--- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb, order:3118-muhn, order:3118-2rmb
+-- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb, order:3118-muhn, order:3118-2rmb, order:3119-348r
 --
 -- test-forge-swap-service.lua — the non-root arms of 1376-8zdz's closure, and of
 -- 1448-kmyn's (arms 8-12: the binary's own --swap on|off|status). PORTED from
@@ -466,6 +466,16 @@ else
         "rc=" .. tostring(rbad) .. " " .. obad)
 
     local st_on = swapbin("--swap", "status", "--prefix", B)
+    -- 3119-348r: a normal user may not look into rules.d. That is not a missing file.
+    local RD = B .. "/etc/polkit-1/rules.d"
+    T:must{ "chmod", "000", RD }
+    local closed = not exists(RD .. "/50-tillandsias-swap.rules")
+    local st_hid = swapbin("--swap", "status", "--prefix", B)
+    T:must{ "chmod", "755", RD }
+    if closed then
+        T:arm("11b status calls a polkit rule it may not look at not visible, never missing",
+            st_hid == "ok:swap-status:installed=unconfirmed-5/6:active=0:not-visible=/etc/polkit-1/rules.d/50-tillandsias-swap.rules", st_hid)
+    else skp("11b: this user reads through a mode 000 directory (root)") end
     T:must{ "mkdir", "-p", B .. "/var/swap" }
     T:must{ "touch", B .. "/var/swap/tillandsias-launch-1", B .. "/var/swap/forge-live.swap" }
     local o10, r10 = swapbin("--swap", "off", "--prefix", B)
