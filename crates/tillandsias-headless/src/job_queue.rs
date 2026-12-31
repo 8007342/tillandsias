@@ -667,12 +667,7 @@ impl JobQueue {
         if job.not_before > now {
             return Some(Hold::Backoff);
         }
-        let running_in_class = self
-            .jobs
-            .values()
-            .filter(|j| j.state == State::Running && j.class == job.class)
-            .count() as u64;
-        if running_in_class >= self.limits[job.class].running_limit {
+        if self.class_is_full(job) {
             return Some(Hold::ClassLimit);
         }
         let [need, available, _, floor] = self.memory_figures(job, now, snap);
@@ -680,6 +675,26 @@ impl JobQueue {
             return Some(Hold::Memory);
         }
         None
+    }
+
+    fn class_is_full(&self, job: &Job) -> bool {
+        let running = self
+            .jobs
+            .values()
+            .filter(|j| j.state == State::Running && j.class == job.class)
+            .count() as u64;
+        running >= self.limits[job.class].running_limit
+    }
+
+    /// The job `lane` offers now: its first whose class has a free place, or its
+    /// head when none has. Passing a full class cannot starve it: only a job of
+    /// that class can take the place it waits for, and those keep their order.
+    fn lane_candidate(&self, lane: &str) -> Option<String> {
+        let q = self.waiting.get(lane)?;
+        q.iter()
+            .find(|id| !self.class_is_full(&self.jobs[*id]))
+            .or_else(|| q.front())
+            .cloned()
     }
 
     /// `[need, available, reserved, floor]` in bytes for `job` now (3082-ysgb):
@@ -736,12 +751,14 @@ impl JobQueue {
         outbox.entry(job.lane.clone()).or_default().push(event);
     }
 
-    /// The oldest head job that has been skipped too often.
+    /// The oldest job some lane offers that has been skipped too often. A job
+    /// whose class is full reserves nothing: no other class can take its place.
     fn reserved_head(&self) -> Option<String> {
         self.waiting
-            .values()
-            .filter_map(|q| q.front())
-            .map(|id| &self.jobs[id])
+            .keys()
+            .filter_map(|lane| self.lane_candidate(lane))
+            .map(|id| &self.jobs[&id])
+            .filter(|j| !self.class_is_full(j))
             .filter(|j| j.skips >= self.policy.reserved_after_skips)
             .min_by_key(|j| j.seq)
             .map(|j| j.id.clone())
@@ -760,7 +777,7 @@ impl JobQueue {
             let mut skipped: Vec<String> = Vec::new();
             for k in 0..n {
                 let lane = self.lanes[(start + k) % n].clone();
-                let Some(head) = self.waiting.get(&lane).and_then(|q| q.front()).cloned() else {
+                let Some(head) = self.lane_candidate(&lane) else {
                     continue;
                 };
                 if let Some(r) = self.reserved_head()
@@ -778,7 +795,7 @@ impl JobQueue {
                     }
                     Some(hold) => {
                         self.set_hold(&head, hold, now, snap);
-                        if matches!(hold, Hold::Memory | Hold::ClassLimit) {
+                        if hold == Hold::Memory {
                             skipped.push(head);
                         }
                     }
@@ -825,14 +842,23 @@ impl JobQueue {
         admitted
     }
 
-    /// A queued job that is not its lane's head waits for its turn.
+    /// A queued job its lane does not offer now waits for a place in its class,
+    /// or for its turn.
     fn mark_turns(&mut self) {
-        for q in self.waiting.values() {
-            for id in q.iter().skip(1) {
-                if let Some(j) = self.jobs.get_mut(id) {
-                    j.hold = Some(Hold::Turn);
-                }
+        let mut holds = Vec::new();
+        for (lane, q) in &self.waiting {
+            let offered = self.lane_candidate(lane);
+            for id in q.iter().filter(|id| Some(*id) != offered.as_ref()) {
+                let hold = if self.class_is_full(&self.jobs[id]) {
+                    Hold::ClassLimit
+                } else {
+                    Hold::Turn
+                };
+                holds.push((id.clone(), hold));
             }
+        }
+        for (id, hold) in holds {
+            self.jobs.get_mut(&id).unwrap().hold = Some(hold);
         }
     }
 
@@ -1852,6 +1878,55 @@ mod tests {
         }
         let next = q.on_event(500, snap(13.0));
         assert_eq!(next.first(), Some(&heavy), "{next:?}");
+    }
+
+    /// 3118-mrnm, measured in visual-chess: a second heavy job held eight others
+    /// of its lane although their classes had free places.
+    #[test]
+    fn a_job_whose_class_is_full_lets_the_other_classes_pass() {
+        let mut q = queue();
+        let s = snap(64.0);
+        let first = q.submit("a", &job("heavy1", "heavy", true)).unwrap();
+        q.on_event(0, s);
+        let second = q.submit("a", &job("heavy2", "heavy", true)).unwrap();
+        let third = q.submit("a", &job("heavy3", "heavy", true)).unwrap();
+        // More than reserved_after_skips: a full class never becomes `reserved`.
+        for i in 0..5 {
+            q.submit("a", &job(&format!("light{i}"), "light", true))
+                .unwrap();
+        }
+        q.submit("b", &job("other-lane", "light", true)).unwrap();
+        q.on_event(500, s);
+        assert_eq!(running(&q).len(), 7, "heavy1 and all six light jobs");
+        for id in [&second, &third] {
+            assert_eq!(q.status("a", id).unwrap()["holding"], "class-limit");
+        }
+        assert_eq!(q.jobs[&second].skips, 0);
+        // Its place frees: the heavy jobs keep their own order.
+        q.on_exit(&first, 0);
+        assert_eq!(q.on_event(1000, s), [second]);
+    }
+
+    /// Once its class has a place, a heavy job that lacks memory is protected
+    /// from the light ones behind it in its own lane and in others.
+    #[test]
+    fn a_job_that_passed_no_longer_passes_once_memory_is_what_holds() {
+        let mut q = queue();
+        let first = q.submit("a", &job("heavy1", "heavy", true)).unwrap();
+        q.on_event(0, snap(64.0));
+        let second = q.submit("a", &job("heavy2", "heavy", true)).unwrap();
+        q.on_exit(&first, 0);
+        let behind = q.submit("a", &job("light-a", "light", true)).unwrap();
+        for i in 0..6 {
+            q.submit("b", &job(&format!("light{i}"), "light", true))
+                .unwrap();
+        }
+        // heavy needs 8 + 4 = 12 GiB; lights need 1 + 4.
+        q.on_event(500, snap(11.9));
+        assert_eq!(running(&q).len(), 3, "three from lane b, then reserved");
+        assert_eq!(q.status("a", &second).unwrap()["holding"], "memory");
+        assert_eq!(q.status("a", &behind).unwrap()["holding"], "turn");
+        assert_eq!(q.on_event(1000, snap(13.0)).first(), Some(&second));
     }
 
     /// 2094-ay52 arm 5.

@@ -89,16 +89,24 @@ MUST NOT let one tier's residency starve the jobs the others are watching.
 ### Requirement: Lanes take turns and a large job is not starved
 
 Lanes with a waiting job MUST be served round-robin, one admission per lane
-per round, first in first out within a lane. A host session's lane MUST be
-treated as any other lane. A lane's head job that does not fit MAY be
-skipped at most 3 times; after that no newer job from any lane MUST be
-admitted until it fits. `queue.status` MUST name the single rule holding a
+per round. Within a lane, jobs of one class MUST be admitted first in first
+out, and a job whose class is at its running limit MUST NOT hold back jobs of
+other classes. A host session's lane MUST be treated as any other lane. A job
+whose class has a free place but whose memory does not fit MAY be skipped at
+most 3 times; after that no newer job from any lane MUST be admitted until it
+fits. `queue.status` MUST name the single rule holding a
 queued job from the closed set `pressure`, `memory`, `class-limit`, `turn`,
 `reserved-behind`.
 
 #### Scenario: A lane cannot starve another by submitting more
 - **WHEN** lane A has 10 queued jobs and lane B submits 1
 - **THEN** lane B's job is admitted no later than second
+
+#### Scenario: A full class does not hold back the others
+- **WHEN** a `heavy` job runs, a second `heavy` job waits on `class-limit`, and
+  `light` jobs wait behind it in the same lane
+- **THEN** the `light` jobs are admitted while memory fits them
+- **AND** the second `heavy` job is the next `heavy` job admitted
 
 #### Scenario: Small jobs do not starve a heavy one
 - **WHEN** a `heavy` job has been skipped 3 times in favour of `light` jobs

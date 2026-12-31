@@ -88,11 +88,14 @@ admission timer.
 ### 2.4 Fairness
 
 - Lanes with a waiting job are served round-robin, one admission per lane per
-  round. Within a lane, first in, first out.
+  round. Within a lane, first in, first out per class: a job whose class is
+  at its running limit is passed by later jobs of other classes (3118-mrnm).
 - A host session's lane is a lane like any other.
-- A lane's head job that does not fit is skipped, and the next lane is tried.
-  After 3 skips it is `reserved`: nothing newer is admitted from any lane
-  until it fits. Small jobs cannot starve a large one indefinitely.
+- The job a lane offers is skipped when memory does not fit it, and the next
+  lane is tried. After 3 skips it is `reserved`: nothing newer is admitted
+  from any lane until it fits. Small jobs cannot starve a large one
+  indefinitely. A wait on `class-limit` is not a skip: only a job of the same
+  class can take that place, and those keep their order.
 - `queue.status` reports the position and the one rule that is holding the
   job (`pressure`, `memory`, `class-limit`, `turn`, `reserved-behind`), so an
   agent reads why it waits without asking a model.
