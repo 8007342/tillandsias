@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: expert-index-copies-share-unchanged-segments
+    order: 3121-9a9k
+    title: "A new expert index copy shares its unchanged segments with the one before it, instead of writing the whole index again"
+    status: ready
+    kind: enhancement
+    priority: p3
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, disk, rust]
+    size: M
+    depends_on: []
+    related: [3121-wbzz, 2937-xdxy, 2934-qdpy]
+    owned_files: [crates/tillandsias-plan/src/project_embed.rs, images/default/forge-expert-corpus.sh]
+    verifiable_closure: "cargo test -p tillandsias-plan project_embed includes a test where one changed file out of many adds only the changed chunks' bytes to disk."
+    context: |
+      A copy is about 1.5 GB on macuahuitl. A commit that changes one file reuses every other vector, but writes all of them again.
+      WHY A HARD LINK ALONE DOES NOT WORK, by reading project_embed.rs. A segment stores positions.txt, the index of each chunk in that copy's queue, and the queue is ordered newest source first. One changed file moves the positions of everything after it, so segments of two copies are not the same bytes. Segments would first have to name a chunk by its content hash. The reader and the resume path both use positions.
+      The base files (chunks.jsonl, vectors.jsonl) are identical between copies when no spec, cheatsheet or top-level document changed, so those could be linked without that change.
+      With 3121-wbzz two copies remain, so this saves at most about one copy per project, plus the write on every commit.
+    exit_criteria:
+      - "Measured first: the share of a copy that is base files, segments and chunk text."
+      - "After a one-file commit the new copy's own disk use is in proportion to the change."
+      - "Deleting the older copy leaves the newer one whole."
+    next_action: "Measure one real copy by file, then choose between linking the base files only and segments keyed by content hash."
+    events:
+      - {type: filed, ts: "2026-12-31T14:24:37Z", host: yoga, agent_id: linux-yoga-claude, summary: "Split from 3121-wbzz: more than a small change."}
