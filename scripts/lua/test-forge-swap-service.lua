@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
--- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb
+-- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb, order:3118-muhn
 --
 -- test-forge-swap-service.lua — the non-root arms of 1376-8zdz's closure, and of
 -- 1448-kmyn's (arms 8-12: the binary's own --swap on|off|status). PORTED from
@@ -291,12 +291,23 @@ do
     local SD = W.abs .. "/swapcap"
     T:must{ "mkdir", "-p", SD }
     fs.write(W.rel .. "/meminfo", "MemTotal:       16000000 kB\n")   -- 16.4 GB -> cap 32 GB
-    local E = { TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/meminfo", SWAP_DIR = SD }
+    -- 3118-muhn: the helper runs only on Linux and sizes files with GNU `stat -c %s`. A
+    -- BSD stat has no -c, so every file counted 0 and the cap was never reached here. Such
+    -- a host gets a stat that answers that one question, as it gets a fake meminfo.
+    -- The sizes are in bytes: "16GB" is 16 GiB to a BSD truncate.
+    local path = PATH
+    if select(2, run({ "stat", "-c", "%s", W.abs .. "/meminfo" })) ~= 0 then
+        T:must{ "mkdir", "-p", W.abs .. "/stubcap" }
+        fs.write(W.rel .. "/stubcap/stat", "#!/bin/sh\n[ \"$1 $2 $3\" = '-c %s --' ] || exit 64\nexec /usr/bin/stat -f %z -- \"$4\"\n")
+        T:must{ "chmod", "+x", W.abs .. "/stubcap/stat" }
+        path = W.abs .. "/stubcap:" .. PATH
+    end
+    local E = { PATH = path, TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/meminfo", SWAP_DIR = SD }
     local function capped(free) local g, rc = helper({ "size-capped", free }, E); return rc == 0 and g or "refused" end
     local a1 = capped("250")
-    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-1" }
+    T:must{ "truncate", "-s", "16000000000", SD .. "/tillandsias-c-1" }
     local a2 = capped("250")
-    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-2" }
+    T:must{ "truncate", "-s", "16000000000", SD .. "/tillandsias-c-2" }
     local a3 = capped("250")
     T:arm("7b the total is capped at 2x RAM: none -> 24, 16 used -> 16, 32 used -> refused",
         a1 == "24" and a2 == "16" and a3 == "refused", a1 .. " " .. a2 .. " " .. a3)
