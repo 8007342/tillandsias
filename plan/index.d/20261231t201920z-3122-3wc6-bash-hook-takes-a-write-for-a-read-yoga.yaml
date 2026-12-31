@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-expert-tool-first-rule-tells-a-write-from-a-hand-read
+    order: 3122-3wc6
+    title: "The Bash hook's expert-tool-first rule tells writing a file from reading it, and a refusal says nothing in the command ran"
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [bash-policy, hooks, forge, rust]
+    size: S
+    depends_on: []
+    related: [3073-2eep, 1443-we89]
+    owned_files: [crates/tillandsias-plan/src/bash_policy.rs, crates/tillandsias-plan/src/main.rs, scripts/lua/test-pretooluse-command-policy.lua]
+    verifiable_closure: "cargo test -p tillandsias-plan --lib bash_policy passes with a_write_is_not_a_hand_read_and_a_read_still_is, which is red on the rule before the fix."
+    context: |
+      REPORTED by the coordinator 2026-12-31 from the EXPLAiN forge. `cat > plan/x.md` with a heredoc was refused as reading plan/x.md by hand. The refusal cancels the whole Bash call, so a commit after it was silently skipped.
+      CAUSE, by reading. expert_tool_first looked at every word after the program, and a redirect's target is such a word.
+    exit_criteria:
+      - "A cat whose output goes to a file is a write and runs, with or without a heredoc."
+      - "A real read is still refused: cat of a steered path, input from `<`, output to a device, a quoted `>`, and a grep or rg over a steered path even into a file."
+      - "Every refusal the hook prints says that nothing in the command ran."
+    next_action: "Fix goes on work/3122-3wc6. The operator reviews the new one-line note's wording."
+    events:
+      - {type: filed, ts: "2026-12-31T20:19:20Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed and taken at the coordinator's request."}
