@@ -98,7 +98,7 @@ fn one(mut c: std::net::TcpStream, w: &Shared) {
                 let mut x = "<ListBucketResult><IsTruncated>false</IsTruncated>".to_string();
                 for (k, (b, _)) in &w.objects {
                     x += &format!(
-                        "<Contents><Key>{k}</Key><Size>{}</Size></Contents>",
+                        "<Contents><Key>{k}</Key><LastModified>2020-01-01T00:00:00Z</LastModified><Size>{}</Size></Contents>",
                         b.len()
                     );
                 }
@@ -177,6 +177,7 @@ fn t() -> T {
         setup,
         files: Arc::new(Dir(dir.path().into())),
         reported: Arc::new(|| Ok(Reported::default())),
+        rules: Arc::new(|| Ok(None)),
         ledger: Arc::new(File(dir.path().join("host/ledger.json"))),
         clock: Arc::new(crate::provider_gate::Real),
         counts: dir.path().join("host/calls.json"),
@@ -354,6 +355,46 @@ fn r2_tools_what_is_approved_or_pinned_is_not_deleted() {
 }
 
 #[test]
+fn r2_tools_evict_only_lists_and_any_doubt_stops_it() {
+    let mut t = t();
+    let ev = |t: &T| t.go("r2.evict", json!({}));
+    assert_eq!(ev(&t).unwrap_err().reason, "no-policy");
+    t.env.rules = Arc::new(|| {
+        Ok(Some(
+            "free_down_to_gb = 0\n[[rule]]\nfiles = \"clips/*\"\nkeep_newest = 1\n".into(),
+        ))
+    });
+    // The account's use is not needed for a list.
+    t.env.reported = Arc::new(reported_live);
+    for k in ["a", "b", "c", "d"] {
+        t.place(&format!("clips/{k}"), k);
+    }
+    assert!(ev(&t).unwrap_err().reason.contains("pins-missing"));
+    let pins = |sha: &str| {
+        format!(
+            r#"{{"version":1,"complete":true,"seq":1,"pins":[{{"key":"clips/a","sha256":"{sha}"}}]}}"#
+        )
+    };
+    t.place(NOTES, "{\"pins_seq\":1}\n");
+    t.place(PINS, &pins(&sha256_hex(b"other")));
+    assert_eq!(ev(&t).unwrap_err().reason, "approved-file-differs");
+    t.place(PINS, &pins(&sha256_hex(b"a")));
+    t.go("r2.pin", json!({"key": "clips/b"})).unwrap();
+    let v = ev(&t).unwrap();
+    // a is approved, b pinned, d the newest by name on equal dates.
+    assert_eq!(v["would_delete_files"], 1, "{v}");
+    assert_eq!(v["would_delete"][0]["key"], "clips/c");
+    assert_eq!(
+        t.go("r2.evict", json!({"dry_run": false}))
+            .unwrap_err()
+            .reason,
+        "unknown-argument"
+    );
+    assert_eq!(t.sent("DELETE"), 0);
+    assert!(t.stored("clips/c").is_some());
+}
+
+#[test]
 fn r2_tools_without_a_checksum_in_storage_there_is_no_pin() {
     let t = t();
     t.world.lock().unwrap().keeps_checksum = false;
@@ -457,7 +498,7 @@ fn r2_tools_an_unopened_project_gets_a_useful_answer_and_no_tools() {
     }
     let size: usize = all_descriptors().iter().map(|d| d.to_string().len()).sum();
     assert!(
-        size < 2_600,
+        size < 2_800,
         "{size}: an agent carries this in every first turn"
     );
 }

@@ -302,3 +302,27 @@ operator opened in `r2.toml` on this computer.
 
 - **WHEN** storage kept the file but its answer never arrived
 - **THEN** the host asks storage, and the file is counted once and reported stored
+
+### Requirement: r2.evict lists what would go and deletes nothing
+<!-- req-id: 3125f7a2 -->
+
+`r2.evict` (order 3125-h3c3) SHALL take no argument and return a list. No call
+SHALL make it delete.
+
+- The rules SHALL be read from `.tillandsias/r2-policy.toml` on the project's
+  default branch in its git mirror, never from a forge's working copy.
+- It SHALL never list a pinned or approved file, one of the newest `keep_newest`
+  of its group, one younger than `min_age_days` (30 without a value), one with
+  an unreadable date, one no rule is about, or a name under `state/`.
+- It SHALL list the oldest first, and only until `free_down_to_gb` is reached.
+- It SHALL refuse to list anything when the approvals cannot be trusted, or when
+  an approved file is not stored with the approved content.
+
+@trace spec:mcp-tool-socket, order:3125-h3c3
+
+#### Scenario: A trial list
+
+- **WHEN** an agent calls `r2.evict` for a project with rules
+- **THEN** it gets the files the rules would let go, their sizes, and why the
+  others stay
+- **AND** every file is still stored

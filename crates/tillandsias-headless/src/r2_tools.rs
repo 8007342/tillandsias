@@ -101,6 +101,12 @@ fn all_descriptors() -> Vec<Value> {
             json!({"key": key}),
             json!(["key"]),
         ),
+        tool(
+            "r2.evict",
+            "List what the project's clean-up rules would delete to make room. It deletes nothing: show the list to the user.",
+            json!({}),
+            json!([]),
+        ),
     ]
 }
 
@@ -165,6 +171,8 @@ trait LaneFiles: Send + Sync {
 }
 
 type Use = dyn Fn() -> Result<Reported, Stop> + Send + Sync;
+/// The project's clean-up rules, from its default branch; `None` without a file.
+type Rules = dyn Fn() -> Result<Option<String>, Stop> + Send + Sync;
 
 /// What a call needs; owned, because an upload may outlive the call.
 #[derive(Clone)]
@@ -174,6 +182,7 @@ struct Env {
     store: Arc<dyn Store>,
     files: Arc<dyn LaneFiles>,
     reported: Arc<Use>,
+    rules: Arc<Rules>,
     ledger: Arc<File>,
     clock: Arc<dyn Clock + Send + Sync>,
     counts: PathBuf,
@@ -310,20 +319,75 @@ impl Env {
         })
     }
 
+    fn whole_bucket(&self) -> Result<Vec<crate::r2_store::Listed>, Stop> {
+        let (mut all, mut from) = (Vec::new(), None);
+        loop {
+            let (some, next) = self.page("", from.as_deref())?;
+            all.extend(some);
+            match next {
+                Some(n) => from = Some(n),
+                None => return Ok(all),
+            }
+        }
+    }
+
+    /// The clean-up rules' trial list. It only reads, so it answers while the
+    /// account's use is unknown.
+    fn evict(&self) -> Result<Value, Stop> {
+        let text = (self.rules)()?.ok_or_else(|| {
+            bad(
+                "no-policy",
+                "the project has no clean-up rules; the user decides them, in .tillandsias/r2-policy.toml on the default branch",
+            )
+        })?;
+        let policy = crate::r2_evict::Policy::read(&text).map_err(|why| {
+            bad(
+                why,
+                "tell the user that .tillandsias/r2-policy.toml on the default branch has a mistake",
+            )
+        })?;
+        let approved = self.approved()?;
+        let listed = self.whole_bucket()?;
+        for (key, sha) in &approved {
+            let known = self
+                .ledger
+                .with(|l| l.object(&self.project, key).cloned())?;
+            let there = match known.filter(|o| o.content().is_some()) {
+                Some(o) => Some(o),
+                None => self.head(key)?,
+            };
+            let same = there.as_ref().and_then(Object::content) == Some(sha)
+                && listed.iter().any(|o| o.0 == *key);
+            if !same {
+                return Err(Stop::new(
+                    "unknown",
+                    "approved-file-differs",
+                    format!(
+                        "delete nothing; tell the user that the approved file {key:?} is not stored as they approved it"
+                    ),
+                ));
+            }
+        }
+        let mut protected: std::collections::BTreeSet<String> = approved.into_keys().collect();
+        protected.extend(self.ledger.with(|l| l.pinned(&self.project))?);
+        Ok(crate::r2_evict::plan(
+            &policy,
+            &listed,
+            &protected,
+            self.now(),
+        ))
+    }
+
     /// Use is known: the account's figures were read, and what the bucket held
     /// before this ledger began is counted.
     fn known(&self) -> Result<Reported, Stop> {
         let r = (self.reported)()?;
         if !self.ledger.with(|l| l.counted(&self.project))? {
-            let (mut all, mut from) = (Vec::new(), None);
-            loop {
-                let (some, next) = self.page("", from.as_deref())?;
-                all.extend(some.into_iter().map(|(k, s, _)| (k, s)));
-                match next {
-                    Some(n) => from = Some(n),
-                    None => break,
-                }
-            }
+            let all = self
+                .whole_bucket()?
+                .into_iter()
+                .map(|o| (o.0, o.1))
+                .collect();
             self.ledger.with(|l| l.count_bucket(&self.project, all))?;
         }
         Ok(r)
@@ -511,6 +575,7 @@ impl Env {
     fn call(&self, name: &str, a: &Args) -> Result<Value, Stop> {
         match name {
             "r2.usage" => self.usage(),
+            "r2.evict" => self.evict(),
             "r2.list" => self.list(a.opt("prefix")?.unwrap_or(""), a.opt("cursor")?),
             "r2.get" => self.get(a.need("key")?, &a.path()?),
             "r2.put" => self.put(&a.path()?, a.need("key")?, a.opt("content_type")?),
@@ -568,7 +633,7 @@ struct Args<'a>(&'a Map<String, Value>);
 impl Args<'_> {
     fn check(&self, name: &str) -> Result<(), Stop> {
         let known: &[&str] = match name {
-            "r2.usage" => &[],
+            "r2.usage" | "r2.evict" => &[],
             "r2.list" => &["prefix", "cursor"],
             "r2.get" => &["key", "path"],
             "r2.put" => &["path", "key", "content_type"],
@@ -709,6 +774,34 @@ fn reported_live() -> Result<Reported, Stop> {
     })
 }
 
+/// The rules file as the project's git mirror has it on its default branch.
+fn rules_live(project: &str) -> Result<Option<String>, Stop> {
+    let git = |args: &[&str]| {
+        tillandsias_podman::podman_cmd_sync()
+            .args(crate::licence_consent::mirror_git_argv(project, args))
+            .output_bounded(Duration::from_secs(15))
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let no_mirror = || {
+        Stop::new(
+            "unknown",
+            "git-mirror-unreadable",
+            "try once more; if it repeats, tell the user that the project's git mirror did not answer",
+        )
+    };
+    // "No such file" and "no answer" must not look alike.
+    let there =
+        git(&["ls-tree", "--name-only", "HEAD", crate::r2_evict::POLICY]).ok_or_else(no_mirror)?;
+    if there.trim().is_empty() {
+        return Ok(None);
+    }
+    git(&["show", &format!("HEAD:{}", crate::r2_evict::POLICY)])
+        .map(Some)
+        .ok_or_else(no_mirror)
+}
+
 fn live(project: &str, instance: &str) -> Result<Env, Stop> {
     let setup = setup(project)?;
     let vault = crate::vault_bootstrap::VaultCloudflareTokenStore {
@@ -744,6 +837,10 @@ fn live(project: &str, instance: &str) -> Result<Env, Stop> {
             instance: instance.into(),
         }),
         reported: Arc::new(reported_live),
+        rules: Arc::new({
+            let project = project.to_string();
+            move || rules_live(&project)
+        }),
         ledger: Arc::new(File(state.join("r2-ledger.json"))),
         clock: Arc::new(crate::provider_gate::Real),
         counts: crate::provider_gate::counts_file(),

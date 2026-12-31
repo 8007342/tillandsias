@@ -353,6 +353,14 @@ impl Ledger {
             .is_some()
     }
 
+    pub fn pinned(&self, project: &str) -> Vec<String> {
+        let book = self.projects.get(project);
+        let all = book.into_iter().flat_map(|b| &b.objects);
+        all.filter(|(_, o)| o.pinned)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
     pub fn counted(&self, project: &str) -> bool {
         self.projects.get(project).is_some_and(|b| b.counted)
     }

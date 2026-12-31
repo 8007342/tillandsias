@@ -25686,6 +25686,8 @@ mod provider_gate;
 // @trace order:3124-twya — r2.*: a project's private file storage. The ledger,
 // the signed requests, and the tools.
 #[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_evict;
+#[cfg(all(feature = "host-services", feature = "vault"))]
 mod r2_ledger;
 #[cfg(all(feature = "host-services", feature = "vault"))]
 mod r2_store;
