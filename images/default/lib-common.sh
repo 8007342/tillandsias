@@ -2118,6 +2118,9 @@ ensure_forge_spec_index() {
             echo "[spec-index] skipped (no-ensure-script): ${ensure} absent and no ${generic} — this project has no spec index producer"
             return 0
         fi
+        # 3121-wbzz: old index copies go at every start, before the waits for
+        # an endpoint below, which a forge without inference never leaves.
+        bash "$generic" prune 2>>/tmp/forge-lifecycle.log || true
     fi
     # ORDER 1747-e9d6: the source-time probe races a cold inference service
     # (3 s ceiling, once). Re-probe here, bounded, before giving up: measured

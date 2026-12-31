@@ -1628,6 +1628,7 @@ specs:
   - litmus:experts-retrieval-b-frozen-set
   - litmus:experts-retrieve-only-envelope
   - litmus:forge-expert-corpus-build-window
+  - litmus:forge-expert-corpus-prune
   - litmus:forge-experts-image-binary
   - litmus:forge-mcp-embed-endpoint-lazy
   - litmus:measure-margin-bands
