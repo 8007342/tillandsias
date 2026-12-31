@@ -25665,6 +25665,9 @@ mod lemonade_web;
 mod dead_run;
 #[cfg(feature = "host-services")]
 mod mcp_socket;
+// 2065-9hfj: browser.screenshot saves into the calling lane's forge.
+#[cfg(feature = "host-services")]
+mod screenshot_store;
 // 1969-7qm7: the grouped host tool index and the deprecated flat aliases.
 #[cfg(feature = "host-services")]
 mod host_tools;

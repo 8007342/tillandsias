@@ -1858,6 +1858,12 @@ pub(crate) fn lane_browser_server(
     )
     .with_lane(instance)
     .with_windows(windows, debounce)
+    .with_screenshot_store(std::sync::Arc::new(
+        crate::screenshot_store::LaneScreenshots {
+            project: project.to_string(),
+            instance: instance.to_string(),
+        },
+    ))
 }
 
 /// Global registry tracking active per-lane MCP listeners.
