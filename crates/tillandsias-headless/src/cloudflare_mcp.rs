@@ -355,6 +355,10 @@ pub(crate) fn refuse_reason(reason: &str) -> String {
                 "Cloudflare has no such item in the bound account",
                 "list first, and pass an id the list returned",
             ),
+            "throttled" => (
+                "this host is holding the call back so that Cloudflare does not block every project",
+                "wait, then ask once",
+            ),
             "rate-limited" => (
                 "Cloudflare is rate-limiting this account",
                 "wait a minute and retry",
@@ -419,6 +423,10 @@ pub(crate) fn send(
         return Err(format!("method-not-allowed:{}", method.word()));
     }
     http.get_with_bearer(url, token).map_err(|e| {
+        // The gate's own word (provider_gate.rs): nothing was sent.
+        if let Some(word) = e.strip_prefix("gate:") {
+            return fixed_word(word);
+        }
         // ReqwestHttpClient's transport words are `refused:cloudflare-login:
         // transport-get-<kind>`; keep only the kind.
         match e.rsplit_once("transport-get-") {
@@ -653,7 +661,7 @@ fn scope_probe(
         let resp = send(deps.http, tool.method, &url, token)?;
         match interpret(&resp, tool.scope) {
             Ok(v) => Ok(("permitted", Some(v))),
-            Err(e) if e == "unauthorized" => Err(e),
+            Err(e) if matches!(e.as_str(), "unauthorized" | "throttled" | "rate-limited") => Err(e),
             Err(e) if e.starts_with("scope-missing:") => Ok(("missing", None)),
             Err(e) => Ok((
                 if e.starts_with("transport") {
@@ -720,12 +728,15 @@ fn scope_probe(
     }))
 }
 
-/// The live dependencies: Vault, the rotation path, reqwest.
+/// The live dependencies: Vault, the rotation path, reqwest behind the gate.
+/// `project` is the lane's, from the socket. An error is the text and the same
+/// facts as data.
 pub(crate) fn call_live(
+    project: &str,
     name: &str,
     args: Option<&serde_json::Map<String, serde_json::Value>>,
     debug: bool,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, (String, serde_json::Value)> {
     let http = crate::cloudflare_oauth::ReqwestHttpClient::default();
     let store = crate::vault_bootstrap::VaultCloudflareTokenStore {
         debug,
@@ -733,13 +744,21 @@ pub(crate) fn call_live(
     };
     let freshen = || crate::vault_bootstrap::cloudflare_token_due_check_live(debug).map(|_| ());
     let api_base = api_base_url();
+    let gate = crate::provider_gate::Gate::new(
+        &http,
+        &crate::provider_gate::Real,
+        &crate::provider_gate::CLOUDFLARE_API,
+        project,
+        &api_base,
+        crate::provider_gate::counts_file(),
+    );
     let deps = Deps {
-        http: &http,
+        http: &gate,
         store: &store,
         freshen: &freshen,
         api_base: &api_base,
     };
-    call(&deps, name, args)
+    call(&deps, name, args).map_err(|text| gate.error(text))
 }
 
 #[cfg(test)]

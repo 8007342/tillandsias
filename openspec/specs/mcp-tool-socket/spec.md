@@ -202,13 +202,30 @@ and send the request; the forge SHALL only name a tool and its ids.
 - The access and refresh tokens SHALL appear in no tool result, log line or
   error, and an error SHALL never quote Cloudflare's message text.
 
-@trace spec:mcp-tool-socket, order:1772-irs3
+- Every request to Cloudflare SHALL pass one host-side gate (order 3124-ys7n) that
+  counts it for the lane's project, keeps this host under 80 percent of
+  Cloudflare's limit, shares that between projects only when several call and
+  the total is no longer calm, and holds every lane back after a 429.
+- The gate SHALL repeat a read only for a 429, a 500, 502, 503 or 504, or a lost
+  connection, SHALL honour `Retry-After`, and SHALL bound the waiting inside one
+  tool call. A count that cannot be read SHALL NOT block a read.
+- A refusal SHALL keep its `refused:cloudflare-mcp:<reason>` first line, SHALL
+  add one `next:` line saying what the agent does now, and SHALL carry the same
+  facts in the error's `data` (`state`, `resource`, `retry_after_s`, `instead`).
+
+@trace spec:mcp-tool-socket, order:1772-irs3, order:3124-ys7n
 
 #### Scenario: A forge cannot write to the account
 
 - **WHEN** a client asks for a non-GET, a path, or an unlisted tool
 - **THEN** the call is refused with a named reason
 - **AND** no request reaches Cloudflare
+
+#### Scenario: Cloudflare is busy
+
+- **WHEN** Cloudflare answers 429 with a wait longer than one tool call allows
+- **THEN** the refusal says `throttled` and after how many seconds to ask again
+- **AND** another project's call before then is refused without a request
 
 #### Scenario: The token never reaches the forge
 

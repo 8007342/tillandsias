@@ -700,7 +700,7 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
             // Cloudflare tokens here, host-side; the forge only names it.
             #[cfg(feature = "vault")]
             if tool_name == crate::cloud_usage::TOOL_NAME {
-                let body = match crate::cloud_usage::call_live(args, debug) {
+                let body = match crate::cloud_usage::call_live(project_label, args, debug) {
                     Ok(result) => serde_json::json!({
                         "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                     }),
@@ -716,12 +716,17 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
 
             #[cfg(feature = "vault")]
             if tool_name.starts_with("cloudflare.") {
-                let body = match crate::cloudflare_mcp::call_live(tool_name, args, debug) {
-                    Ok(result) => serde_json::json!({
-                        "result": tillandsias_browser_mcp::framing::tool_result_content(result)
-                    }),
-                    Err(e) => return Some(mcp_error(req, e)),
-                };
+                let body =
+                    match crate::cloudflare_mcp::call_live(project_label, tool_name, args, debug) {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err((text, data)) => {
+                            let mut e = mcp_error(req, text);
+                            e["error"]["data"] = data;
+                            return Some(e);
+                        }
+                    };
                 let mut resp = body;
                 resp["jsonrpc"] = serde_json::json!("2.0");
                 if let Some(id) = req.get("id") {

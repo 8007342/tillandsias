@@ -579,7 +579,7 @@ fn main() {
             // 2000-camv: a read. It never starts Vault and never mints the CA.
             set_read_only_process();
             let debug = user_args.iter().any(|a| a == "--debug");
-            match cloud_usage::call_live(None, debug) {
+            match cloud_usage::call_live("host", None, debug) {
                 Ok(v) => {
                     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
                     std::process::exit(0);
@@ -25680,6 +25680,9 @@ mod lane_events;
 // bound to the tray. Needs the store, so `vault` as well.
 #[cfg(all(feature = "host-services", feature = "vault"))]
 mod cloudflare_mcp;
+// @trace order:3124-ys7n — counts, slows and repeats every provider API read.
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod provider_gate;
 // @trace order:1966-47vt — cloud.usage: per-provider used vs free-tier cap,
 // read-only, beside the cloudflare.* family.
 #[cfg(all(feature = "host-services", feature = "vault"))]
