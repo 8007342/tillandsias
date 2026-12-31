@@ -3417,6 +3417,16 @@ _gs_one() {
         _error "gate step ${_step_file##*/} names both STEP_SCRIPT and STEP_LUA — a step names exactly one (1384-bqhy)"
         return 1
     fi
+    # ORDER 2630-n2mm: THE FIELD PICKS THE RUNNER, so a script under the wrong one
+    # is refused here. bash given a .lua dies at "line 1: --: command not found".
+    case "$STEP_SCRIPT" in *.lua)
+        _error "gate step ${_step_file##*/} names $STEP_SCRIPT in STEP_SCRIPT, which runs it with bash — use STEP_LUA for a .lua (2630-n2mm)"
+        return 1 ;;
+    esac
+    case "$STEP_LUA" in ''|*.lua) ;; *)
+        _error "gate step ${_step_file##*/} names $STEP_LUA in STEP_LUA, which runs it as Lua — use STEP_SCRIPT for a shell script (2630-n2mm)"
+        return 1 ;;
+    esac
     _step_path="${STEP_SCRIPT:-$STEP_LUA}"
     if [ ! -f "$_gs_root/$_step_path" ]; then
         _error "gate step ${_step_file##*/} names $_step_path, which does not exist — a step that cannot run must refuse, not skip (1072-b7eq)"

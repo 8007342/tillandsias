@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: forge-browser-screenshot-returns-base64-not-a-file-2065-9hfj
+    field: next_action
+    value: 'OPEN on yoga: once an installed build has PR 2851, open a real window from a forge, call browser.screenshot, and Read the returned path. Close the row only when the page is seen.'
+    ts: "2026-12-31T20:40:33Z"
+    host: yoga
+    replaces_sha256: "c0431b51ef36e0f7ea123559a5cf93d65f601f2fc3d3b4d418224dccdba6130a"
+
+events:
+  - packet_id: forge-browser-screenshot-returns-base64-not-a-file-2065-9hfj
+    event:
+      type: progress
+      ts: "2026-12-31T20:40:33Z"
+      host: yoga
+      summary: |-
+        status 'OPEN on yoga: once an installed build has PR 2851, open a real window from a forge, call browser.screenshot, and Read the returned path. Close the row only when the page is seen.' (not terminal) with evidence_refs: coordinator asked 2026-12-31; tests and the save script pass, a real window was not tried

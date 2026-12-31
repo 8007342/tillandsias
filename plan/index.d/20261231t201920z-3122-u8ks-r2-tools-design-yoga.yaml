@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: r2-storage-tools-for-forges-with-one-shared-ledger-design
+    order: 3122-u8ks
+    title: "Design: R2 storage tools for forges, with one shared ledger that keeps every client inside the free tier"
+    status: in_progress
+    kind: design
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [cloudflare, r2, mcp, openspec, design]
+    size: M
+    depends_on: []
+    related: [1772-irs3]
+    owned_files: [openspec/changes/r2-storage-tools/]
+    verifiable_closure: "unscoreable: design only; closed when the operator has answered the change's list of decisions."
+    unscoreable: "design only; closed when the operator has answered the change's list of decisions."
+    context: |
+      REQUESTED by the coordinator 2026-12-31 for the operator. A project keeps files in a private R2 bucket, and its forge has no tool for them. The request itself is in that project's private repository; its details stay there.
+      Design only. Nothing is created at Cloudflare: no token, bucket, Worker or deploy.
+    exit_criteria:
+      - "The change compares a gateway Worker holding the ledger with one host holding the key and the ledger."
+      - "It covers reserving before a write, refusing when use is unknown, dry-run eviction, pins, project isolation from the socket, the request size limit, and Cloudflare being unreachable."
+      - "Free-tier figures are checked against Cloudflare's own pages and cited."
+      - "It ends with the decisions the operator must make, in plain words."
+    next_action: "Write the OpenSpec change on work/3122-u8ks."
+    events:
+      - {type: filed, ts: "2026-12-31T20:19:20Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed and taken at the coordinator's request, design only."}

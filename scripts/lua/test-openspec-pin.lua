@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
--- @trace spec:meta-orchestration, order:1441-myz3, order:2379-p5dq, order:2896-6x5s
+-- @trace spec:meta-orchestration, order:1441-myz3, order:2379-p5dq, order:2896-6x5s, order:3118-94sc
 --
 -- test-openspec-pin.lua — the project's openspec CLI pin: scripts/lua/openspec-pin.lua (the coordinator's side,
 -- 1-6) and ensure_openspec_pinned / ensure_forge_harnesses in images/default/lib-common.sh (the forge's,
@@ -195,7 +195,14 @@ end
 -- 3071-q44e: codex refreshes by staging a slot, so its helpers are cut too.
 local FUNCS = cut("openspec_pin_marker") .. cut("ensure_openspec_pinned") .. cut("ensure_forge_harnesses")
     .. cut("codex_slot_root") .. cut("codex_stage_refresh") .. cut("codex_code_mode_host_present")
+-- 3118-94sc: the library runs in the forge (GNU mv); codex_stage_refresh swaps its slot
+-- link with `mv -fT`. A BSD mv has no -T; its -h (never follow a symlink target) does the
+-- same to a link, so a host without GNU mv gets that spelling and the arm still judges
+-- the shipped function.
 local FORGE = [[
+command mv --version >/dev/null 2>&1 || mv() {
+    if [ "$1" = -fT ]; then shift; command mv -fh "$@"; else command mv "$@"; fi
+}
 trace_lifecycle() { :; }; harness_record_last_good() { :; }; harness_probe() { :; }; harness_last_good_file() { echo "$W/last-good-$1"; }
 export HOME="$W/$FORGE_HOME"; mkdir -p "$HOME/.cache/tillandsias-project"
 export NPM_CONFIG_PREFIX="$HOME/global" TILLANDSIAS_HARNESS_FALLBACK_DIR="$W/no-fallback"; PATH="$W/stubs:$PATH"

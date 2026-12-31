@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-swap-total-cap-refuses-a-swapfile-whose-size-cannot-be-read
+    order: 3118-2rmb
+    title: "The forge swap helper refuses when it cannot read a swapfile's size, instead of counting it as 0 and passing the total cap"
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [swap, forge, bash]
+    size: S
+    depends_on: []
+    related: [2981-3ueb, 1376-8zdz]
+    owned_files: [scripts/forge-swap/tillandsias-swap, scripts/lua/test-forge-swap-service.lua]
+    unscoreable: "the fixture is gate step 440 and has no litmus of its own"
+    verifiable_closure: "scripts/lua/test-forge-swap-service.lua arms 7c to 7g pass, and 7c, 7d and 7e are red on the helper before the fix."
+    context: |
+      Found by macbookair-macos while reading, noted in row 3118-muhn (on the branch of PR #2844).
+      used_gb ran `stat -c %s ... || echo 0`, so a swapfile whose stat failed counted as 0 GB and the cap of 2x RAM on all swapfiles together (2981-3ueb) could be passed.
+      REPRODUCED by yoga in the fixture, 16.4 GB RAM and two 16 GB files, so the right answer is a refusal. A failing stat gave 16 (GB offered). A stat that printed nothing gave 16. A directory that can be listed but not entered gave 24, because `[ -e ]` is false there too and every file was skipped before the stat.
+      SEEN, not changed. When /proc/meminfo cannot be read the cap is empty and no cap applies, which fails open the same way.
+    exit_criteria:
+      - "A swapfile whose size cannot be read makes the helper refuse, naming the file and the error, and no swapfile is made."
+      - "A file that vanished between the listing and the stat still counts 0."
+    next_action: "Fix is on work/3118-2rmb, stacked on work/3118-ng52 (PR #2844)."
+    events:
+      - {type: filed, ts: "2026-12-31T00:52:14Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed at the coordinator's request; no open row covered it."}
