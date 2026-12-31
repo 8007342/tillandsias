@@ -58,7 +58,8 @@ The host SHALL read free space on each request that states a size, and SHALL cou
 #### Scenario: One project nearly fills a shared drive
 
 - **WHEN** space is short and one of three projects holds most of it
-- **THEN** that project's large request is refused with its use and its share, and the other two are still allowed
+- **THEN** the tray names that project, its use, its share and its largest folder
+- **AND** in the first release every project's forge still starts
 
 ### Requirement: Idle costs nothing and only the operator changes a share
 

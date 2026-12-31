@@ -1,6 +1,8 @@
 # Proposal — host-resource-quotas
 
-Status: **design only. Nothing is built.**
+Status, 2026-12-31: **the operator asked for it to be built** (relayed by the coordinator): use from forges is "auto metered, auto throttled", with "auto retries with exponential backoff, friendly errors and retry messages". Slices are in [tasks.md](tasks.md).
+
+Not approved yet, so not done: the extra Cloudflare read permission, and any automatic deletion.
 
 @trace order:3122-d2zv
 

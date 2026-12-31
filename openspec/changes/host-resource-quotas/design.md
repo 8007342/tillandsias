@@ -1,5 +1,11 @@
 # Design — host-resource-quotas
 
+**Decided 2026-12-31** (the operator, relayed by the coordinator):
+
+- Build it. The shared gate comes first, with today's read-only `cloudflare.*` tools on it. Disk is the first local quota.
+- Disk **only warns** in its first release. A forge start is never refused for it.
+- Forges stay unblocked and are never told to relaunch. A change must work with old clients on a new host and with new forges on an old host, and must last across relaunches. So limits live on the host, tool names and first lines of refusals stay, and new facts are only added.
+
 ## 1. What exists, and what is reused
 
 | Resource | Measured today by | Decides today | Here |
@@ -92,7 +98,7 @@ Every number here is a proposal. They are data in one table.
 
 **What it cannot do.** A program inside a forge that writes without asking is not stopped by this. A hard limit per folder needs root on these file systems, and we do not use root. What it does instead: the next request that asks is refused, the tray names the project and its largest folder, and other projects are allowed to go on until the reserve is reached.
 
-The case of 2026-12-30, replayed: free space falls under twice the reserve, the count runs, one project holds far more than its share, and its next forge start answers `exhausted` with the folder's name and size. The other projects still start.
+The case of 2026-12-30, replayed: free space falls under twice the reserve, the count runs, one project holds far more than its share, and the tray warns with the project's name, its largest folder and the size. In the first release its next forge still starts, like the others.
 
 **It deletes nothing.** `instead` names what can go. Cleaning is separate and needs its own rule (3121-pqyi, waiting for the operator).
 
@@ -148,17 +154,18 @@ No timer is added. A host where no agent asks for anything does no work for this
 
 Each is one pull request and useful alone.
 
-1. **Disk.** The pure rule, the answer, `statvfs`, use per project, asked at forge start and worktree creation. The tray names the project. No setting yet.
-2. **One answer everywhere.** Map `load_admission`, `gpu_queue`, `job_queue` and exit 75. No decision changes, proved by the existing tests.
-3. **Shares.** The two commands and the counter file.
-4. **GitHub.** The project's own repository, `tight` for the Actions cache, projected minutes.
-5. **Cloudflare.** After the operator grants the permission: Worker requests and R2 figures.
-6. **Memory and GPU shares,** only if a case is seen that the queues do not already handle.
+1. **The gate for provider calls** (3124-ys7n): counts, shares, waiting, repeating, the answer. `cloudflare.*` and `cloud.usage` are on it.
+2. **Disk, warning only** (3124-4qie). `statvfs`, use per project, looked at when a forge starts. The tray names the project and its largest folder. Nothing is refused.
+3. **One answer everywhere.** Map `load_admission`, `gpu_queue`, `job_queue` and exit 75. No decision changes, proved by the existing tests.
+4. **Shares.** The two commands and the counter file.
+5. **GitHub.** The project's own repository, `tight` for the Actions cache, projected minutes.
+6. **Cloudflare figures.** After the operator grants the permission: Worker requests and R2 figures.
+7. **Memory and GPU shares,** only if a case is seen that the queues do not already handle.
 
 ## 10. Decisions for the operator
 
 1. **Equal shares between active projects when nothing is set.** Is that right, or should the project you work in come first?
-2. **When a project is over its disk share, may its next forge start be refused?** Or only warned about for the first release? I recommend warning first: a wrong refusal stops your work, and a warning does not.
+2. ~~When a project is over its disk share, may its next forge start be refused?~~ Answered: warn only.
 3. **Are the stops right?** 80% of remote quotas, and 15% of the disk kept free (5% for small things).
 4. **May the Cloudflare sign-in also read usage numbers?** (Account Analytics: Read. The same question as in `r2-storage-tools`.)
 5. **The wording** of the tray's message and the `instead` sentences will be shown to you before slice 1 lands.
