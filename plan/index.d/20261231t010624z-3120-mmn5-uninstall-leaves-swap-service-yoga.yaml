@@ -1,0 +1,27 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: uninstall-removes-the-forge-swap-service-or-says-it-remains
+    order: 3120-mmn5
+    title: "uninstall.sh removes the forge swap service, or says plainly that it remains and gives the one command that removes it"
+    status: in_progress
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [swap, uninstall, bash]
+    size: S
+    depends_on: []
+    related: [1437-evzi, 1448-kmyn, 3119-348r]
+    owned_files: [scripts/uninstall.sh, crates/tillandsias-headless/src/swap_cmd.rs, scripts/lua/test-uninstall-confirms-before-destroying.lua]
+    verifiable_closure: "litmus:uninstall-confirms-before-destroying passes with arms 8a to 9, and 8b to 8f are red on the script before the fix."
+    context: |
+      FOUND by yoga 2026-12-30, by reading. scripts/uninstall.sh never names the swap service, and nothing calls swap_cmd::removal_paths from an uninstall, though its comment says the uninstall reuses it. After an uninstall the root helper, its units and gc timer, the polkit rule and any swapfiles stay, and the binary that could remove them is gone.
+      Bounds set by the coordinator. One removal list, the binary's. Swap off runs before the binary is removed, only if the service is installed, and through the privilege path --swap already has. No new prompt of the uninstaller's own. Never swapoff under a running forge.
+      On Linux the uninstaller does nothing about running forges today (it stops only the macOS tray), so the new step refuses by itself while a forge swapfile is active.
+    exit_criteria:
+      - "With the service installed and no forge using swap, an uninstall removes the service before the binary."
+      - "If that is refused, the rest of the uninstall finishes, and the report says the service remains and gives one command that works, because the binary it needs is kept."
+      - "The one confirmation lists the service. A host without it sees no change."
+    next_action: "Fix goes on work/3120-mmn5, stacked on work/3119-348r (PR #2846)."
+    events:
+      - {type: filed, ts: "2026-12-31T01:06:24Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed and taken with the coordinator's go."}

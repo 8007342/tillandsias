@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-blender-session-gets-an-amd-or-intel-gpu-through-dev-dri
+    order: 3123-4nhd
+    title: "a Blender session gets an AMD or Intel GPU on Linux through /dev/dri"
+    status: ready
+    kind: enhancement
+    priority: p2
+    size: S
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3117-gpux, 3115-jwkn, 3112-bldx]
+    unscoreable: false
+    verifiable_closure: "On a Linux host with an AMD or Intel GPU and no NVIDIA CDI file, blender-python in a forge reports that GPU as its renderer, not llvmpipe."
+    context: >-
+      Raised by macuahuitl-fedora while reviewing PR 2850. The Blender session is given only the NVIDIA CDI device or the
+      WSL2 one, so a host such as yoga (Radeon 840M) has a GPU that Blender never sees; PR 2850 refuses the render there
+      and says so. Measured on lenovinha 2026-12-31, whose second GPU is an AMD Cezanne chip (1002:1638, renderD128),
+      with the session's own confinement flags and the image of 3112-bldx, by podman directly and not through a lane:
+      adding only --device=/dev/dri/renderD128 gives OPENGL on radeonsi, renoir. A 640x400 EEVEE frame took 3.1 s
+      against 28.7 s in software, Workbench 0.3 s against 1.5 s. Mesa printed one warning, os_same_file_description.
+      Not measured: Intel, newer AMD chips such as the 840M, hosts where the render node is not world-accessible,
+      two GPUs at once, and whether a driver fault check is needed there as on NVIDIA.
+    exit_criteria:
+      - "A host with no NVIDIA CDI file and no WSL2 device passes its accessible render node to a Blender session."
+      - "The session takes its GPU turn as on NVIDIA; a node that cannot be opened is refused with exit 72 and the reason."
+      - "Measured through a real lane on at least one AMD host."
+    next_action: "In toolchain_exec.rs blender_gpu, after PR 2850: when has_render_node is true, return the accessible render node (engine_slots::nodes_by_access) instead of no_device."
+    events:
+      - {type: filed, ts: "2026-12-31T20:29:49Z", host: lenovinha, agent_id: linux-lenovinha-claude-20261231t202949z, summary: "Filed from the review of PR 2850."}

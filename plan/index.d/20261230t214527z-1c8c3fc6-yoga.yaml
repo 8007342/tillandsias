@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: shell-test-fixtures-are-ported-to-lua-in-waves-sized-by-the-pilot
+    event:
+      type: list-replace
+      ts: "2026-12-30T21:45:27Z"
+      agent_id: linux-yoga-claude-20261230t214526z
+      host: yoga
+      field: exit_criteria
+      items:
+        - "Every top-level shell test fixture (scripts/test-*.sh) is either ported to Lua or has a recorded decision with its source. Restated by the coordinator on 2026-12-30; the earlier criterion named a target in a pilot note that was never written, so that target is void."
+      summary: |-
+        Coordinator decision 2026-12-30, the pilot note was never written, so the old target is void

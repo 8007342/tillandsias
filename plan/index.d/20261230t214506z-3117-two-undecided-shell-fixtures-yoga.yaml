@@ -1,0 +1,53 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: test-wsl-builder-kill-reaches-guest-moves-off-shell-in-the-rust-go-phase
+    order: 3117-abkm
+    title: "scripts/test-wsl-builder-kill-reaches-guest.sh is replaced by a Rust test, or its shell is given a permanent reason"
+    status: ready
+    kind: debt
+    priority: p3
+    owner_host: any
+    pickup_role: windows
+    capability_tags: [shell-to-lua, windows, wsl, testing]
+    size: M
+    depends_on: []
+    related: [2080-38yx, 1567-9fgi, 1583-r9it, 2421-7wvs]
+    unscoreable: |
+      needs a real Windows host with the WSL build distro, so no hermetic check can score it
+    verifiable_closure: "Every arm of the shell fixture runs from its replacement on a real Windows host, and the guest-session watchdog removed turns it red; or the bootstrap shell allowlist names the script with a reason."
+    context: |
+      DEFERRED, not refused. The coordinator deferred the port to the Rust/Go phase on 2026-11-25 (recorded by yolanda in fragment 20261125t111648z-3120575c).
+      The reason, from slice 3 of 2421-7wvs. The fixture measures MSYS signal delivery itself, TERM, INT, HUP and KILL on a host bash and the wsl.exe it exec'd. A Lua runner's kill takes a different path, so a Lua port would test something else.
+      The census in plan/issues names a Rust test in tillandsias-exec as the target.
+      Filed so that closing 2080-38yx does not lose it. No open row carried it.
+    exit_criteria:
+      - "The fixture's arms run without scripts/test-wsl-builder-kill-reaches-guest.sh, with the same red controls, on a real Windows host; or a ruling that it stays shell is recorded in scripts/portability/bootstrap-shell-allowlist.txt with its reason."
+    next_action: "Wait for the Rust/Go phase, then take it on a Windows host. Do not port it to Lua."
+    events:
+      - {type: filed, ts: "2026-12-30T21:45:06Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed at the coordinator's request while closing 2080-38yx."}
+  - packet_id: test-macos-vsock-inference-closure-is-ported-to-lua-on-a-mac
+    order: 3117-ijm6
+    title: "scripts/test-macos-vsock-inference-closure.sh is ported to Lua and judged on a real Mac"
+    status: ready
+    kind: debt
+    priority: p3
+    owner_host: any
+    pickup_role: macos
+    capability_tags: [shell-to-lua, macos, vm, testing]
+    size: M
+    depends_on: []
+    related: [2080-38yx, 830-xsk2, 1330-i4hu, 1332-tdde, 2399-vsok]
+    unscoreable: |
+      drives the guest VM through the installed tray for about ten minutes, so only a Mac can score it
+    verifiable_closure: "On a Mac, the Lua fixture gives the same verdict as the shell one on the same tray, and its dead-port arm is red when pointed at the live port."
+    context: |
+      304 lines of shell. The module-bound list of 2026-12-01 in plan/issues marks it MODULE-BOUND, which means not scheduled. No ruling says it stays shell.
+      Keep the two-line could-not-run form (1330-i4hu), the subject clause on every verdict (1332-tdde), and the drives-vm marker that keeps preflight from running it (2399-vsok).
+      It installs its guest half with base64 over the exec channel. scripts/lua/check-no-base64-script-injection.lua may refuse that in a port, so read it first.
+      It starts a tray and a responder in the background and stops them on exit. The Lua runner has no TERM hook, so decide how a killed run cleans up before writing the port, or record that it stays shell.
+      Filed so that closing 2080-38yx does not lose it. No open row carried it.
+    exit_criteria:
+      - "The Lua fixture replaces the shell one in its litmus test and gate step 471, with every arm kept and both runs recorded from a Mac; or a ruling that it stays shell is recorded in scripts/portability/bootstrap-shell-allowlist.txt with its reason."
+    next_action: "Take it on a Mac with the tray installed. Decide the cleanup question first."
+    events:
+      - {type: filed, ts: "2026-12-30T21:45:06Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed at the coordinator's request while closing 2080-38yx."}

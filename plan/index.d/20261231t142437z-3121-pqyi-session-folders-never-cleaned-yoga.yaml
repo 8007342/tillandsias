@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: old-agent-session-folders-in-the-project-cache-are-cleaned-without-losing-work
+    order: 3121-pqyi
+    title: "Old agent session folders under ~/.cache/tillandsias-project/tmp/claude-*/ are cleaned by a rule that cannot lose unsaved work"
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge, disk, scratch, lua]
+    size: M
+    depends_on: []
+    related: [3121-wbzz, 1875-rebn, 1811-ndnq, 1878-2cwt]
+    owned_files: [images/default/lib-common.sh]
+    verifiable_closure: "litmus:forge-session-folder-cleanup passes over a fixture with one folder per case below, and its keep arms are red under a rule that uses age alone."
+    context: |
+      REPORTED by the coordinator 2026-12-31: 63 GB of these folders in one project (lean). Nothing removes them.
+      CAUSE, by reading. images/default/lib-common.sh exports TMPDIR as the project cache's tmp directory, which is a persistent volume, so what an agent treats as temporary outlives every forge.
+      PROPOSED RULE, not decided. A session folder is a candidate only when nothing in it changed for 14 days and no process has it open. Then, in this order:
+      1. Delete build output that says it is a cache: directories holding a CACHEDIR.TAG file (cargo's target/ has one). This can lose nothing and is probably most of the space; measure that first.
+      2. For each git checkout in it, delete it only if it has no modified or untracked file, no stash, and every local commit is on a remote. If any of those cannot be read, keep it.
+      3. Keep every other file, and name the folder, its size and why it stayed in the log. Loose notes and patches are exactly the work nobody pushed.
+      An age limit alone is wrong: a finished session can hold the only copy of a patch.
+    exit_criteria:
+      - "Build output in a folder idle for 14 days is removed, and the space freed is reported."
+      - "A folder with a dirty checkout, an untracked file, a stash, an unpushed commit, an unreadable repository or loose files keeps all of those."
+      - "A folder used within 14 days, or open in any forge sharing the cache, is not touched."
+    next_action: "Measure what the 63 GB in lean is made of, by the three classes above. Then the operator or coordinator confirms or changes the rule before it is built."
+    events:
+      - {type: filed, ts: "2026-12-31T14:24:37Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed at the coordinator's request, not to be built yet."}

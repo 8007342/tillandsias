@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: expert-index-copies-are-deleted-after-a-new-one-is-published
+    field: status
+    value: implemented
+    ts: "2026-12-31T14:31:23Z"
+    host: yoga
+
+events:
+  - packet_id: expert-index-copies-are-deleted-after-a-new-one-is-published
+    event:
+      type: progress
+      ts: "2026-12-31T14:31:23Z"
+      host: yoga
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: PR #2848, head 1105220c6. litmus:forge-expert-corpus-prune fixture 11 arms green, seven red on the old script, 11 mutants red, 13 project_embed Rust tests, preflight 380 ran 0 refused. Not landed, not tried on a real forge.

@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan list-replace (order 1601-398e).
+#
+# The WHOLE new list for one field. The fold takes the latest replace
+# by (ts, host) as the field's value; the declaration is never edited.
+events:
+  - packet_id: ten-shell-test-fixtures-are-ported-to-lua-as-a-pilot-that-measures-the-cost-of-a-port
+    event:
+      type: list-replace
+      ts: "2026-12-30T21:50:10Z"
+      agent_id: linux-yoga-claude-20261230t215009z
+      host: yoga
+      field: exit_criteria
+      items:
+        - "A one-page note in plan/issues gives, from git only, the lines and files before and after, the number of port pull requests, and how many ports needed a follow-up fix, and says that hours were never recorded. Restated by the coordinator on 2026-12-30; the ports happened without a pilot."
+      summary: |-
+        Coordinator decision 2026-12-30, the waves happened before any pilot, so what is left is the cost note

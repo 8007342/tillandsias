@@ -1,0 +1,13 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: shell-test-fixtures-are-ported-to-lua-in-waves-sized-by-the-pilot
+    field: verifiable_closure
+    value: git ls-tree --name-only origin/linux-next scripts/ lists five scripts/test-*.sh files, and the closing evidence cites a decision or an open row for each.
+    ts: "2026-12-30T21:45:18Z"
+    host: yoga
+    replaces_sha256: "b2457f0fe0e5778a82d027b539ede8b0ba80e67dd35e7dde703dbbf803778a6e"

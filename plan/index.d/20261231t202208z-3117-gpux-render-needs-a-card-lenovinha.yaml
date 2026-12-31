@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: a-blender-render-without-a-graphics-card-is-refused-early
+    order: 3117-gpux
+    title: "blender-python refuses a render at once when it cannot have the graphics card, instead of drawing in software"
+    status: in_progress
+    kind: bug
+    priority: p1
+    size: S
+    owner_host: lenovinha
+    pickup_role: linux
+    depends_on: []
+    related: [3115-jwkn, 3037-sp91]
+    unscoreable: false
+    verifiable_closure: "litmus:flutter-shim-falls-back-or-refuses-typed"
+    context: >-
+      Follow-up to the review of PR 2841 (3117-afwk), asked for by macuahuitl-fedora. Blender drew in software for
+      minutes when podman refused the card, when the host had none, and when the forge's client fell back to its
+      cached bpy venv (working folder outside the project, or a host that does not answer). The operator said on
+      2026-12-27 that rendering on the CPU alone should be a quick fail-fast and an early no go; the written form
+      of that rule is a proposal in openspec/changes/gpu-driver-guard until they confirm it.
+      Branch work/3117-gpux is stacked on work/3117-afwk and must not land before it.
+    exit_criteria:
+      - "A call that does not set TILLANDSIAS_GPU=0 and cannot have the card exits 72 with the reason, and starts nothing."
+      - "TILLANDSIAS_GPU=0 runs everywhere, also in the cached venv of a forge without a host lane."
+      - "A client from before the setting, which cannot decline the card, keeps its former behaviour."
+    next_action: "After PR 2841 lands: merge origin/linux-next into work/3117-gpux, run the gate, mark the PR ready."
+    events:
+      - {type: claim, ts: "2026-12-31T20:22:08Z", host: lenovinha, agent_id: linux-lenovinha-claude-20261231t202208z, summary: "Filed and claimed at macuahuitl-fedora's request."}
