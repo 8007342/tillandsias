@@ -5954,6 +5954,9 @@ fn run_classify_bash(args: &[String]) -> ! {
                     if let Some(r) = &c.remedy {
                         eprintln!("remedy: {r}");
                     }
+                    // 3122-3wc6: an agent took a refused compound command for
+                    // one whose other parts, a commit among them, had run.
+                    eprintln!("{}", bp::NOTHING_RAN);
                     std::process::exit(2);
                 }
                 bp::Verdict::Ask => {
