@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
--- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb, order:3118-muhn
+-- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb, order:3118-muhn, order:3118-2rmb
 --
 -- test-forge-swap-service.lua — the non-root arms of 1376-8zdz's closure, and of
 -- 1448-kmyn's (arms 8-12: the binary's own --swap on|off|status). PORTED from
@@ -23,6 +23,7 @@
 --     /srv/fastbuild/swap/tillandsias-x): stop swapoffs and removes it, reap keeps it while
 --     active, a failed rm is refused: never ok:, and gc collects a mount-relative orphan;
 --   7 the §9.6 size policy; 7b the total across instances is capped (default 2x RAM);
+--   7c-7g (3118-2rmb) a swapfile whose size cannot be read is refused, one that vanished counts 0;
 --   8-12 --swap on writes the staged files with their modes, a second on changes
 --     nothing and keeps an edited swap.conf, a hostile --user is refused, off removes every installed path and the per-launch swapfile, the removal
 --     list is complete, and off on an empty root removes nothing.
@@ -311,6 +312,57 @@ do
     local a3 = capped("250")
     T:arm("7b the total is capped at 2x RAM: none -> 24, 16 used -> 16, 32 used -> refused",
         a1 == "24" and a2 == "16" and a3 == "refused", a1 .. " " .. a2 .. " " .. a3)
+
+    -- 3118-2rmb: a size that cannot be read is refused, never counted as 0. Only a file
+    -- that vanished between the listing and the stat (its forge ended) counts 0.
+    T:must{ "mkdir", "-p", W.abs .. "/stubbad" }
+    local real = path == PATH and fixture.which("stat") or W.abs .. "/stubcap/stat"
+    local bad = { PATH = W.abs .. "/stubbad:" .. path, TILLANDSIAS_SWAP_MEMINFO = E.TILLANDSIAS_SWAP_MEMINFO, SWAP_DIR = SD }
+    -- `action` runs for c-2 only; every other file goes to the working stat.
+    local function stat_that(action)
+        fs.write(W.rel .. "/stubbad/stat", "#!/bin/sh\ncase \"$4\" in */tillandsias-c-2) echo hit >> \"" .. W.abs
+            .. "/stubbad/hits\"; " .. action .. " ;; esac\nexec \"" .. real .. "\" \"$@\"\n")
+        T:must{ "chmod", "+x", W.abs .. "/stubbad/stat" }
+        fs.write(W.rel .. "/stubbad/hits", "")
+    end
+    local function ask(e)
+        local g, rc, r = helper({ "size-capped", "250" }, e)
+        local hit = fs.read(W.rel .. "/stubbad/hits") ~= ""
+        return g, rc, r.stderr or "", hit
+    end
+    local UNREADABLE = "refused:swap-size-unreadable:" .. SD .. "/tillandsias-c-2:"
+    for _, c in ipairs({
+        { "7c a stat that fails on a file still there", "echo \"stat: cannot statx '$4': Input/output error\" >&2; exit 1" },
+        { "7d a stat that exits 0 and prints no size", "exit 0" },
+    }) do
+        stat_that(c[2])
+        local g, rc, err, hit = ask(bad)
+        T:arm(c[1] .. " is refused by name, with no size", hit and rc == 3 and g == "" and err:find(UNREADABLE, 1, true) ~= nil,
+            "hit=" .. tostring(hit) .. " rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+    end
+
+    -- A directory that lists names but lets nobody stat them: `[ -e ]` is false there too,
+    -- so a test for existence cannot tell this from a file that vanished.
+    T:must{ "chmod", "444", SD }
+    local seen = select(2, run({ "test", "-e", SD .. "/tillandsias-c-1" })) ~= 0
+    local g, rc, err = ask(E)
+    T:must{ "chmod", "755", SD }
+    if seen then
+        T:arm("7e files that are listed but cannot be reached are refused", rc == 3 and g == ""
+            and err:find("refused:swap-size-unreadable:", 1, true) ~= nil, "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+    else skp("7e: this user reads through a mode 444 directory (root)") end
+
+    -- An operator who turned the cap off is not refused by a file it no longer needs to size.
+    stat_that("echo boom >&2; exit 1")
+    g, rc, err = ask({ PATH = bad.PATH, TILLANDSIAS_SWAP_MEMINFO = bad.TILLANDSIAS_SWAP_MEMINFO, SWAP_DIR = SD, SWAP_TOTAL_CAP_GB = "0" })
+    T:arm("7f negative control: with the cap off an unreadable size refuses nothing", rc == 0 and g == "24", "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+
+    -- Last: this one removes c-2, as a forge that ends between the listing and the stat does.
+    stat_that("rm -f -- \"$4\"")
+    local hit
+    g, rc, err, hit = ask(bad)
+    T:arm("7g a file that vanished before its stat counts 0: 16 left -> 16", hit and rc == 0 and g == "16"
+        and not exists(SD .. "/tillandsias-c-2"), "hit=" .. tostring(hit) .. " rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
 end
 
 -- ── 7: size policy (§9.6) ─────────────────────────────────────────────────
