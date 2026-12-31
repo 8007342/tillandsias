@@ -29,4 +29,4 @@ critical_path:
   - step: "cancel and no-terminal remove nothing; delete and --yes proceed; the warning is red on a terminal and plain in a pipe"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-uninstall-confirms-before-destroying.lua 2>&1"
     timeout_ms: 60000
-    expected_behavior: "ok:uninstall-confirms-before-destroying:22 arms"
+    expected_behavior: "ok:uninstall-confirms-before-destroying:29 arms"
