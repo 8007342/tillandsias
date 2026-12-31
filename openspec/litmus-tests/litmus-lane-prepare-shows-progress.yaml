@@ -1,0 +1,31 @@
+# @trace spec:local-web-preview
+name: litmus:lane-prepare-shows-progress
+spec: local-web-preview
+phase: pre-build
+status: active
+description: >
+  Order 3102-blnd. While the host builds a toolchain image, the lane client
+  prints a status line at least every 30 s of build time to a caller that is
+  not a terminal; a cold Blender build used to show one line, then nothing.
+severity: medium
+size: instant
+preconditions:
+  - workspace contains images/default/cli/flutter-lane
+  - a versioned forge base image (python3, socat, Lua), else could-not-run
+critical_path:
+  - step: "Req: a drifting 10 s poll prints a line at least every 30 s of build time, then ready, exit 0 (pre-fix: one line at 4 s, then nothing)"
+    command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lane-prepare-shows-progress.lua 2>&1"
+    timeout_ms: 180000
+    success_pattern: "ok:lane-prepare-shows-progress:3 arms"
+observability:
+  traces:
+    - "@trace spec:local-web-preview"
+  expected_log: "ok:lane-prepare-shows-progress:3 arms"
+  log_fields:
+    spec: "local-web-preview"
+    test: "lane-prepare-shows-progress"
+rollback:
+  on_failure: >
+    A non-terminal caller sees no progress during a toolchain build again.
+    Restore the last_line_at interval in prepare() in images/default/cli/flutter-lane.
+  command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-lane-prepare-shows-progress.lua"

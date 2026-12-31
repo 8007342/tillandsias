@@ -107,6 +107,8 @@ def call(method, params, req_id=1):
 def prepare():
     """Poll toolchain_prepare until the image is ready, showing progress."""
     shown = False
+    # 3102-blnd: the elapsed_s of the last line printed to a non-terminal caller.
+    last_line_at = 0
     tty = sys.stderr.isatty()
     while True:
         resp = call("tools/call", {"name": "toolchain_prepare", "arguments": {"toolchain": TOOLCHAIN}})
@@ -140,7 +142,12 @@ def prepare():
         line += f", {state.get('elapsed_s', 0)} s"
         if tty:
             sys.stderr.write("\r" + line + "   ")
-        elif not shown or int(state.get("elapsed_s", 0)) % 30 < 3:
+        # 3102-blnd: a line once 20 s have passed since the last, so with the 10 s
+        # poll no two lines are more than 30 s of build time apart. `elapsed % 30 < 3`
+        # missed every window once a 10 s poll plus latency drifted off the
+        # multiples of 30, and a cold Blender build (427 MB) printed one line.
+        elif not shown or int(state.get("elapsed_s", 0)) - last_line_at >= 20:
+            last_line_at = int(state.get("elapsed_s", 0))
             sys.stderr.write(line + "\n")
         sys.stderr.flush()
         shown = True
