@@ -32,6 +32,8 @@ Measured on macuahuitl, 2026-12-20 (read-only):
    retrieves as well as the one it replaces.
 4. **The N placement row** takes its signal from that backend.
 5. **Spans name the backend.**
+6. **A backend may be on another host of the fleet** (order 3006-bqxi). First use: doris serves one model
+   to the Lean forge on macuahuitl. design.md, "A backend on another host".
 
 The reranker follows as a separate step: no code calls one today, and OpenVINO
 Model Server does not document reranking on an NPU (design.md, "The reranker").
