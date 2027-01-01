@@ -22,6 +22,14 @@ not what it asked for. It exits 71, not 75, because only a restart helps. Image
 and studio jobs are refused too. (Changed in review by lenovinha: the first
 version ran the session without the card.)
 
+**Exit 72: no card for this.** One code for every way a render would end up on
+the processor: podman refuses the device, the computer has no usable card, or
+the forge would use its cached bpy environment. The client now always says
+whether it wants the card, so silence marks a client from before the setting.
+That one cannot decline, so refusing it would leave its scene-building scripts
+no way to run. A host without any card refuses too; there, scripts that draw
+nothing must say `TILLANDSIAS_GPU=0`.
+
 **6 GiB by default, at most half the card.** Three renders in 3.4 GB hung the
 driver. 6 GiB is a chosen margin, not a measured limit; a script that knows
 better says so.

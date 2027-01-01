@@ -9,3 +9,6 @@
       31 s later; two idle models were unloaded first; `TILLANDSIAS_GPU=0` ran at
       once; the kernel log stayed clean
 - [ ] 8 Hold back Lemonade reloads while a render runs
+- [x] 9 A render without a card is refused early, on the host and in the client; exit 72
+- [ ] 10 The operator confirms the written rule in 9
+- [ ] 11 Live check of 9 from a forge

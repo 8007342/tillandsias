@@ -111,7 +111,7 @@ pub(crate) fn build_run_args(
         rows: 0,
         cols: 0,
         memory: LeanMemory::Mib(u64::from(svc.memory_mib)),
-        gpu: false,
+        gpu: Some(false),
         gpu_need: None,
     };
     let name = container_name(project, forge_id, &svc.name);
