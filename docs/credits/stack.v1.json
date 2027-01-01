@@ -9711,7 +9711,19 @@
       "from": "image:blender",
       "kind": "package",
       "optional": false,
+      "to": "pkg:debian:bookworm-backports"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
       "to": "pkg:debian:libdecor-0-0"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libegl-mesa0"
     },
     {
       "from": "image:blender",
@@ -9724,6 +9736,18 @@
       "kind": "package",
       "optional": false,
       "to": "pkg:debian:libgl1"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libgl1-mesa-dri"
+    },
+    {
+      "from": "image:blender",
+      "kind": "package",
+      "optional": false,
+      "to": "pkg:debian:libglx-mesa0"
     },
     {
       "from": "image:blender",
@@ -33985,6 +34009,7 @@
       ],
       "source": "images/models/licence-register.tsv",
       "tiers": [
+        "I1/lora",
         "I1/wan-te",
         "I1/wan-vace",
         "I1/wan-vae"
@@ -58714,6 +58739,23 @@
       "version": "6.12-r0"
     },
     {
+      "homepage": "https://packages.debian.org/search?keywords=bookworm-backports",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:bookworm-backports",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; no built image was asked, so no licence is recorded",
+      "name": "bookworm-backports",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "unknown"
+    },
+    {
       "homepage": "https://packages.debian.org/search?keywords=ca-certificates",
       "homepage_kind": "package-index",
       "id": "pkg:debian:ca-certificates",
@@ -58897,6 +58939,23 @@
       "version": "0.1.1-2"
     },
     {
+      "homepage": "https://packages.debian.org/search?keywords=libegl-mesa0",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libegl-mesa0",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libegl-mesa0",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "25.2.8-0ubuntu0.24.04.5"
+    },
+    {
       "homepage": "https://packages.debian.org/search?keywords=libegl1",
       "homepage_kind": "package-index",
       "id": "pkg:debian:libegl1",
@@ -58933,6 +58992,23 @@
       "version": "1.6.0-1"
     },
     {
+      "homepage": "https://packages.debian.org/search?keywords=libgl1-mesa-dri",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libgl1-mesa-dri",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libgl1-mesa-dri",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "22.3.6-1+deb12u2"
+    },
+    {
       "homepage": "https://packages.debian.org/search?keywords=libglib2.0-0",
       "homepage_kind": "package-index",
       "id": "pkg:debian:libglib2.0-0",
@@ -58949,6 +59025,23 @@
       ],
       "source": "images/imagegen-corridorkey/Containerfile",
       "version": "2.74.6-2+deb12u9"
+    },
+    {
+      "homepage": "https://packages.debian.org/search?keywords=libglx-mesa0",
+      "homepage_kind": "package-index",
+      "id": "pkg:debian:libglx-mesa0",
+      "license": "unknown",
+      "license_family": "unknown",
+      "license_source": "none",
+      "link": "container-image",
+      "link_note": "distro package installed into the image by apt-get; licence as declared by the package manager inside the built image (docs/credits/package-licences.tsv)",
+      "name": "libglx-mesa0",
+      "optional": true,
+      "pulled_by": [
+        "image:blender"
+      ],
+      "source": "images/blender/Containerfile",
+      "version": "22.3.6-1+deb12u2"
     },
     {
       "homepage": "https://packages.debian.org/search?keywords=libgomp1",
@@ -62220,15 +62313,15 @@
   "schema": "tillandsias-stack/v1",
   "summary": {
     "components": 61,
-    "edges": 3212,
+    "edges": 3216,
     "license_families": {
       "model": 7,
       "permissive": 1721,
       "service": 15,
       "strong-copyleft": 27,
-      "unknown": 179,
+      "unknown": 183,
       "weak-copyleft": 20
     },
-    "nodes": 1969
+    "nodes": 1973
   }
 }

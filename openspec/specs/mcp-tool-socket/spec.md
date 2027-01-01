@@ -202,13 +202,30 @@ and send the request; the forge SHALL only name a tool and its ids.
 - The access and refresh tokens SHALL appear in no tool result, log line or
   error, and an error SHALL never quote Cloudflare's message text.
 
-@trace spec:mcp-tool-socket, order:1772-irs3
+- Every request to Cloudflare SHALL pass one host-side gate (order 3124-ys7n) that
+  counts it for the lane's project, keeps this host under 80 percent of
+  Cloudflare's limit, shares that between projects only when several call and
+  the total is no longer calm, and holds every lane back after a 429.
+- The gate SHALL repeat a read only for a 429, a 500, 502, 503 or 504, or a lost
+  connection, SHALL honour `Retry-After`, and SHALL bound the waiting inside one
+  tool call. A count that cannot be read SHALL NOT block a read.
+- A refusal SHALL keep its `refused:cloudflare-mcp:<reason>` first line, SHALL
+  add one `next:` line saying what the agent does now, and SHALL carry the same
+  facts in the error's `data` (`state`, `resource`, `retry_after_s`, `instead`).
+
+@trace spec:mcp-tool-socket, order:1772-irs3, order:3124-ys7n
 
 #### Scenario: A forge cannot write to the account
 
 - **WHEN** a client asks for a non-GET, a path, or an unlisted tool
 - **THEN** the call is refused with a named reason
 - **AND** no request reaches Cloudflare
+
+#### Scenario: Cloudflare is busy
+
+- **WHEN** Cloudflare answers 429 with a wait longer than one tool call allows
+- **THEN** the refusal says `throttled` and after how many seconds to ask again
+- **AND** another project's call before then is refused without a request
 
 #### Scenario: The token never reaches the forge
 
@@ -242,3 +259,70 @@ error. `tillandsias --cloud-usage` prints the same result on the host.
 - **WHEN** GitHub answers 403 on the billing usage path
 - **THEN** `billing_usage` is `unavailable: permission-missing:github:Plan: Read` with used null
 - **AND** the cache and run metrics still report numbers
+
+### Requirement: r2.* is a project's own file storage, bounded before it is billed
+<!-- req-id: 3124f7a1 -->
+
+The socket SHALL carry `r2.usage`, `r2.list`, `r2.get`, `r2.put`, `r2.pin`,
+`r2.unpin` and `r2.delete` (order 3124-twya), listed only for a project the
+operator opened in `r2.toml` on this computer.
+
+- The host SHALL take the project from the lane's socket and the bucket from
+  `r2.toml`. A call naming a project, bucket or account SHALL be refused.
+- The host SHALL sign requests itself with a key read from the vault. The key
+  SHALL appear in no result, error or log line, and never enter a forge.
+- `r2.put` SHALL reserve its size and its request in the host's ledger before
+  anything is sent, and SHALL be refused, with nothing sent, while the
+  account's use cannot be read or when a project or account limit would be
+  passed. A reservation SHALL be settled by what storage says it holds, never by
+  time alone. A ledger that cannot be read SHALL stop every call.
+- An existing name SHALL never be replaced; the same content again answers
+  `already stored`.
+- A file SHALL be pinned only when storage itself keeps its sha256.
+- `r2.delete` SHALL refuse a pinned file, a file the project's `state/pins.json`
+  lists, and names under `state/`. It SHALL delete nothing when `state/pins.json`
+  or `state/operator-notes.jsonl` is missing, unreadable, or when a note needs a
+  higher `pins_seq` than the pins file has.
+- Every refusal SHALL carry what was used and the limit where known, when to
+  ask again, and one sentence saying what to do next.
+
+@trace spec:mcp-tool-socket, order:3124-twya
+
+#### Scenario: Two uploads that fit alone but not together
+
+- **WHEN** two lanes upload at once and only one file fits the limit
+- **THEN** one is stored and the other is refused with the use and the limit
+
+#### Scenario: Use cannot be read
+
+- **WHEN** the sign-in lacks the permission to read the account's use
+- **THEN** `r2.put` is refused, the refusal names the permission, and nothing is sent
+
+#### Scenario: An upload's answer is lost
+
+- **WHEN** storage kept the file but its answer never arrived
+- **THEN** the host asks storage, and the file is counted once and reported stored
+
+### Requirement: r2.evict lists what would go and deletes nothing
+<!-- req-id: 3125f7a2 -->
+
+`r2.evict` (order 3125-h3c3) SHALL take no argument and return a list. No call
+SHALL make it delete.
+
+- The rules SHALL be read from `.tillandsias/r2-policy.toml` on the project's
+  default branch in its git mirror, never from a forge's working copy.
+- It SHALL never list a pinned or approved file, one of the newest `keep_newest`
+  of its group, one younger than `min_age_days` (30 without a value), one with
+  an unreadable date, one no rule is about, or a name under `state/`.
+- It SHALL list the oldest first, and only until `free_down_to_gb` is reached.
+- It SHALL refuse to list anything when the approvals cannot be trusted, or when
+  an approved file is not stored with the approved content.
+
+@trace spec:mcp-tool-socket, order:3125-h3c3
+
+#### Scenario: A trial list
+
+- **WHEN** an agent calls `r2.evict` for a project with rules
+- **THEN** it gets the files the rules would let go, their sizes, and why the
+  others stay
+- **AND** every file is still stored

@@ -564,6 +564,7 @@ fn fixed_word(s: &str) -> String {
 
 /// The live dependencies: Vault, the Cloudflare rotation path, reqwest.
 pub(crate) fn call_live(
+    project: &str,
     args: Option<&serde_json::Map<String, Value>>,
     debug: bool,
 ) -> Result<Value, String> {
@@ -576,8 +577,16 @@ pub(crate) fn call_live(
     let freshen = || crate::vault_bootstrap::cloudflare_token_due_check_live(debug).map(|_| ());
     let cf_api_base = cloudflare_mcp::api_base_url();
     let gh_api_base = github_api_base_url();
+    let gate = crate::provider_gate::Gate::new(
+        &http,
+        &crate::provider_gate::Real,
+        &crate::provider_gate::CLOUDFLARE_API,
+        project,
+        &cf_api_base,
+        crate::provider_gate::counts_file(),
+    );
     let deps = Deps {
-        http: &http,
+        http: &gate,
         cf_store: &cf_store,
         cf_freshen: &freshen,
         gh_store: &gh_store,
@@ -585,7 +594,12 @@ pub(crate) fn call_live(
         gh_api_base: &gh_api_base,
         now: Utc::now(),
     };
-    call(&deps, args)
+    let mut out = call(&deps, args)?;
+    // What this host itself sent, and this project's part of it.
+    if let Some(calls) = gate.usage() {
+        out["calls_from_this_host"] = calls;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -917,7 +931,11 @@ mod tests {
     #[test]
     #[ignore]
     fn live_cloud_usage() {
-        match call_live(None, std::env::var_os("TILLANDSIAS_DEBUG").is_some()) {
+        match call_live(
+            "host",
+            None,
+            std::env::var_os("TILLANDSIAS_DEBUG").is_some(),
+        ) {
             Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
             Err(e) => println!("ERR {e}"),
         }
