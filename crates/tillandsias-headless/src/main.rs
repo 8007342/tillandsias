@@ -78,6 +78,8 @@ mod capability;
 // 1991-dovl: dev-build overlay over the compiled-in studio tables.
 mod dev_overlay;
 mod egress;
+#[cfg(target_os = "linux")]
+mod exchange;
 mod fs_stall;
 mod host_identity;
 // 2609-kncz: the single host-profile selector; Windows and macOS hosts read it too.
@@ -198,6 +200,8 @@ mod memory_stall_watch;
 // 3124-4qie: names the project over its disk share when space is short.
 #[cfg(target_os = "linux")]
 mod disk_share;
+// @trace spec:gpu-driver-guard: every question to the NVIDIA driver, bounded.
+mod nvidia;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
 mod tray_presence;
 // 2699-thhe A4: the curated metrics socket and its one digest writer.
@@ -535,6 +539,11 @@ fn main() {
     {
         std::process::exit(mesh_login::run_cli(&user_args));
     }
+    // Order 3119-xdrv: the user's folder in and the forge's results out.
+    #[cfg(target_os = "linux")]
+    if exchange::is_cli(&user_args) {
+        std::process::exit(exchange::run_cli(&user_args));
+    }
     if user_args
         .iter()
         .any(|a| a == "--cloudflare-login" || a == "--cloudflare-logout")
@@ -582,7 +591,7 @@ fn main() {
             // 2000-camv: a read. It never starts Vault and never mints the CA.
             set_read_only_process();
             let debug = user_args.iter().any(|a| a == "--debug");
-            match cloud_usage::call_live(None, debug) {
+            match cloud_usage::call_live("host", None, debug) {
                 Ok(v) => {
                     println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
                     std::process::exit(0);
@@ -1336,6 +1345,10 @@ fn main() {
         "--via",
         // Order 1966-47vt: dispatched early (cloud_usage::call_live).
         "--cloud-usage",
+        // Order 3119-xdrv: dispatched early (exchange::run_cli).
+        "--exchange-attach",
+        "--exchange-detach",
+        "--exchange-status",
         // Order 2066-fxbh: dispatched early (fs_stall::check).
         "--fs-stall-check",
         "--gap-secs",
@@ -2353,6 +2366,9 @@ fn print_usage(version: &str) {
     println!("       tillandsias --huggingface-login [--via device|paste] [--debug]");
     println!("       tillandsias --huggingface-logout [--debug]");
     println!("       tillandsias --cloud-usage [--debug]");
+    println!("       tillandsias --exchange-attach <project> <folder>");
+    println!("       tillandsias --exchange-detach <project> [--force]");
+    println!("       tillandsias --exchange-status <project>");
     println!("       tillandsias --fs-stall-check [--gap-secs N]");
     println!("       tillandsias --memory-protection <container>");
     println!("       tillandsias --memory-stall [--for <secs>]");
@@ -2441,6 +2457,9 @@ fn print_usage(version: &str) {
          --via qr: a phone scans a QR whose redirect is the relay page ($TILLANDSIAS_CLOUDFLARE_RELAY_URL); \
          --via paste: paste the authorization CODE the relay page (or the address bar) shows. A code, never a token: \
          it is single-use and useless without the verifier that stays in this process"
+    );
+    println!(
+        "  --exchange-attach  Share one of your folders or drives with a project's forges, read-only at /exchange/input; running forges see it at once. Forges save results in /exchange/output, whose place on this computer --exchange-status prints"
     );
     println!(
         "  --fs-stall-check  Read-only: two /proc samples N s apart (default 3); names a wedged btrfs transaction (fs-stall: btrfs-transaction-wedged ...) or prints fs-stall: none"
@@ -8040,13 +8059,7 @@ fn detect_inference_tier() -> &'static str {
     // The other arm was always honest — it runs nvidia-smi and rocminfo and
     // falls back to a MEASURED floor. This makes the whole function that shape.
     {
-        let nvidia = std::process::Command::new("nvidia-smi")
-            .arg("-L")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
-            .unwrap_or(false);
+        let nvidia = nvidia::smi(&["-L"]).is_some_and(|o| !o.trim().is_empty());
         if nvidia {
             return "gpu-cuda";
         }
@@ -8372,12 +8385,7 @@ fn wsl2_vulkan_opt_in_tier(
 /// host so the launch arguments can pin one runner deterministically.
 // @trace spec:inference-engine-slots
 fn detected_cuda_major() -> Option<u32> {
-    std::process::Command::new("nvidia-smi")
-        .arg("-q")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| engine_slots::parse_cuda_major(&String::from_utf8_lossy(&output.stdout)))
+    nvidia::smi(&["-q"]).and_then(|out| engine_slots::parse_cuda_major(&out))
 }
 
 /// Order 392: can rootless podman actually deliver the NVIDIA GPU to a
@@ -12970,6 +12978,8 @@ fn build_opencode_forge_args(
         .cloned()
     {
         args.extend(forge_launch_record_args(&name, project_name, version));
+        #[cfg(target_os = "linux")]
+        args.extend(exchange::launch_args(project_name));
     }
     args.push("--entrypoint".into());
     args.push(entrypoint.into());
@@ -24767,6 +24777,17 @@ fn build_forge_agent_run_args_with_vault(
     if let Some(src) = write_forge_launch_record(&agent_container, project_name, version) {
         spec = spec.bind_mount(src.display().to_string(), FORGE_LAUNCH_RECORD_DST, true);
     }
+    #[cfg(target_os = "linux")]
+    if let Some((hub, output)) = exchange::for_launch(project_name) {
+        spec = spec
+            .plain_bind(hub.display().to_string(), exchange::FORGE_DIR, true, true)
+            .plain_bind(
+                output.display().to_string(),
+                exchange::FORGE_OUTPUT,
+                false,
+                false,
+            );
+    }
     if !non_interactive_prompt {
         spec = spec.interactive().tty();
         // D3 of order 702-6jza. With --tty, podman injects its DEFAULT
@@ -25671,6 +25692,9 @@ mod lemonade_web;
 mod dead_run;
 #[cfg(feature = "host-services")]
 mod mcp_socket;
+// 2065-9hfj: browser.screenshot saves into the calling lane's forge.
+#[cfg(feature = "host-services")]
+mod screenshot_store;
 // 1969-7qm7: the grouped host tool index and the deprecated flat aliases.
 #[cfg(feature = "host-services")]
 mod host_tools;
@@ -25686,6 +25710,19 @@ mod lane_events;
 // bound to the tray. Needs the store, so `vault` as well.
 #[cfg(all(feature = "host-services", feature = "vault"))]
 mod cloudflare_mcp;
+// @trace order:3124-ys7n — counts, slows and repeats every provider API read.
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod provider_gate;
+// @trace order:3124-twya — r2.*: a project's private file storage. The ledger,
+// the signed requests, and the tools.
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_evict;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_ledger;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_store;
+#[cfg(all(feature = "host-services", feature = "vault"))]
+mod r2_tools;
 // @trace order:1966-47vt — cloud.usage: per-provider used vs free-tier cap,
 // read-only, beside the cloudflare.* family.
 #[cfg(all(feature = "host-services", feature = "vault"))]
@@ -32867,6 +32904,12 @@ mod tests {
                         // Allow the forge gitconfig bind mount (order 224), a
                         // Tillandsias-owned pre-populated config file.
                         if arg.contains("forge-gitconfig") {
+                            continue;
+                        }
+                        // 3119-xdrv: exactly this project's two exchange
+                        // folders, which Tillandsias creates; nothing beside them.
+                        #[cfg(target_os = "linux")]
+                        if exchange::launch_args("alpha").contains(arg) {
                             continue;
                         }
                         let is_target_only = if arg.contains(':') {
@@ -44595,6 +44638,21 @@ mod forge_budget_argv_tests {
                 && a.ends_with(",readonly=true")),
             "{what}: no read-only launch record mount at {FORGE_LAUNCH_RECORD_DST}: {args:?}"
         );
+        // 3119-xdrv: every working forge has the exchange folders; the status
+        // check is a probe and has none.
+        #[cfg(target_os = "linux")]
+        if !what.contains("status") {
+            let hub = args.iter().position(|a| {
+                a.ends_with(",target=/exchange,readonly=true,bind-propagation=rslave")
+            });
+            let out = args
+                .iter()
+                .position(|a| a.ends_with("/output,target=/exchange/output"));
+            assert!(
+                hub.is_some() && hub < out,
+                "{what}: no read-only /exchange followed by a writable output: {args:?}"
+            );
+        }
         let budget = ForgeBudget::for_this_host().podman_args();
         assert!(
             budget.iter().any(|a| a == "--cgroup-conf=memory.high=max")

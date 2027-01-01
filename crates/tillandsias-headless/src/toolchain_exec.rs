@@ -455,6 +455,13 @@ pub(crate) struct ExecRequest {
     pub cols: u16,
     /// 3023-hik5: the lean session's memory request.
     pub memory: LeanMemory,
+    /// Whether a blender session gets the graphics card. A script that only
+    /// joins pictures or builds a scene says no, and then waits for nobody.
+    /// `None` is a client from before this setting: it cannot say no, so it
+    /// still gets a session without the card where there is none to give.
+    pub gpu: Option<bool>,
+    /// The GPU memory it will use, when it says.
+    pub gpu_need: Option<u64>,
 }
 
 /// 3023-hik5: how much memory a lean session asks for. A queued heavy job
@@ -552,6 +559,11 @@ pub(crate) fn parse_exec(params: &Value) -> Result<ExecRequest, String> {
         rows: dim("rows", 24),
         cols: dim("cols", 80),
         memory: parse_lean_memory(params)?,
+        gpu: params["gpu"].as_bool(),
+        gpu_need: params["gpu_need_mib"]
+            .as_u64()
+            .filter(|m| (1..=1 << 20).contains(m))
+            .map(|m| m << 20),
     })
 }
 
@@ -755,47 +767,44 @@ pub(crate) fn blender_gpu_args(dxg_present: bool, wsl_tree_present: bool) -> Vec
     .to_vec()
 }
 
-/// 3115-jwkn: the NVIDIA card for a blender session, and what to tell the caller
-/// when it stays away. `attach` starts a container with the device once: some
-/// hosts refuse it under keep-id (2284-p6is), and a script that only builds or
-/// exports a scene must keep running there. Whether software drawing is good
-/// enough is the script's to decide, never decided here.
-pub(crate) fn blender_nvidia(
-    has_cdi: bool,
-    attach: impl FnOnce() -> Result<(), String>,
-) -> (Vec<String>, Option<String>) {
-    if !has_cdi {
-        return (Vec::new(), None);
-    }
-    match attach() {
-        Ok(()) => (
-            vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()],
-            None,
-        ),
-        Err(cause) => (
-            Vec::new(),
-            Some(format!(
-                "[tillandsias] podman could not give Blender this host's NVIDIA GPU ({}); \
-                 this session runs without it, so Blender draws in software.",
-                cause.trim()
-            )),
-        ),
-    }
-}
-
-/// What one blender session is given, and what its caller is told. A WSL2 host
-/// takes the D3D12 path alone, also with an NVIDIA card: the two must not mix,
-/// because `GALLIUM_DRIVER` and the CDI libraries select different drivers.
+/// 3115-jwkn: what gives one blender session the graphics card, or why nothing
+/// does. A WSL2 host takes the D3D12 path alone, also with an NVIDIA card: the
+/// two must not mix, because `GALLIUM_DRIVER` and the CDI libraries select
+/// different drivers. `attach` starts a container with the NVIDIA device once:
+/// some hosts refuse it under keep-id (2284-p6is).
 pub(crate) fn blender_gpu(
     wsl: Vec<String>,
     has_cdi: bool,
     attach: impl FnOnce() -> Result<(), String>,
-) -> (Vec<String>, Option<String>) {
-    if wsl.is_empty() {
-        blender_nvidia(has_cdi, attach)
-    } else {
-        (wsl, None)
+) -> Result<Vec<String>, String> {
+    if !wsl.is_empty() {
+        return Ok(wsl);
     }
+    if !has_cdi {
+        return Err(no_device(crate::gpu_fallback::has_render_node(
+            std::path::Path::new("/dev/dri"),
+        )));
+    }
+    attach().map_err(|cause| {
+        format!(
+            "podman could not give Blender this computer's NVIDIA card ({})",
+            cause.trim()
+        )
+    })?;
+    Ok(vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()])
+}
+
+/// Why there is nothing to attach. A computer whose card Tillandsias does not
+/// hand to Blender yet (AMD or Intel on Linux, 3123-4nhd; NVIDIA without its CDI
+/// file) must not be told that it has none.
+fn no_device(render_node: bool) -> String {
+    if render_node {
+        "this computer has a graphics card, but Tillandsias cannot give it to Blender yet; \
+         that works for an NVIDIA card with a CDI file, and under WSL2"
+    } else {
+        "this computer has no graphics card"
+    }
+    .into()
 }
 
 /// The podman argv of that one trial: this session's image and id mapping.
@@ -832,6 +841,171 @@ fn try_nvidia(image: &str) -> Result<(), String> {
         .rfind(|l| !l.is_empty())
         .unwrap_or("podman gave no reason")
         .to_string())
+}
+
+/// What a blender session is told while it waits for the card.
+fn gpu_wait_notice(ahead: usize) -> String {
+    format!(
+        "[tillandsias] waiting for the graphics card: {ahead} job(s) ahead. One job uses it at a time, \
+         because several at once can freeze this computer. A script that needs no GPU skips the wait \
+         with TILLANDSIAS_GPU=0."
+    )
+}
+
+fn gpu_room_notice(evicted: &[crate::gpu_queue::Evicted]) -> Option<String> {
+    let names: Vec<_> = evicted.iter().map(|e| e.name.as_str()).collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "[tillandsias] unloaded idle local models to make room on the graphics card: {}. \
+             Each loads again on its next request.",
+            names.join(", ")
+        )
+    })
+}
+
+/// EX_TEMPFAIL: not now, try again. Never 69, which the forge's front reads as
+/// "no host toolchain" and answers by running the script without a GPU.
+const TRY_LATER: i32 = 75;
+
+fn gpu_memory_short(need: u64, free: u64) -> Refused {
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    Refused {
+        code: TRY_LATER,
+        why: format!(
+            "runtime_busy: this session needs {:.1} GiB of graphics memory and {:.1} GiB is free, with no idle \
+             model left to unload. A render that runs out can freeze this computer, so it was not started. \
+             gpu.status lists the holders. Retry later, or set TILLANDSIAS_GPU_NEED_MIB when the job needs less.",
+            gib(need),
+            gib(free)
+        ),
+    }
+}
+
+/// EX_OSERR: the computer needs a restart; trying again does not help. Not 69,
+/// for the reason above.
+const DRIVER_FAULT: i32 = 71;
+
+/// A session that did not decline the card has asked for it, so it is refused
+/// rather than run slowly on the processor.
+fn gpu_faulty(why: &str) -> Refused {
+    Refused {
+        code: DRIVER_FAULT,
+        why: format!(
+            "{why} This session was not started, and retrying does not help. \
+             A script that needs no GPU runs with TILLANDSIAS_GPU=0."
+        ),
+    }
+}
+
+/// This session would have to draw in software. The forge's front uses the same
+/// code when the host cannot run Blender at all, so that one number means it.
+const NO_CARD: i32 = 72;
+
+/// Rendering without a graphics card takes far too long to be of use, so a
+/// session that asked for one is refused at once, never started slowly.
+fn gpu_missing(cause: &str) -> Refused {
+    Refused {
+        code: NO_CARD,
+        why: format!(
+            "gpu_required: {cause}. This session was not started, because drawing in software is too slow. \
+             A script that needs no GPU runs with TILLANDSIAS_GPU=0."
+        ),
+    }
+}
+
+/// What a session that did not get the card is told, or its refusal. Only a
+/// client too old to say `TILLANDSIAS_GPU=0` goes on: refused, its scripts that
+/// draw nothing would have no way to run.
+fn without_card(must_have_gpu: bool, cause: &str) -> Result<String, Refused> {
+    if must_have_gpu {
+        return Err(gpu_missing(cause));
+    }
+    Ok(format!(
+        "[tillandsias] {cause}; this session runs without it, so Blender draws in software."
+    ))
+}
+
+/// Take the card for one blender session: wait for the turn, then make room.
+/// `talk` sends the caller a message and answers whether it is still there.
+fn gpu_for_blender(
+    asked: Option<u64>,
+    talk: &mut dyn FnMut(Option<&str>) -> bool,
+) -> Result<crate::gpu_queue::GpuTurn, Refused> {
+    use crate::gpu_queue::{NoTurn, arbiter, wait_for_gpu_while};
+    let arbiter = arbiter();
+    let need = arbiter.render_need(asked);
+    let talk = std::cell::RefCell::new(talk);
+    let turn = wait_for_gpu_while(
+        Some(need),
+        &mut |ahead| {
+            (talk.borrow_mut())(Some(&gpu_wait_notice(ahead)));
+        },
+        &mut || (talk.borrow_mut())(None),
+    );
+    let mut talk = talk.borrow_mut();
+    let turn = match turn {
+        Ok(t) => t,
+        Err(NoTurn::GaveUp) => return Err(Refused::cancelled()),
+        Err(NoTurn::Fault(why)) => return Err(gpu_faulty(&why)),
+    };
+    crate::imagegen_warm::release("a Blender session takes the GPU");
+    let evicted = arbiter
+        .admit_render(need)
+        .map_err(|free| gpu_memory_short(need, free))?;
+    // Measuring asks the driver. One that hung just then gave no figure, which
+    // reads like a host that cannot measure; it is not one to render on.
+    if let Some(why) = crate::nvidia::fault() {
+        return Err(gpu_faulty(&why));
+    }
+    if !talk(gpu_room_notice(&evicted).as_deref()) {
+        return Err(Refused::cancelled());
+    }
+    Ok(turn)
+}
+
+/// The session is over, but is its container? Killing podman's client does not
+/// end a render that hangs inside the driver. The next job must not get the
+/// card then, so that is remembered as a driver fault before the turn ends.
+/// Only a process still alive after SIGKILL proves it: podman may just be slow.
+fn settle_gpu_container(name: &str) {
+    let podman = |args: &[&str], secs| {
+        crate::podman_command()
+            .args(args)
+            .output_bounded(Duration::from_secs(secs))
+    };
+    // Exit 1 is podman's "no such container"; anything else is not proof.
+    let gone =
+        || podman(&["container", "exists", name], 10).is_ok_and(|o| o.status.code() == Some(1));
+    if gone() {
+        return;
+    }
+    let main = podman(&["inspect", "--format", "{{.State.Pid}}", name], 10)
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .filter(|pid: &u32| *pid > 0)
+        .and_then(|pid| Some((pid, process_start(pid)?)));
+    let _ = podman(&["rm", "--force", "--time", "5", name], 30);
+    if gone() {
+        return;
+    }
+    if main.is_some_and(|(pid, start)| process_start(pid) == Some(start)) {
+        crate::nvidia::remember(&format!(
+            "gpu_driver_fault: {name} still holds the graphics card and cannot be stopped. \
+             Save your work and restart the computer soon: the screen may freeze."
+        ));
+        tracing::error!(container = %name, "a GPU container cannot be stopped; no GPU job starts now");
+    } else {
+        tracing::warn!(container = %name, "podman did not confirm that a GPU container is gone; its process is");
+    }
+}
+
+/// When a process started, in clock ticks since boot; with its id, that names
+/// one process even after the id is used again. `None` when it is gone.
+fn process_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name, in parentheses, may hold spaces; field 22 is 20th after it.
+    let after = &stat[stat.rfind(')')? + 1..];
+    after.split_whitespace().nth(19)?.parse().ok()
 }
 
 /// Podman options go before the image, never after it.
@@ -1426,7 +1600,6 @@ pub(crate) fn serve_exec(
     let mut on_disconnect: Option<Box<dyn Fn() + Send + Sync>> = None;
     // 3030-wjgj: a one-shot's memory reservation, held until the session ends.
     let mut reservation: Option<OneShotReservation> = None;
-    let mut gpu_notice: Option<String> = None;
     // 3030-wjgj: held until the session ends; a full pool sends the call to
     // a one-shot container.
     let pool = lean_pool_name(project, &live.forge_id);
@@ -1435,6 +1608,10 @@ pub(crate) fn serve_exec(
     } else {
         None
     };
+    // The card is taken, and its flags added, once the session has begun: the
+    // wait can be long, and the caller must hear from it.
+    let takes_gpu = req.toolchain == "blender" && req.gpu != Some(false);
+    let must_have_gpu = req.gpu == Some(true);
     let args = if slot.is_some() {
         let start = build_pool_start_args(
             &req,
@@ -1467,17 +1644,6 @@ pub(crate) fn serve_exec(
             &live.forge_id,
             &proxy,
         );
-        if req.toolchain == "blender" {
-            let image = image_tag(req.toolchain);
-            let wsl = blender_gpu_args(
-                std::path::Path::new("/dev/dxg").exists(),
-                std::path::Path::new("/usr/lib/wsl").is_dir(),
-            );
-            let has_cdi = crate::imagegen_studio::host_has_cdi_gpu();
-            let (gpu, notice) = blender_gpu(wsl, has_cdi, || try_nvidia(&image));
-            insert_before_image(&mut a, &image, gpu);
-            gpu_notice = notice;
-        }
         if req.toolchain == "lean" {
             // 3030-wjgj: a one-shot (heavy, sized, or a pool overflow) starts
             // only when its ceiling fits the host now; never to be killed.
@@ -1497,9 +1663,48 @@ pub(crate) fn serve_exec(
         a
     };
 
+    let args = std::cell::RefCell::new(args);
+    // Held until the session's container is gone.
+    let turn = std::cell::RefCell::new(None);
+    let wsl = blender_gpu_args(
+        std::path::Path::new("/dev/dxg").exists(),
+        std::path::Path::new("/usr/lib/wsl").is_dir(),
+    );
+    let has_cdi = crate::imagegen_studio::host_has_cdi_gpu();
+    let has_card = has_cdi || !wsl.is_empty();
+    let before = (takes_gpu && (has_card || must_have_gpu)).then(|| {
+        let (args, turn) = (&args, &turn);
+        move |talk: &mut dyn FnMut(Option<&str>) -> bool| {
+            // No card is known at once: nobody waits in line to hear it.
+            let held = if has_card {
+                Some(gpu_for_blender(req.gpu_need, talk)?)
+            } else {
+                None
+            };
+            let image = image_tag("blender");
+            match blender_gpu(wsl, has_cdi, || try_nvidia(&image)) {
+                Ok(gpu) => {
+                    insert_before_image(&mut args.borrow_mut(), &image, gpu);
+                    *turn.borrow_mut() = held;
+                }
+                // Without the device there is nothing to hold the turn for.
+                Err(cause) => {
+                    drop(held);
+                    if !talk(Some(&without_card(must_have_gpu, &cause)?)) {
+                        return Err(Refused::cancelled());
+                    }
+                }
+            }
+            Ok(())
+        }
+    });
+
     let spawn = |stdin: Stdio, stdout: Stdio, stderr: Stdio| {
         let mut cmd = crate::podman_command();
-        cmd.args(&args).stdin(stdin).stdout(stdout).stderr(stderr);
+        cmd.args(args.borrow().iter())
+            .stdin(stdin)
+            .stdout(stdout)
+            .stderr(stderr);
         cmd.spawn_caller_owned_lifetime()
     };
     // A dev server gets a hostname for this session. Caddy resolves the
@@ -1517,7 +1722,7 @@ pub(crate) fn serve_exec(
             )),
             Err(reason) => return fail(reason),
         },
-        None => gpu_notice,
+        None => None,
     };
     let session = Session {
         tty: req.tty,
@@ -1528,7 +1733,11 @@ pub(crate) fn serve_exec(
         heartbeat: HEARTBEAT,
         on_disconnect,
     };
-    run_session(&frames, id, reader, &session, spawn);
+    run_session(&frames, id, reader, &session, before, spawn);
+    if let Some(t) = turn.take() {
+        settle_gpu_container(&name);
+        drop(t);
+    }
     // The session has ended: free its pool slot and one-shot reservation.
     drop((slot, reservation));
     if dev_server.is_some()
@@ -1562,16 +1771,51 @@ struct Session {
     on_disconnect: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
+/// Why a session that had begun did not start its program.
+#[derive(Debug, PartialEq)]
+struct Refused {
+    code: i32,
+    /// Empty when the caller asked to stop.
+    why: String,
+}
+
+impl Refused {
+    fn cancelled() -> Self {
+        Refused {
+            code: 130,
+            why: String::new(),
+        }
+    }
+}
+
+/// Whether a frame from a waiting caller means "stop": a forwarded signal, or
+/// Ctrl-C typed in a terminal session.
+fn asks_to_stop(frame: &Value, tty: bool) -> bool {
+    frame["sig"].is_string()
+        || (tty
+            && frame["in"]
+                .as_str()
+                .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+                .is_some_and(|b| b.contains(&3)))
+}
+
 /// The session engine: spawn through `spawn` (podman in production, any
 /// program in tests), answer the JSON-RPC request, then pump frames until the
 /// program exits (send `{"exit"}`) or the shim disconnects (stop it).
-fn run_session<F>(
+///
+/// `before`, when given, runs first and may take long (a wait for the graphics
+/// card). The request is answered before it, so the shim gets heartbeats and
+/// notices instead of silence; its argument sends a notice and answers whether
+/// the caller is still there. A refusal ends the session with its exit code.
+fn run_session<B, F>(
     frames: &Frames,
     id: &Value,
-    mut reader: impl BufRead + Send + 'static,
+    reader: impl BufRead + Send + 'static,
     session: &Session,
+    before: Option<B>,
     spawn: F,
 ) where
+    B: FnOnce(&mut dyn FnMut(Option<&str>) -> bool) -> Result<(), Refused>,
     F: FnOnce(Stdio, Stdio, Stdio) -> std::io::Result<Child>,
 {
     let fail = |reason: &str| {
@@ -1580,6 +1824,56 @@ fn run_session<F>(
             "error": {"code": -32000, "message": reason},
         }));
     };
+    let answer = json!({
+        "jsonrpc": "2.0", "id": id,
+        "result": {
+            "session": session.label,
+            "tty": session.tty,
+            "heartbeat_s": session.heartbeat.as_secs_f64(),
+        },
+    });
+    // Input: frames from the shim, until EOF or the child exits. A reader
+    // thread owns the socket's read half; the child is polled below.
+    let rx = read_frames(reader);
+    // Some once the request is answered.
+    let mut beating: Option<StopOnDrop> = None;
+    // What the caller sent while it waited, for the program once it runs.
+    let mut held = std::collections::VecDeque::new();
+    if let Some(before) = before {
+        if !frames.send(&answer) {
+            return;
+        }
+        beating = Some(start_beating(frames, session.heartbeat));
+        let mut here = true;
+        let ready = before(&mut |notice| {
+            while here {
+                match rx.try_recv() {
+                    Ok(Some(f)) if asks_to_stop(&f, session.tty) => here = false,
+                    Ok(Some(f)) => held.push_back(f),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Ok(None) | Err(_) => here = false,
+                }
+            }
+            if here && let Some(n) = notice {
+                here = frames.send(&json!({"notice": n}));
+            }
+            here
+        });
+        if let Err(no) = ready {
+            tracing::info!(
+                spec = "local-web-preview",
+                session = %session.label,
+                code = no.code,
+                why = %no.why,
+                "toolchain session not started"
+            );
+            if !no.why.is_empty() {
+                frames.send(&json!({"notice": no.why}));
+            }
+            frames.send(&json!({"exit": no.code}));
+            return;
+        }
+    }
     let mut master: Option<OwnedFd> = None;
     let spawned = if session.tty {
         let winsize = nix::pty::Winsize {
@@ -1604,6 +1898,11 @@ fn run_session<F>(
     };
     let mut child = match spawned {
         Ok(c) => c,
+        Err(_) if beating.is_some() => {
+            frames.send(&json!({"notice": "runtime_unavailable: could not start the toolchain"}));
+            frames.send(&json!({"exit": 69}));
+            return;
+        }
         Err(_) => return fail("runtime_unavailable: could not start the toolchain"),
     };
     tracing::info!(
@@ -1612,36 +1911,18 @@ fn run_session<F>(
         tty = session.tty,
         "toolchain session started"
     );
-    if !frames.send(&json!({
-        "jsonrpc": "2.0", "id": id,
-        "result": {
-            "session": session.label,
-            "tty": session.tty,
-            "heartbeat_s": session.heartbeat.as_secs_f64(),
-        },
-    })) {
-        signal_child(&child, nix::sys::signal::Signal::SIGTERM);
-        let _ = child.wait();
-        return;
+    if beating.is_none() {
+        if !frames.send(&answer) {
+            signal_child(&child, nix::sys::signal::Signal::SIGTERM);
+            let _ = child.wait();
+            return;
+        }
+        beating = Some(start_beating(frames, session.heartbeat));
     }
+    let _stop_beating = beating;
     if let Some(notice) = &session.notice {
         frames.send(&json!({"notice": notice}));
     }
-    let beating = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    {
-        let (f, beating, every) = (frames.clone(), beating.clone(), session.heartbeat);
-        std::thread::spawn(move || {
-            while beating.load(std::sync::atomic::Ordering::Relaxed) {
-                std::thread::sleep(every);
-                if !beating.load(std::sync::atomic::Ordering::Relaxed) || !f.send(&json!({"hb": 1}))
-                {
-                    return;
-                }
-            }
-        });
-    }
-    let _stop_beating = StopOnDrop(beating);
-
     // Output: the pty master, or stdout and stderr separately.
     let mut pumps = Vec::new();
     let mut stdin_sink: Option<Box<dyn Write + Send>> = None;
@@ -1670,33 +1951,15 @@ fn run_session<F>(
         }
     }
 
-    // Input: frames from the shim, until EOF or the child exits. A reader
-    // thread owns the socket's read half; the child is polled here.
-    let (tx, rx) = std::sync::mpsc::channel::<Option<Value>>();
-    std::thread::spawn(move || {
-        loop {
-            let mut line = String::new();
-            match (&mut reader).take(1 << 20).read_line(&mut line) {
-                Ok(0) | Err(_) => {
-                    let _ = tx.send(None);
-                    return;
-                }
-                Ok(_) => {
-                    if let Ok(v) = serde_json::from_str::<Value>(line.trim())
-                        && tx.send(Some(v)).is_err()
-                    {
-                        return;
-                    }
-                }
-            }
-        }
-    });
-
     let status = loop {
         if let Ok(Some(status)) = child.try_wait() {
             break Some(status);
         }
-        match rx.recv_timeout(Duration::from_millis(100)) {
+        let next = match held.pop_front() {
+            Some(frame) => Ok(Some(frame)),
+            None => rx.recv_timeout(Duration::from_millis(100)),
+        };
+        match next {
             Ok(Some(frame)) => {
                 if let Some(data) = frame["in"].as_str()
                     && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data)
@@ -1791,6 +2054,50 @@ impl Drop for StopOnDrop {
     fn drop(&mut self) {
         self.0.store(false, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// The shim's frames, read on their own thread; `None` is the end of them.
+fn read_frames(
+    mut reader: impl BufRead + Send + 'static,
+) -> std::sync::mpsc::Receiver<Option<Value>> {
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Value>>();
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+            match (&mut reader).take(1 << 20).read_line(&mut line) {
+                Ok(0) | Err(_) => {
+                    let _ = tx.send(None);
+                    return;
+                }
+                Ok(_) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(line.trim())
+                        && tx.send(Some(v)).is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    rx
+}
+
+/// Prove the host alive every `every` until the guard is dropped.
+fn start_beating(frames: &Frames, every: Duration) -> StopOnDrop {
+    let beating = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    {
+        let (f, beating) = (frames.clone(), beating.clone());
+        std::thread::spawn(move || {
+            while beating.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(every);
+                if !beating.load(std::sync::atomic::Ordering::Relaxed) || !f.send(&json!({"hb": 1}))
+                {
+                    return;
+                }
+            }
+        });
+    }
+    StopOnDrop(beating)
 }
 
 static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2143,7 +2450,7 @@ mod tests {
     /// a host without one is not even asked, and a refused device costs the
     /// session its GPU, not its start.
     #[test]
-    fn a_blender_session_gets_the_nvidia_gpu_or_says_why_not() {
+    fn a_blender_session_gets_the_graphics_card_or_says_why_not() {
         let req = parse_exec(
             &json!({"toolchain": "blender", "argv": ["blender-python", "x.py"], "cwd": "."}),
         )
@@ -2152,30 +2459,36 @@ mod tests {
         let plain = build_exec_args(&req, "lean", "s1", "vol", "cache", "forge1", &[]);
         let at = plain.iter().position(|a| *a == image).unwrap();
 
-        let (none, quiet) = blender_nvidia(false, || panic!("no CDI spec, so no trial"));
-        assert!(none.is_empty() && quiet.is_none());
+        let none = blender_gpu(vec![], false, || panic!("no CDI spec, so no trial"));
+        let none = none.unwrap_err();
+        assert!([no_device(true), no_device(false)].contains(&none));
+        assert!(no_device(false).ends_with("has no graphics card"));
+        let undelivered = gpu_missing(&no_device(true)).why;
+        assert!(undelivered.contains("has a graphics card, but Tillandsias cannot give it"));
 
-        let (gpu, quiet) = blender_nvidia(true, || Ok(()));
+        let gpu = blender_gpu(vec![], true, || Ok(())).unwrap();
         assert_eq!(gpu, ["--device", "nvidia.com/gpu=all"]);
-        assert!(quiet.is_none());
         let mut with_gpu = plain.clone();
         insert_before_image(&mut with_gpu, &image, gpu);
         assert_eq!(with_gpu[..at], plain[..at]);
         assert_eq!(with_gpu[at..at + 2], ["--device", "nvidia.com/gpu=all"]);
         assert_eq!(with_gpu[at + 2..], plain[at..]);
 
-        let (none, said) = blender_nvidia(true, || Err("mount_setattr refused\n".into()));
-        assert!(none.is_empty());
-        let said = said.expect("the caller hears of it");
+        let said = blender_gpu(vec![], true, || Err("mount_setattr refused\n".into()));
+        let said = said.unwrap_err();
         assert!(said.contains("(mount_setattr refused)"), "{said}");
+        // Its own code: not 69 (the front's "no host lane"), 71 or 75.
+        let r = without_card(true, &said).unwrap_err();
+        assert_eq!(r.code, 72);
+        assert!(r.why.starts_with("gpu_required: podman") && r.why.contains("TILLANDSIAS_GPU=0"));
 
-        // WSL2 takes its own path, without the NVIDIA trial; elsewhere NVIDIA's.
+        let old_client = without_card(false, &said).unwrap();
+        assert!(old_client.contains("(mount_setattr refused)"));
+
+        // WSL2 takes its own path, without the NVIDIA trial.
         let wsl = blender_gpu_args(true, true);
-        let (given, quiet) = blender_gpu(wsl.clone(), true, || panic!("no trial under WSL2"));
-        assert_eq!(given, wsl);
-        assert!(quiet.is_none());
-        let (given, _) = blender_gpu(Vec::new(), true, || Ok(()));
-        assert_eq!(given, ["--device", "nvidia.com/gpu=all"]);
+        let given = blender_gpu(wsl.clone(), true, || panic!("no trial under WSL2"));
+        assert_eq!(given.unwrap(), wsl);
 
         // The trial must meet the refusal the session would meet.
         let trial = nvidia_trial_args(&image);
@@ -2365,6 +2678,9 @@ mod tests {
         assert!(!args.iter().any(|a| a == "-v" || a == "--volume"));
     }
 
+    /// A session that waits for nothing.
+    type NoWait = fn(&mut dyn FnMut(Option<&str>) -> bool) -> Result<(), Refused>;
+
     /// A fake lane host: answers toolchain_prepare with `ready` and runs each
     /// exec session through the REAL engine, with `sh -c <script>` in place
     /// of podman. Returns the socket path.
@@ -2404,35 +2720,43 @@ mod tests {
                             on_disconnect: None,
                         };
                         let argv = parsed.argv.clone();
-                        run_session(&frames, &req["id"], reader, &session, |i, o, e| {
-                            use std::os::unix::process::CommandExt;
-                            let mut cmd = std::process::Command::new("sh");
-                            // A gate run in the background (`cmd &`, nohup)
-                            // starts this test binary with SIGINT ignored, and
-                            // an ignored-on-entry signal cannot be trapped by a
-                            // non-interactive sh: the INT trap silently never
-                            // fires and the script loops forever (1907, a
-                            // 9-hour land-queue hang). Give the fake toolchain
-                            // default dispositions, as a terminal would.
-                            // SAFETY: only async-signal-safe sigaction calls.
-                            unsafe {
-                                cmd.pre_exec(|| {
-                                    use nix::sys::signal::{SigHandler, Signal, signal};
-                                    for sig in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP] {
-                                        let _ = signal(sig, SigHandler::SigDfl);
-                                    }
-                                    Ok(())
-                                });
-                            }
-                            cmd.arg("-c")
-                                .arg(script)
-                                .arg("flutter")
-                                .args(&argv)
-                                .stdin(i)
-                                .stdout(o)
-                                .stderr(e)
-                                .spawn()
-                        });
+                        run_session(
+                            &frames,
+                            &req["id"],
+                            reader,
+                            &session,
+                            None::<NoWait>,
+                            |i, o, e| {
+                                use std::os::unix::process::CommandExt;
+                                let mut cmd = std::process::Command::new("sh");
+                                // A gate run in the background (`cmd &`, nohup)
+                                // starts this test binary with SIGINT ignored, and
+                                // an ignored-on-entry signal cannot be trapped by a
+                                // non-interactive sh: the INT trap silently never
+                                // fires and the script loops forever (1907, a
+                                // 9-hour land-queue hang). Give the fake toolchain
+                                // default dispositions, as a terminal would.
+                                // SAFETY: only async-signal-safe sigaction calls.
+                                unsafe {
+                                    cmd.pre_exec(|| {
+                                        use nix::sys::signal::{SigHandler, Signal, signal};
+                                        for sig in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP]
+                                        {
+                                            let _ = signal(sig, SigHandler::SigDfl);
+                                        }
+                                        Ok(())
+                                    });
+                                }
+                                cmd.arg("-c")
+                                    .arg(script)
+                                    .arg("flutter")
+                                    .args(&argv)
+                                    .stdin(i)
+                                    .stdout(o)
+                                    .stderr(e)
+                                    .spawn()
+                            },
+                        );
                     } else {
                         frames.send(&json!({"jsonrpc": "2.0", "id": req["id"], "result": tillandsias_browser_mcp::framing::tool_result_content(json!({"state": "ready"}))}));
                     }
@@ -2461,6 +2785,227 @@ mod tests {
             }
         });
         sock
+    }
+
+    /// Run one session with a wait in front, as a client on a socket sees it.
+    fn waiting_session(
+        tty: bool,
+        before: impl FnOnce(&mut dyn FnMut(Option<&str>) -> bool) -> Result<(), Refused>
+        + Send
+        + 'static,
+        script: &'static str,
+    ) -> (UnixStream, std::thread::JoinHandle<()>) {
+        let (client, host) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let h = std::thread::spawn(move || {
+            let reader = std::io::BufReader::new(host.try_clone().unwrap());
+            let session = Session {
+                tty,
+                rows: 24,
+                cols: 80,
+                label: "test".into(),
+                notice: None,
+                heartbeat: Duration::from_millis(50),
+                on_disconnect: None,
+            };
+            run_session(
+                &Frames(Arc::new(Mutex::new(host))),
+                &json!(1),
+                reader,
+                &session,
+                Some(before),
+                |i, o, e| {
+                    std::process::Command::new("sh")
+                        .args(["-c", script])
+                        .stdin(i)
+                        .stdout(o)
+                        .stderr(e)
+                        .spawn()
+                },
+            );
+        });
+        (client, h)
+    }
+
+    /// Every frame until the exit code, and that code.
+    fn until_exit(client: &UnixStream) -> (Vec<Value>, i64) {
+        let mut seen = Vec::new();
+        for line in std::io::BufReader::new(client).lines() {
+            let v: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if let Some(code) = v["exit"].as_i64() {
+                return (seen, code);
+            }
+            seen.push(v);
+        }
+        panic!("the session ended without an exit code: {seen:?}");
+    }
+
+    /// The shim gives up on a host that is silent for two minutes, and a wait
+    /// for the card can be longer: it is answered first, then kept informed.
+    /// What it typed meanwhile reaches the program.
+    #[test]
+    fn a_session_that_waits_answers_first_and_keeps_beating() {
+        let (client, h) = waiting_session(
+            false,
+            |talk| {
+                assert!(talk(Some("2 ahead")));
+                let end = Instant::now() + Duration::from_millis(400);
+                while Instant::now() < end {
+                    assert!(talk(None));
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(())
+            },
+            "cat",
+        );
+        let typed = base64::engine::general_purpose::STANDARD.encode("frame 7");
+        writeln!(&client, "{}", json!({"in": typed})).unwrap();
+        writeln!(&client, "{}", json!({"eof": true})).unwrap();
+        let (seen, code) = until_exit(&client);
+        h.join().unwrap();
+        assert_eq!(code, 0);
+        assert!(seen[0]["result"]["heartbeat_s"].is_number(), "{seen:?}");
+        assert_eq!(seen[1]["notice"], "2 ahead");
+        let out = seen.iter().position(|v| v["out"] == typed.as_str());
+        let beats = seen.iter().take(out.expect("its input came back"));
+        assert!(beats.filter(|v| v["hb"] == 1).count() >= 3, "{seen:?}");
+    }
+
+    /// A refusal says why, ends with its own code, and starts no program. The
+    /// code is never 69: the front answers that one by dropping the GPU.
+    #[test]
+    fn a_refused_wait_starts_nothing_and_says_try_later() {
+        let (client, h) = waiting_session(
+            false,
+            |_| Err(gpu_memory_short(6 << 30, 3 << 30)),
+            "echo started",
+        );
+        let (seen, code) = until_exit(&client);
+        h.join().unwrap();
+        assert_eq!(code, 75);
+        let why = seen.iter().find_map(|v| v["notice"].as_str()).unwrap();
+        assert!(why.starts_with("runtime_busy: ") && why.contains("3.0 GiB is free"));
+        assert!(!seen.iter().any(|v| v["out"].is_string()), "{seen:?}");
+    }
+
+    /// Told to restart, not to retry, and never 69 (a silent CPU render).
+    #[test]
+    fn a_damaged_driver_refuses_the_session_and_names_the_way_out() {
+        let r = gpu_faulty("gpu_driver_fault: x.");
+        assert_eq!(r.code, 71);
+        assert!(r.why.starts_with("gpu_driver_fault: x. "));
+        assert!(r.why.contains("not started") && r.why.contains("TILLANDSIAS_GPU=0"));
+    }
+
+    #[test]
+    fn a_process_is_known_by_its_start_until_it_is_gone() {
+        let mut c = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let first = process_start(c.id());
+        assert!(first.is_some() && first == process_start(c.id()));
+        c.kill().unwrap();
+        c.wait().unwrap();
+        assert_ne!(process_start(c.id()), first);
+    }
+
+    /// Ctrl-C, a forwarded signal and a closed connection all end the wait.
+    #[test]
+    fn a_waiting_caller_can_leave() {
+        let wait = |talk: &mut dyn FnMut(Option<&str>) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end {
+                if !talk(None) {
+                    return Err(Refused::cancelled());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        };
+        let ctrl_c = json!({"in": base64::engine::general_purpose::STANDARD.encode("\x03")});
+        for (tty, frame) in [(false, json!({"sig": "TERM"})), (true, ctrl_c)] {
+            let (client, h) = waiting_session(tty, wait, "echo started");
+            writeln!(&client, "{frame}").unwrap();
+            let (seen, code) = until_exit(&client);
+            h.join().unwrap();
+            assert_eq!(code, 130);
+            assert!(!seen.iter().any(|v| v["out"].is_string()), "{seen:?}");
+        }
+        let started = Instant::now();
+        let (client, h) = waiting_session(false, wait, "echo started");
+        drop(client);
+        h.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_blender_session_takes_the_card_unless_it_says_no() {
+        let ask = |extra: Value| {
+            let mut p =
+                json!({"toolchain": "blender", "argv": ["blender-python", "x.py"], "cwd": "."});
+            for (k, v) in extra.as_object().unwrap() {
+                p[k] = v.clone();
+            }
+            let r = parse_exec(&p).unwrap();
+            (r.gpu, r.gpu_need)
+        };
+        // A forge from before this setting says neither, and is known by that.
+        assert_eq!(ask(json!({})), (None, None));
+        assert_eq!(ask(json!({"gpu": true})), (Some(true), None));
+        assert_eq!(ask(json!({"gpu": false})), (Some(false), None));
+        assert_eq!(ask(json!({"gpu_need_mib": 2048})), (None, Some(2 << 30)));
+        assert_eq!(ask(json!({"gpu_need_mib": 0})), (None, None));
+        assert_eq!(ask(json!({"gpu_need_mib": u64::MAX})), (None, None));
+    }
+
+    /// The forge's real client, from environment to request.
+    #[test]
+    fn shim_passes_the_gpu_settings_for_blender_only() {
+        for (toolchain, said, gpu, need) in [
+            ("blender", "0", json!(false), json!(2048)),
+            // Always said, so that the host can tell this client from an old one.
+            ("blender", "", json!(true), json!(2048)),
+            ("flutter", "0", Value::Null, Value::Null),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let sock = dir.path().join("mcp.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            let h = std::thread::spawn(move || {
+                loop {
+                    let mut s = listener.accept().unwrap().0;
+                    let mut line = String::new();
+                    std::io::BufReader::new(s.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .unwrap();
+                    let req: Value = serde_json::from_str(&line).unwrap();
+                    if req["method"] == "tillandsias/exec" {
+                        writeln!(s, "{}", json!({"id": 1, "result": {}})).unwrap();
+                        writeln!(s, "{}", json!({"exit": 0})).unwrap();
+                        return req["params"].clone();
+                    }
+                    let ready = tillandsias_browser_mcp::framing::tool_result_content(
+                        json!({"state": "ready"}),
+                    );
+                    writeln!(s, "{}", json!({"id": 1, "result": ready})).unwrap();
+                }
+            });
+            let Some(mut cmd) = shim(dir.path(), &sock, &["x"]) else {
+                eprintln!("skip: no python3");
+                return;
+            };
+            let out = cmd
+                .env("TILLANDSIAS_LANE_TOOLCHAIN", toolchain)
+                .env("TILLANDSIAS_GPU", said)
+                .env("TILLANDSIAS_GPU_NEED_MIB", "2048")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let p = h.join().unwrap();
+            assert_eq!((&p["gpu"], &p["gpu_need_mib"]), (&gpu, &need), "{p}");
+        }
     }
 
     /// 1776-v1t4: a host that answers "busy, try again in 9 min" makes the

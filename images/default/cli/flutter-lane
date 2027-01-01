@@ -107,6 +107,8 @@ def call(method, params, req_id=1):
 def prepare():
     """Poll toolchain_prepare until the image is ready, showing progress."""
     shown = False
+    # 3102-blnd: the elapsed_s of the last line printed to a non-terminal caller.
+    last_line_at = 0
     tty = sys.stderr.isatty()
     while True:
         resp = call("tools/call", {"name": "toolchain_prepare", "arguments": {"toolchain": TOOLCHAIN}})
@@ -140,7 +142,12 @@ def prepare():
         line += f", {state.get('elapsed_s', 0)} s"
         if tty:
             sys.stderr.write("\r" + line + "   ")
-        elif not shown or int(state.get("elapsed_s", 0)) % 30 < 3:
+        # 3102-blnd: a line once 20 s have passed since the last, so with the 10 s
+        # poll no two lines are more than 30 s of build time apart. `elapsed % 30 < 3`
+        # missed every window once a 10 s poll plus latency drifted off the
+        # multiples of 30, and a cold Blender build (427 MB) printed one line.
+        elif not shown or int(state.get("elapsed_s", 0)) - last_line_at >= 20:
+            last_line_at = int(state.get("elapsed_s", 0))
             sys.stderr.write(line + "\n")
         sys.stderr.flush()
         shown = True
@@ -200,6 +207,14 @@ def run(argv):
     if "memory_mib" not in params and "memory_class" not in params \
             and ceiling.isdigit() and int(ceiling) > 0:
         params["memory_mib"] = int(ceiling)
+    # A blender session takes the graphics card, one job at a time, unless it
+    # says it needs none; it may say how much memory it will use.
+    # Always said: a client that says nothing is one that cannot decline.
+    if TOOLCHAIN == "blender":
+        params["gpu"] = os.environ.get("TILLANDSIAS_GPU") != "0"
+        need = os.environ.get("TILLANDSIAS_GPU_NEED_MIB", "")
+        if need.isdigit() and int(need) > 0:
+            params["gpu_need_mib"] = int(need)
     s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tillandsias/exec", "params": params}) + "\n").encode())
 
     buf = b""
@@ -325,6 +340,8 @@ def die_with_parent():
 def main():
     argv = sys.argv[1:]
     die_with_parent()
+    if TOOLCHAIN == "blender":
+        project_cwd()  # a wrong folder is known now, not after a long image build
     prepare()
     sys.exit(run(argv))
 

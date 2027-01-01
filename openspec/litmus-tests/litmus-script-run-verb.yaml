@@ -13,7 +13,7 @@ description: >
   verdict.ok/refused print the house grammar and exit 0/1; a verdict-less script
   is refused:no-verdict; --timeout exits 124 with status=timed_out; build.sh's
   own gate-steps loop, over a scratch root, runs a STEP_LUA step and refuses a
-  missing .lua and a step naming both; timing goes only to TILLANDSIAS_TIMING_LOG;
+  missing .lua, a step naming both and a script under the wrong field; timing goes only to TILLANDSIAS_TIMING_LOG;
   the four outcome kinds come from ONE Rust classifier reached by both build.sh
   call sites and by Lua.
 severity: high
@@ -29,10 +29,10 @@ critical_path:
     timeout_ms: 5000
     expected_behavior: "ok: script-run-verb-parses"
 
-  - step: "the seven arms of the row's verifiable_closure hold"
+  - step: "the seven arms of the row's verifiable_closure hold, and arm 8 (2630-n2mm)"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-script-run-verb.lua"
     timeout_ms: 600000
-    expected_behavior: "ok:script-run-verb:7 arms"
+    expected_behavior: "ok:script-run-verb:8 arms"
 
   - step: "order 2343-3ch4: a gate step that skips at exit 0 is a named skip and never STEP_OK; a real pass, and a pass with one skipped arm, still print it"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-gate-step-skip-is-not-a-pass.lua 2>&1"

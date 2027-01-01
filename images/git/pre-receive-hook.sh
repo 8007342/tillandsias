@@ -445,11 +445,11 @@ find_diff_base() {
 #
 # It is also the shape this fleet is most exposed to, because every non-trunk
 # host merges the trunk before every push by standing policy — so the dangerous
-# operation is the routine one. `git log --name-only` does not show a merge
-# commit's own changes, which is exactly why those deletions appear in the diff
-# and never in the touched set.
+# operation is the routine one. A merge that drops the trunk's files matches its
+# other parent on them, so `git log -c` does not list them: they appear in the
+# diff and never in the touched set.
 #
-#   touched   = paths the OUTGOING COMMITS changed  (git log --name-only)
+#   touched   = paths the OUTGOING COMMITS changed  (git log --no-renames -c)
 #   deleted   = paths the PUSH'S DIFF removes       (git diff, status D)
 #   violation = deleted MINUS touched
 #
@@ -470,8 +470,11 @@ stale_base_revert_violation() {
     local n=0
     local reverted=""
 
-    git log --format= --name-only "$oldsha..$newsha" 2>/dev/null | sort -u > "$touched"
-    git diff --name-status "$oldsha..$newsha" 2>/dev/null |
+    # Both flags as in the client hook. --no-renames: a rename lists only its NEW
+    # path otherwise, so a file renamed in one commit and split in the next read as
+    # a revert. -c: a merge explains only a deletion that no parent had made.
+    git log --no-renames -c --format= --name-only "$oldsha..$newsha" 2>/dev/null | sort -u > "$touched"
+    git diff --no-renames --name-status "$oldsha..$newsha" 2>/dev/null |
         awk '$1 == "D" { print $2 }' | sort -u > "$deleted"
     [ -s "$deleted" ] || return 0
 

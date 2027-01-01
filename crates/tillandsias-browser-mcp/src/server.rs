@@ -140,6 +140,22 @@ pub struct BrowserMcpServer {
     lane: String,
     windows: Arc<WindowRegistry>,
     debounce: Arc<DebounceTable>,
+    screenshots: Option<Arc<dyn ScreenshotStore>>,
+}
+
+/// ORDER 2065-9hfj: where a screenshot goes, so the agent gets a path it can
+/// open instead of a million characters of base64. The host implements it for
+/// the calling lane; the request carries no path.
+pub trait ScreenshotStore: Send + Sync {
+    fn save(&self, png: &[u8]) -> Result<SavedScreenshot, String>;
+}
+
+/// `path` is as the agent sees it.
+#[derive(Clone, Debug)]
+pub struct SavedScreenshot {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Order 1776-pr0g: how long a caller waits before asking again while a
@@ -201,6 +217,7 @@ impl BrowserMcpServer {
             lane: "default".to_string(),
             windows: Arc::new(WindowRegistry::default()),
             debounce: Arc::new(DebounceTable::default()),
+            screenshots: None,
         }
     }
 
@@ -286,6 +303,35 @@ impl BrowserMcpServer {
         self.windows = windows;
         self.debounce = debounce;
         self
+    }
+
+    /// Order 2065-9hfj: save screenshots there and answer with the path. A
+    /// server without a store serves no forge, and answers with the base64.
+    pub fn with_screenshot_store(mut self, store: Arc<dyn ScreenshotStore>) -> Self {
+        self.screenshots = Some(store);
+        self
+    }
+
+    fn screenshot_result(&self, id: u64, png: &[u8]) -> RpcResponse {
+        let Some(store) = &self.screenshots else {
+            let data = base64::engine::general_purpose::STANDARD.encode(png);
+            return RpcResponse::Success {
+                id,
+                result: json!({ "data": data }),
+            };
+        };
+        match store.save(png) {
+            Ok(saved) => RpcResponse::Success {
+                id,
+                result: json!({
+                    "path": saved.path,
+                    "width": saved.width,
+                    "height": saved.height,
+                    "bytes": png.len(),
+                }),
+            },
+            Err(e) => Self::tool_error(id, format!("SCREENSHOT_NOT_SAVED: {e}")),
+        }
     }
 
     /// The owner a window opened here records: `<project>/<instance>`.
@@ -568,7 +614,7 @@ impl BrowserMcpServer {
             },
             {
                 "name": "browser.screenshot",
-                "description": "Capture a screenshot of the window",
+                "description": "Screenshot the window to a PNG file; returns its path, width, height and bytes",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1231,15 +1277,7 @@ impl BrowserMcpServer {
         };
 
         match cdp.connection().screenshot(&page, full_page) {
-            Ok(png_bytes) => {
-                let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-                RpcResponse::Success {
-                    id,
-                    result: json!({
-                        "data": b64
-                    }),
-                }
-            }
+            Ok(png) => self.screenshot_result(id, &png),
             Err(CdpError::WindowNotRunning(msg)) => {
                 Self::tool_error(id, format!("WINDOW_NOT_RUNNING: {msg}"))
             }
@@ -2171,6 +2209,51 @@ mod tests {
             }
             other => panic!("expected tool error success, got {other:?}"),
         }
+    }
+
+    /// 2065-9hfj: with a store the answer is a path and the size, small whatever
+    /// the picture weighs; a failed save is an error, never the base64.
+    #[test]
+    fn browser_screenshot_answers_with_a_path_not_the_picture() {
+        struct Store(
+            Result<SavedScreenshot, String>,
+            Arc<parking_lot::Mutex<Vec<u8>>>,
+        );
+        impl ScreenshotStore for Store {
+            fn save(&self, png: &[u8]) -> Result<SavedScreenshot, String> {
+                *self.1.lock() = png.to_vec();
+                self.0.clone()
+            }
+        }
+        let png = vec![7u8; 900_000];
+        let saved = SavedScreenshot {
+            path: "/cache/shot-1.png".into(),
+            width: 1080,
+            height: 2400,
+        };
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let with = |answer: Result<SavedScreenshot, String>| {
+            test_server_fake_launch(None)
+                .with_screenshot_store(Arc::new(Store(answer, seen.clone())))
+        };
+        let ok = |r: RpcResponse| match r {
+            RpcResponse::Success { result, .. } => result,
+            other => panic!("expected success, got {other:?}"),
+        };
+
+        let r = ok(with(Ok(saved)).screenshot_result(1, &png));
+        assert_eq!(
+            r,
+            json!({"path": "/cache/shot-1.png", "width": 1080, "height": 2400, "bytes": 900_000})
+        );
+        assert_eq!(*seen.lock(), png, "the store gets the picture whole");
+
+        let r = ok(with(Err("no forge".into())).screenshot_result(2, &png));
+        assert_eq!(r["isError"], true);
+        assert!(r.to_string().len() < 300, "no base64 beside the error");
+
+        let r = ok(test_server_fake_launch(None).screenshot_result(4, &png));
+        assert!(r["data"].as_str().unwrap().len() > 1_000_000);
     }
 
     #[tokio::test]

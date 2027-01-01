@@ -1,0 +1,92 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: candidate-strays-fixture-reads-gnu-ls-quoting
+    order: 3118-ng52
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [fixture, macos, land-queue]
+    related: [2698-dy4z]
+    owned_files: [scripts/lua/test-land-queue-candidate-strays.lua]
+    title: "test-land-queue-candidate-strays is red on macOS: it looks for the quotes GNU ls puts round a missing name"
+    context: |
+      On trunk 68d2060e5 (macOS): "FAIL: the stray is gone after the run — got: ls: images/stray-out: No such file or directory",
+      then violation:land-queue-candidate-strays:1-failed. The queue does remove the stray. The arm searched ls's error for
+      'images/stray-out' in quotes, which only GNU ls prints. The arms for the kept file and for target/ searched for the
+      same quotes to be absent, so on macOS they could not fail.
+      Cause: a fixture that assumes Linux. scripts/land-queue.sh is right.
+    exit_criteria:
+      - "the three arms test the paths themselves and pass on macOS and Linux"
+      - "a sweep that removes nothing, and one that also removes the kept files, each red the fixture on macOS"
+    verifiable_closure: "litmus:land-queue-removes-candidate-strays"
+    events:
+      - {type: filed, ts: "2026-12-31T00:48:18Z", host: tlatoanis-macbook-air, summary: "filed from the macOS check of #2511; the fix is in the pull request that files this row"}
+  - packet_id: forge-swap-cap-arm-needs-gnu-stat
+    order: 3118-muhn
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [fixture, macos, swap]
+    related: [2981-3ueb]
+    owned_files: [scripts/lua/test-forge-swap-service.lua]
+    title: "test-forge-swap-service arm 7b is red on macOS: the helper sizes files with GNU stat -c, so every file counts 0"
+    context: |
+      On trunk 68d2060e5 (macOS): "FAIL: 7b the total is capped at 2x RAM: none -> 24, 16 used -> 16, 32 used -> refused —
+      got: 24 24 24", then violation:forge-swap-service:1-failed. Gate step 440 runs this fixture.
+      used_gb in scripts/forge-swap/tillandsias-swap runs `stat -c %s ... || echo 0`; a BSD stat has no -c. The arm also made
+      its files with `truncate -s 16GB`, which is 16 GiB to a BSD truncate.
+      Cause: a fixture that assumes Linux. The helper is a root systemd service and never runs on macOS.
+      Seen in passing, not changed: on Linux too, a stat that fails counts the file as 0, so the cap fails open.
+    exit_criteria:
+      - "7b passes on macOS with the helper unchanged, and still reds there when the cap is removed"
+    unscoreable: "the fixture is gate step 440 and has no litmus of its own"
+    events:
+      - {type: filed, ts: "2026-12-31T00:48:18Z", host: tlatoanis-macbook-air, summary: "filed from the macOS check of #2511; the fix is in the pull request that files this row"}
+  - packet_id: openspec-pin-codex-arm-needs-gnu-mv
+    order: 3118-94sc
+    status: ready
+    kind: bug
+    priority: p2
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [fixture, macos, codex]
+    related: [3086-wg63, 3087-9nry, 3071-q44e]
+    owned_files: [scripts/lua/test-openspec-pin.lua]
+    title: "test-openspec-pin arm 8 control is red on macOS: codex_stage_refresh swaps its link with GNU mv -T"
+    context: |
+      On trunk 68d2060e5 (macOS): "FAIL: 8 CONTROL and still refreshes the others: codex is staged into next, not reinstalled
+      in place — got: before=2.0.0 after=1.0.0 marker=1.0.0 openspec=0 codex=1 refreshed=1.0.0", then
+      violation:openspec-pin:1-failed. Gate step 1100 runs this fixture.
+      The codex install ran; `mv -fT` then failed ("illegal option -- T"), so next was never made.
+      Cause: a fixture that assumes Linux. lib-common.sh runs inside the forge, where mv is GNU.
+    exit_criteria:
+      - "arm 8 passes on macOS with lib-common.sh unchanged, and still reds there when the link swap is removed"
+    verifiable_closure: "litmus:openspec-cli-pin-shape"
+    events:
+      - {type: filed, ts: "2026-12-31T00:48:18Z", host: tlatoanis-macbook-air, summary: "filed from the macOS check of #2511; the fix is in the pull request that files this row"}
+  - packet_id: land-tool-no-plan-binary-refusal-names-no-remedy
+    order: 3118-8rgn
+    status: ready
+    kind: enhancement
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [land-tool, affordance]
+    related: [2923-jmxm]
+    owned_files: [scripts/land-on-platform-branch.sh]
+    title: "land-on-platform-branch.sh with no plan binary says 'follow the remedy printed above', and none is printed"
+    context: |
+      Applies once #2511 (2923-jmxm) lands; do not fix it before. With no plan binary the allocator block sets
+      could-not-run:gate-step-prefix:no-plan-binary itself and exits 8. The allocator never ran, so it printed no remedy, but
+      the refusal tells the reader to follow the one above. Measured on macOS at d04971be1.
+    next_action: "After #2511 lands, give the no-binary branch its own why and remedy that name the build command."
+    exit_criteria:
+      - "with no plan binary the refusal prints the command that builds one"
+      - "the allocation fixture's no-plan-binary arm asserts that text"
+    verifiable_closure: "litmus:gate-step-prefix-allocation"
+    events:
+      - {type: filed, ts: "2026-12-31T00:48:18Z", host: tlatoanis-macbook-air, summary: "filed at the coordinator's request from the macOS check of #2511"}

@@ -11,13 +11,14 @@
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, OnceLock};
 
+use crate::resource_lock::ResourceLockGuard;
+
 #[derive(Default)]
 struct Tickets {
     next: u64,
-    serving: u64,
-    /// 2918-gnyp: the bytes each ticket needs, in order, the one on the
-    /// device first. None when the job does not know.
-    needs: VecDeque<Option<u64>>,
+    /// The tickets in order, the one on the device first, each with the bytes
+    /// it needs (2918-gnyp; None when the job does not know).
+    line: VecDeque<(u64, Option<u64>)>,
 }
 
 struct GpuQueue {
@@ -40,14 +41,20 @@ impl GpuQueue {
 }
 
 /// Holds the device until dropped; dropping wakes the next ticket.
-pub struct GpuTurn(&'static GpuQueue);
+pub struct GpuTurn {
+    q: &'static GpuQueue,
+    /// The computer-wide turn. This queue orders the jobs of one process; each
+    /// forge opened in a terminal is served by a process of its own, so the
+    /// front job also needs this lock. The kernel frees it if the process dies.
+    host: Option<ResourceLockGuard>,
+}
 
 impl Drop for GpuTurn {
     fn drop(&mut self) {
-        let q = self.0;
+        let q = self.q;
+        drop(self.host.take());
         let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.serving += 1;
-        st.needs.pop_front();
+        st.line.pop_front();
         q.turn.notify_all();
     }
 }
@@ -56,42 +63,159 @@ impl Drop for GpuTurn {
 /// jobs ahead each time it changes (only while waiting; a free device says
 /// nothing). `need` is the GPU memory the job will use, in bytes, shown in
 /// gpu.status while it waits and runs; None when the job does not know.
-pub fn wait_for_gpu(need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
-    wait_on(gpu_queue(), need, queued)
+///
+/// Refused with a `gpu_driver_fault` reason while the NVIDIA driver is known to
+/// be damaged or stuck (crate::nvidia): a job would hang and take the desktop
+/// with it.
+pub fn wait_for_gpu(need: Option<u64>, queued: &mut dyn FnMut(usize)) -> Result<GpuTurn, String> {
+    match wait_for_gpu_while(need, queued, &mut || true) {
+        Ok(t) => Ok(t),
+        Err(NoTurn::Fault(why)) => Err(why),
+        Err(NoTurn::GaveUp) => Err("cancelled".into()),
+    }
 }
 
-/// [`wait_for_gpu`] on an explicit queue, so a test can own one (1969-scp2).
-fn wait_on(q: &'static GpuQueue, need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
-    let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-    let ticket = st.next;
-    st.next += 1;
-    st.needs.push_back(need);
-    let mut last = None;
-    while st.serving != ticket {
-        let ahead = (ticket - st.serving) as usize;
-        if last != Some(ahead) {
-            last = Some(ahead);
+/// [`wait_for_gpu`] for a caller that can leave: `keep` is asked while the job
+/// waits, and false gives up its place.
+pub fn wait_for_gpu_while(
+    need: Option<u64>,
+    queued: &mut dyn FnMut(usize),
+    keep: &mut dyn FnMut() -> bool,
+) -> Result<GpuTurn, NoTurn> {
+    take_turn(
+        gpu_queue(),
+        need,
+        queued,
+        keep,
+        &crate::nvidia::fault,
+        Some("gpu-turn"),
+    )
+}
+
+/// Why a job did not get the device.
+#[derive(Debug, PartialEq)]
+pub enum NoTurn {
+    /// The driver is not safe to use until a restart; the reason.
+    Fault(String),
+    /// The caller stopped waiting.
+    GaveUp,
+}
+
+/// How often a waiting job checks that its caller is still there, and how many
+/// of those pass between two looks at the driver's health.
+const WAIT_STEP: Duration = Duration::from_millis(250);
+const FAULT_EVERY: u32 = 40;
+
+/// The wait itself, on an explicit queue so a test can own one (1969-scp2).
+fn take_turn(
+    q: &'static GpuQueue,
+    need: Option<u64>,
+    queued: &mut dyn FnMut(usize),
+    keep: &mut dyn FnMut() -> bool,
+    fault: &dyn Fn() -> Option<String>,
+    host_lock: Option<&str>,
+) -> Result<GpuTurn, NoTurn> {
+    if let Some(why) = fault() {
+        return Err(NoTurn::Fault(why));
+    }
+    let ticket = {
+        let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
+        let t = st.next;
+        st.next += 1;
+        st.line.push_back((t, need));
+        t
+    };
+    let leave = |no: NoTurn| {
+        let mut st = q.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.line.retain(|(t, _)| *t != ticket);
+        q.turn.notify_all();
+        Err(no)
+    };
+    let mut last = 0;
+    let mut steps = 0u32;
+    loop {
+        let mut ahead = {
+            let st = q.state.lock().unwrap_or_else(|e| e.into_inner());
+            let ahead = |st: &Tickets| st.line.iter().position(|(t, _)| *t == ticket).unwrap_or(0);
+            match ahead(&st) {
+                // Unchanged: sleep until a turn ends or the step is over.
+                n if n > 0 && n == last => {
+                    let (st, _) = q
+                        .turn
+                        .wait_timeout(st, WAIT_STEP)
+                        .unwrap_or_else(|e| e.into_inner());
+                    ahead(&st)
+                }
+                n => n,
+            }
+        };
+        // First here, but another process may have the card.
+        let mut host = None;
+        if ahead == 0
+            && let Some(name) = host_lock
+        {
+            match crate::resource_lock::try_acquire(name) {
+                Ok(Some(guard)) => host = Some(guard),
+                Ok(None) => {
+                    ahead = 1;
+                    if last == 1 {
+                        std::thread::sleep(WAIT_STEP);
+                    }
+                }
+                // No lock directory: turns within this process still hold.
+                Err(e) => tracing::warn!(error = %e, "no computer-wide GPU turn"),
+            }
+        }
+        // The callbacks run without the lock: they talk to a forge.
+        if ahead == 0 {
+            // The job before this one may be what broke the driver.
+            if last > 0
+                && let Some(why) = fault()
+            {
+                return leave(NoTurn::Fault(why));
+            }
+            return Ok(GpuTurn { q, host });
+        }
+        if ahead != last {
+            last = ahead;
             queued(ahead);
         }
-        st = q.turn.wait(st).unwrap_or_else(|e| e.into_inner());
+        if !keep() {
+            return leave(NoTurn::GaveUp);
+        }
+        steps += 1;
+        // A job stuck on the device never ends its turn, so look while waiting.
+        if steps.is_multiple_of(FAULT_EVERY)
+            && let Some(why) = fault()
+        {
+            return leave(NoTurn::Fault(why));
+        }
     }
-    GpuTurn(q)
+}
+
+/// A wait on an owned queue that nothing interrupts.
+#[cfg(test)]
+fn wait_on(q: &'static GpuQueue, need: Option<u64>, queued: &mut dyn FnMut(usize)) -> GpuTurn {
+    match take_turn(q, need, queued, &mut || true, &|| None, None) {
+        Ok(t) => t,
+        Err(e) => panic!("{e:?}"),
+    }
 }
 
 /// How many waiting jobs gpu.status lists by size; `waiting` counts them all.
 const JOBS_LISTED: usize = 8;
 
-/// Image and studio jobs on this queue now, with the GB each needs in the
+/// Image, studio and Blender jobs on this queue now, with the GB each needs in the
 /// order they run. A job that declared no size is null, with the reason.
 fn jobs(q: &GpuQueue) -> serde_json::Value {
     let st = q.state.lock().unwrap_or_else(|e| e.into_inner());
-    let mut it = st.needs.iter().map(|n| n.map(gb));
+    let mut it = st.line.iter().map(|(_, n)| n.map(gb));
     let running: Vec<_> = it.by_ref().take(1).collect();
     let waiting: Vec<_> = it.take(JOBS_LISTED).collect();
     let unknown = running.iter().chain(&waiting).any(Option::is_none);
     let mut out = serde_json::json!({
         "running": running.len(),
-        "waiting": st.needs.len() - running.len(),
+        "waiting": st.line.len() - running.len(),
         "need_gb": { "running": running, "waiting": waiting },
     });
     if unknown {
@@ -102,15 +226,12 @@ fn jobs(q: &GpuQueue) -> serde_json::Value {
 
 /// Who holds GPU memory now (nvidia-smi compute apps), when it can say.
 pub fn vram_holders() -> Option<String> {
-    let out = std::process::Command::new("nvidia-smi")
-        .args([
-            "--query-compute-apps=pid,process_name,used_memory",
-            "--format=csv,noheader",
-        ])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !text.is_empty()).then_some(text)
+    let out = crate::nvidia::smi(&[
+        "--query-compute-apps=pid,process_name,used_memory",
+        "--format=csv,noheader",
+    ])?;
+    let text = out.trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 /// 1955-rjv3: turn an engine failure into one that says what happened.
@@ -178,6 +299,10 @@ pub trait VramMeter: Send + Sync {
 /// 3033-bk7q: a card under this has no room for a resident chat model and a
 /// studio or image job at once (the same line as linux-cuda-small, 2940-tey7).
 pub const SMALL_CARD_BYTES: u64 = 16 << 30;
+
+/// Free GPU memory a Blender render must find when it does not say how much it
+/// needs. The three renders that hung macuahuitl's driver shared 3.4 GB.
+pub const RENDER_NEED: u64 = 6 << 30;
 
 /// What the arbiter does with a resident model in the way of a job.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -357,29 +482,70 @@ impl Arbiter {
                 .free_bytes()
                 .unwrap_or(free.saturating_add(r.vram_bytes));
         }
-        if free < need {
-            self.admit_lemonade(need, free, &mut evicted);
+        if free < need && self.small_card() {
+            self.unload_lemonade(need, free, &mut evicted);
         }
         evicted
     }
 
-    /// 3033-bk7q: on a card known to be under [`SMALL_CARD_BYTES`], unload idle
-    /// Lemonade residents until the job fits with headroom (the 3019/3020 fit
+    fn small_card(&self) -> bool {
+        self.meter
+            .total_bytes()
+            .is_some_and(|t| t < SMALL_CARD_BYTES)
+    }
+
+    /// How much of the card a render must find free: what it asked for, else
+    /// [`RENDER_NEED`], never more than half of a small card.
+    pub fn render_need(&self, asked: Option<u64>) -> u64 {
+        asked.unwrap_or_else(|| {
+            self.meter
+                .total_bytes()
+                .map_or(RENDER_NEED, |t| RENDER_NEED.min(t / 2))
+        })
+    }
+
+    /// Make room for a Blender render, and insist on it. [`Arbiter::admit`]
+    /// lets an engine try with too little and report its own refusal; a render
+    /// that runs the card out of memory does not fail, it can hang the NVIDIA
+    /// driver and the desktop (macuahuitl 2026-12-29: 20 GB of 24 held by idle
+    /// Lemonade models). So idle Lemonade models leave a card of any size, and
+    /// a job that still does not fit is refused with the bytes that were free.
+    /// A host that cannot measure is let through, as before.
+    pub fn admit_render(&self, need: u64) -> Result<Vec<Evicted>, u64> {
+        let mut evicted = self.admit(need);
+        let Some(free) = self.meter.free_bytes() else {
+            return Ok(evicted);
+        };
+        if free >= need {
+            return Ok(evicted);
+        }
+        self.unload_lemonade(need, free, &mut evicted);
+        // An unloaded model's process gives its memory back a moment later.
+        let deadline = Instant::now() + self.settle;
+        loop {
+            match self.meter.free_bytes() {
+                Some(free) if free < need => {
+                    if evicted.is_empty() || Instant::now() >= deadline {
+                        return Err(free);
+                    }
+                }
+                _ => return Ok(evicted),
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    /// 3033-bk7q: unload idle Lemonade residents until the job fits with
+    /// headroom (the 3019/3020 fit
     /// rule: need + max(1 GiB, free / 10)). Measured on lenovinha 2026-12-21: an
     /// idle Qwen3.5-4B held 6.7 GB of 8 and a studio job failed with "VRAM grow
     /// failed" while evicted_holders stayed empty. Chat models go before embedders;
     /// a model with a request in flight (busy or streaming) is never unloaded, and
     /// is re-checked right before its unload. Lemonade reloads a model on its next
-    /// request, so chat is displaced for one job, never disabled. A larger card,
-    /// or one whose size is unknown, is left as it was.
-    fn admit_lemonade(&self, need: u64, mut free: u64, evicted: &mut Vec<Evicted>) {
-        if !self
-            .meter
-            .total_bytes()
-            .is_some_and(|t| t < SMALL_CARD_BYTES)
-        {
-            return;
-        }
+    /// request, so chat is displaced for one job, never disabled. An image or
+    /// studio job does this only on a card known to be under
+    /// [`SMALL_CARD_BYTES`]; a render does it on any card.
+    fn unload_lemonade(&self, need: u64, mut free: u64, evicted: &mut Vec<Evicted>) {
         let lem = lemonade();
         let Some(mut rs) = lem.health().as_deref().and_then(parse_lemonade_health) else {
             return;
@@ -513,6 +679,8 @@ impl Arbiter {
         serde_json::json!({
             "released_image_engine": released,
             "holders": holders,
+            // Not null: no GPU job starts until this computer restarts.
+            "driver_fault": crate::nvidia::fault(),
             "inference_engine_answered": residents.is_some(),
             "lemonade_answered": lemonade.is_some(),
             "free_vram_gb": self
@@ -549,7 +717,7 @@ impl Arbiter {
     ) -> Result<serde_json::Value, String> {
         let residents = self.llm.ps().as_deref().and_then(parse_ps);
         if let Some(r) = residents.iter().flatten().find(|r| r.name == model) {
-            let _turn = wait_for_gpu(Some(0), &mut |_| {});
+            let _turn = wait_for_gpu(Some(0), &mut |_| {})?;
             self.llm.unload(model)?;
             if !self.gone(model, false) {
                 return Err(format!(
@@ -574,7 +742,7 @@ impl Arbiter {
                  Waiting does not change this. The tray frees the slot itself when a request needs it."
             ));
         }
-        let _turn = wait_for_gpu(Some(0), &mut |_| {});
+        let _turn = wait_for_gpu(Some(0), &mut |_| {})?;
         lem.unload(model)?;
         let deadline = Instant::now() + self.settle;
         loop {
@@ -973,11 +1141,9 @@ pub struct HostVram;
 
 impl VramMeter for HostVram {
     fn free_bytes(&self) -> Option<u64> {
-        if let Ok(out) = std::process::Command::new("nvidia-smi")
-            .args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
-            .output()
-            && out.status.success()
-            && let Some(mib) = String::from_utf8_lossy(&out.stdout)
+        if let Some(out) =
+            crate::nvidia::smi(&["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
+            && let Some(mib) = out
                 .lines()
                 .filter_map(|l| l.trim().parse::<u64>().ok())
                 .max()
@@ -993,12 +1159,7 @@ impl VramMeter for HostVram {
     /// nvidia-smi's largest card; `None` elsewhere (an unknown size never
     /// unloads a Lemonade resident, 3033-bk7q).
     fn total_bytes(&self) -> Option<u64> {
-        let out = std::process::Command::new("nvidia-smi")
-            .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-        String::from_utf8_lossy(&out.stdout)
+        crate::nvidia::smi(&["--query-gpu=memory.total", "--format=csv,noheader,nounits"])?
             .lines()
             .filter_map(|l| l.trim().parse::<u64>().ok())
             .max()
@@ -1118,7 +1279,7 @@ pub fn tool_descriptors() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "gpu.status",
-            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. gpu_jobs {running, waiting, need_gb} counts the image and studio jobs taking turns on the GPU; need_gb {running, waiting} lists the GB each needs in the order they run (at most 8 waiting; null when a job did not say). router_queue {waiting, models [{model, waiting, age_s}]} counts the chat turns waiting for a model slot, as each forge's router last told when a turn finished, age_s seconds ago; waiting is null, with a reason, when none did in the last 15 minutes. image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
+            "description": "Who holds this host's GPU memory and how much is free: holders [{name, kind: llm|image|studio, engine: ollama|lemonade, vram_gb}] (a Lemonade holder adds type, slot_pool, device, busy and ctx, the context it was loaded with; its vram_gb is null because Lemonade does not report it) and free_vram_gb (null when the host cannot measure it). memory, when not null, is what the host itself measured: ram {total_mib, free_mib} and gpus [{kind, total_mib, used_mib, free_mib}]; kind unified means the GPU shares system RAM, and free_mib is then never more than the free RAM, less display_reserve_mib. A figure that could not be read is null, with a reason: do not treat it as zero. driver_fault, when not null, says the NVIDIA driver is damaged or stuck: no GPU job starts until the computer restarts, so tell the operator and do not retry. gpu_jobs {running, waiting, need_gb} counts the image, studio and Blender jobs taking turns on the GPU; need_gb {running, waiting} lists the GB each needs in the order they run (at most 8 waiting; null when a job did not say). router_queue {waiting, models [{model, waiting, age_s}]} counts the chat turns waiting for a model slot, as each forge's router last told when a turn finished, age_s seconds ago; waiting is null, with a reason, when none did in the last 15 minutes. image.generate and studio.run_workflow evict a resident LLM themselves when they need the room, and say so in evicted_holders. A resident image engine is listed (kind image) and is released here, reported in released_image_engine, when a resident LLM is spilled off the GPU or free VRAM is under 1 GiB. residency (2778-zczq) lists the router's resident models per lane (main, experts; an unknown-lane model is listed as main), room_mib, and last_refusal {model, lane, reason: would-evict-main|does-not-fit|not-experts-lane|not-in-plan|engine-refused, why, remedy}: Experts loads never evict the main model.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
@@ -1893,6 +2054,56 @@ mod tests {
         );
     }
 
+    /// macuahuitl 2026-12-29: 24 GB, idle chat models holding 20 of them. The
+    /// render unloads them although the card is large, and keeps the embedder.
+    #[test]
+    fn a_render_unloads_idle_models_on_a_large_card() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lem = Arc::new(SizedLemonade {
+            held: Mutex::new(vec![
+                ("embedder".into(), "embedding", GIB),
+                ("chat".into(), "llm", 20 * GIB),
+            ]),
+            busy: Mutex::new(vec![]),
+            unloads: Mutex::new(vec![]),
+        });
+        let a = arbiter_on(&lem, Some(24 * GIB));
+        let need = a.render_need(None);
+        assert_eq!(need, RENDER_NEED);
+        let ev = a.admit_render(need);
+        // Room enough: nothing more is unloaded.
+        let again = a.admit_render(need);
+        install_lemonade(None);
+        assert_eq!(ev.unwrap()[0].name, "chat");
+        assert_eq!(again, Ok(vec![]));
+        assert_eq!(*lem.unloads.lock().unwrap(), ["chat"]);
+    }
+
+    /// A render that does not fit is refused, not tried: here the model is
+    /// answering a request, so it stays.
+    #[test]
+    fn a_render_without_room_is_refused_with_what_was_free() {
+        let _l = crate::imagegen_warm::test_seam::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lem = Arc::new(SizedLemonade {
+            held: Mutex::new(vec![("chat".into(), "llm", 21 * GIB)]),
+            busy: Mutex::new(vec!["chat".into()]),
+            unloads: Mutex::new(vec![]),
+        });
+        let a = arbiter_on(&lem, Some(24 * GIB));
+        let refused = a.admit_render(a.render_need(None));
+        let small = a.admit_render(a.render_need(Some(2 * GIB)));
+        let on_8gb = arbiter_on(&lem, Some(8 * GIB)).render_need(None);
+        install_lemonade(None);
+        assert_eq!(refused, Err(3 * GIB));
+        assert_eq!(small, Ok(vec![]), "a job that says it needs less may run");
+        assert_eq!(on_8gb, 4 * GIB);
+        assert!(lem.unloads.lock().unwrap().is_empty());
+    }
+
     /// 3033-bk7q arm 2: a model answering a request is never unloaded.
     #[test]
     fn a_busy_lemonade_model_is_never_unloaded_for_a_job() {
@@ -2571,6 +2782,87 @@ mod tests {
         h.join().unwrap();
     }
 
+    /// A caller that leaves gives up its place, and the job behind moves up.
+    #[test]
+    fn a_waiting_job_can_leave_the_queue() {
+        let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
+        let first = wait_on(q, None, &mut |_| {});
+        let mut asked = 0;
+        let mut keep = || {
+            asked += 1;
+            asked < 2
+        };
+        let gone = take_turn(q, Some(GIB), &mut |_| {}, &mut keep, &|| None, None);
+        assert_eq!(gone.err(), Some(NoTurn::GaveUp));
+        assert_eq!(jobs(q)["waiting"], 0, "it left no ticket behind");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = std::thread::spawn(move || {
+            drop(wait_on(q, None, &mut |ahead| tx.send(ahead).unwrap()));
+        });
+        assert_eq!(rx.recv().unwrap(), 1);
+        drop(first);
+        h.join().unwrap();
+        assert_eq!(jobs(q)["running"], 0);
+    }
+
+    /// Two forges are two processes with a queue each, and one card: found on
+    /// macuahuitl 2026-12-29, right after the queue alone was thought enough.
+    #[test]
+    fn two_processes_take_turns_on_one_card() {
+        let queue = || -> &'static GpuQueue { Box::leak(Box::new(GpuQueue::new())) };
+        let (a, b) = (queue(), queue());
+        let lock = Some("gpu-turn-two-processes");
+        let take = |q, queued: &mut dyn FnMut(usize), keep: &mut dyn FnMut() -> bool| {
+            take_turn(q, None, queued, keep, &|| None, lock)
+        };
+        let held = take(a, &mut |_| {}, &mut || true).ok().unwrap();
+        // The other process waits, says so once, and can leave.
+        let mut told = Vec::new();
+        let mut steps = 0;
+        let gone = take(b, &mut |n| told.push(n), &mut || {
+            steps += 1;
+            steps < 4
+        });
+        assert_eq!((gone.err(), told), (Some(NoTurn::GaveUp), vec![1]));
+        // It gets the card when the first is done.
+        let mut held = Some(held);
+        let next = take(b, &mut |_| drop(held.take()), &mut || true);
+        assert!(next.is_ok() && jobs(b)["running"] == 1);
+        drop(next);
+        assert!(take(a, &mut |_| panic!("free"), &mut || true).is_ok());
+    }
+
+    /// A damaged driver starts nothing: not a new job, and not one that was
+    /// waiting when the job before it did the damage.
+    #[test]
+    fn no_job_starts_on_a_damaged_driver() {
+        let q: &'static GpuQueue = Box::leak(Box::new(GpuQueue::new()));
+        let bad = || Some("gpu_driver_fault: x".to_string());
+        let fault = Some(NoTurn::Fault("gpu_driver_fault: x".into()));
+        let now = take_turn(q, None, &mut |_| {}, &mut || true, &bad, None);
+        assert_eq!(now.err(), fault);
+
+        let first = Mutex::new(Some(wait_on(q, None, &mut |_| {})));
+        let broken = std::sync::atomic::AtomicBool::new(false);
+        let later = take_turn(
+            q,
+            None,
+            &mut |_| {
+                broken.store(true, std::sync::atomic::Ordering::SeqCst);
+                first.lock().unwrap().take();
+            },
+            &mut || true,
+            &|| {
+                broken
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then(|| bad().unwrap())
+            },
+            None,
+        );
+        assert_eq!(later.err(), fault);
+        assert_eq!(jobs(q)["running"], 0, "the queue is empty again");
+    }
+
     /// 2918-gnyp: each job's declared need shows while it waits, in order, and
     /// leaves with the job; an undeclared one is null with a reason.
     #[test]
@@ -2621,7 +2913,7 @@ mod tests {
     #[test]
     fn a_long_gpu_queue_lists_eight_needs_and_counts_them_all() {
         let q = GpuQueue::new();
-        q.state.lock().unwrap().needs = vec![Some(GIB); 30].into();
+        q.state.lock().unwrap().line = (0..30).map(|t| (t, Some(GIB))).collect();
         let j = jobs(&q);
         assert_eq!(
             (j["running"].as_u64(), j["waiting"].as_u64()),

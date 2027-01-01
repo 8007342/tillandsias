@@ -34,6 +34,15 @@ pub enum MountSpec {
         target: String,
         readonly: bool,
     },
+    /// A bind that never relabels its source: relabelling would write to the
+    /// user's own files. `follow` shows later mounts inside the source
+    /// (`rslave`). 3119-xdrv.
+    PlainBind {
+        source: String,
+        target: String,
+        readonly: bool,
+        follow: bool,
+    },
 }
 
 impl MountSpec {
@@ -59,6 +68,21 @@ impl MountSpec {
                 let mut value = format!("type=bind,source={source},target={target},relabel=shared");
                 if *readonly {
                     value.push_str(",readonly=true");
+                }
+                vec!["--mount".to_string(), value]
+            }
+            MountSpec::PlainBind {
+                source,
+                target,
+                readonly,
+                follow,
+            } => {
+                let mut value = format!("type=bind,source={source},target={target}");
+                if *readonly {
+                    value.push_str(",readonly=true");
+                }
+                if *follow {
+                    value.push_str(",bind-propagation=rslave");
                 }
                 vec!["--mount".to_string(), value]
             }
@@ -289,6 +313,23 @@ impl ContainerSpec {
             source: source.into(),
             target: target.into(),
             readonly,
+        });
+        self
+    }
+
+    /// Bind without relabelling the source; see [`MountSpec::PlainBind`].
+    pub fn plain_bind(
+        mut self,
+        source: impl Into<String>,
+        target: impl Into<String>,
+        readonly: bool,
+        follow: bool,
+    ) -> Self {
+        self.mounts.push(MountSpec::PlainBind {
+            source: source.into(),
+            target: target.into(),
+            readonly,
+            follow,
         });
         self
     }

@@ -778,7 +778,7 @@ pub fn call(
     let q0 = Instant::now();
     let turn = gpu_queue::wait_for_gpu(Some(need), &mut |position| {
         progress(Progress::Queued { position })
-    });
+    })?;
     // 1957-emar: with the device ours, make room, evicting a resident LLM when
     // free VRAM is short.
     let a0 = Instant::now();

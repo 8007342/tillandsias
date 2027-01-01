@@ -34,7 +34,7 @@ The eight v1 tools are:
 | `browser.open` | `{ url: string }` | `{ window_id: string }` |
 | `browser.list_windows` | `{}` | `{ windows: [{ window_id, url, title }] }` |
 | `browser.read_url` | `{ window_id: string }` | `{ url: string, title: string }` |
-| `browser.screenshot` | `{ window_id: string, full_page?: boolean }` | `{ png_base64: string, width: u32, height: u32 }` |
+| `browser.screenshot` | `{ window_id: string, full_page?: boolean }` | `{ path: string, width: u32, height: u32, bytes: u64 }` |
 | `browser.click` | `{ window_id: string, selector: string }` | `{ ok: boolean }` |
 | `browser.type` | `{ window_id: string, selector: string, text: string }` | `{ ok: boolean }` |
 | `browser.eval` | `{ window_id: string, expression: string }` | `{ result: any }` |
@@ -609,7 +609,8 @@ Gating points:
   in-container MCP daemon; the configured `host-browser.sh` bridge is invoked
   on demand by the MCP runtime
 - `browser.open` with valid URL returns a `window_id`
-- `browser.screenshot` captures PNG and returns base64 with width/height
+- `browser.screenshot` saves a PNG in the calling lane's project cache and returns
+  its path, width, height and bytes, never the picture itself (order 2065-9hfj)
 - `browser.click` and `browser.type` modify DOM and return `{ ok: boolean }`
 - Concurrent call limit enforces at 16 in-flight calls, returns `-32000 ConcurrentCallLimit`
 - Closed windows cannot be screenshotted or manipulated (return error)

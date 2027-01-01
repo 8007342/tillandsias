@@ -249,6 +249,8 @@ pub struct Report {
     /// Polls spent waiting (a turn in flight or the embedder not resident).
     pub paused_polls: usize,
     pub segments_published: usize,
+    /// `current` moved to another entry, so the run stopped early.
+    pub superseded: bool,
 }
 
 fn same_marker(a: &Path, b: &Path, name: &str) -> bool {
@@ -326,6 +328,20 @@ fn heartbeat(entry: &Path) {
         .open(entry.join(LOCK).join("pid"))
     {
         let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// 3121-wbzz: `<root>/current` names another entry. The queue of a replaced
+/// entry is embedded for nobody, and its lock keeps a full index copy on disk;
+/// the new entry reuses every vector published here. No `current` beside the
+/// entry (a run by hand) is not superseded.
+fn superseded(entry: &Path) -> bool {
+    let Some(root) = entry.parent() else {
+        return false;
+    };
+    match std::fs::read_to_string(root.join("current")) {
+        Ok(c) if !c.trim().is_empty() => entry.file_name().is_some_and(|n| n != c.trim()),
+        _ => false,
     }
 }
 
@@ -411,7 +427,11 @@ pub fn run(
     let mut seen_here: HashMap<String, String> = HashMap::new();
     let full = opts.idle_polls.max(1);
     let mut want = full;
-    for batch in todo.chunks(opts.batch.max(1)) {
+    'queue: for batch in todo.chunks(opts.batch.max(1)) {
+        if superseded(entry) {
+            rep.superseded = true;
+            break;
+        }
         // Identical texts within this run embed once.
         let need: Vec<usize> = batch
             .iter()
@@ -430,6 +450,10 @@ pub fn run(
                     }
                 }
                 heartbeat(entry);
+                if superseded(entry) {
+                    rep.superseded = true;
+                    break 'queue;
+                }
                 if idle < want {
                     sleep(opts.poll);
                 }
@@ -993,6 +1017,46 @@ mod tests {
             e.index_coverage.as_deref(),
             Some("plan pending, (root) pending, lib pending, test pending")
         );
+    }
+
+    /// 3121-wbzz: a run whose entry `current` no longer names stops at the next
+    /// batch, keeps what it embedded, and never waits out a busy host first.
+    #[test]
+    fn project_embed_stops_when_current_names_another_entry() {
+        struct Flip(PathBuf, usize);
+        impl BusySignal for Flip {
+            fn poll(&mut self) -> Busy {
+                self.1 += 1;
+                if self.1 == 4 {
+                    std::fs::write(&self.0, "other\n").unwrap();
+                }
+                assert!(self.1 < 50, "a replaced entry waited for a busy host");
+                if self.1 < 4 {
+                    Busy::Idle
+                } else {
+                    Busy::Wait("busy".into())
+                }
+            }
+        }
+        let root = scratch("superseded");
+        let made = entry("superseded-src", &queue());
+        let d = root.join("mine");
+        std::fs::rename(&made, &d).unwrap();
+        std::fs::write(root.join("current"), "mine\n").unwrap();
+        let mut busy = Flip(root.join("current"), 0);
+        let mut s = Stub::default();
+        let rep = run(&d, None, &mut s, &mut busy, &mut |_| {}, &opts(1, 64)).unwrap();
+        assert!(rep.superseded);
+        assert_eq!(rep.embedded, 2, "polls 1-2 and 3 let two batches through");
+        assert_eq!(rep.segments_published, 1);
+        assert_eq!(read_progress(&d).unwrap().done, 2);
+
+        // Control: the same entry, still current, embeds to the end.
+        std::fs::write(root.join("current"), "mine\n").unwrap();
+        let mut s = Stub::default();
+        let rep = run(&d, None, &mut s, &mut idle(), &mut |_| {}, &opts(1, 64)).unwrap();
+        assert!(!rep.superseded);
+        assert_eq!(read_progress(&d).unwrap().done, 7);
     }
 
     /// Arm 2: value order — prose (plan, AGENTS.md, docs) first, then source

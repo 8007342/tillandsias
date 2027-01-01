@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tillandsias-plan script run
--- @trace order:2698-dy4z, spec:ci-release
+-- @trace order:2698-dy4z, order:3118-ng52, spec:ci-release
 -- inputs: scripts/land-queue.sh scripts/plan-binary-probe.sh scripts/lib-freeze-paths.sh scripts/release-freeze.sh scripts/change-class.sh scripts/agent-identity.sh scripts/allocate-gate-step-prefix.sh scripts/lua/land-queue-host-door.lua scripts/lua/shadow-intake.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME TMPDIR
 --
@@ -42,8 +42,12 @@ T:arm("the second candidate is not red on the first one's stray: both land",
     line(out, "^ok:land%-queue:.*landed=2") and not has(out, "stray-read"), out)
 T:arm("the queue names the removed stray and the candidate it came from",
     line(out, "^cleanup:land%-queue:strays%-after:#1:images/stray%-out "), out)
-local ls = L:sh("cd " .. q(W) .. " && ls pre-existing.txt target/cache/keep images/stray-out 2>&1; true")
-T:arm("a file untracked before the candidate is kept", not has(ls, "'pre-existing.txt'"), ls)
-T:arm("nothing under target/ is touched", not has(ls, "'target/cache/keep'"), ls)
-T:arm("the stray is gone after the run", has(ls, "'images/stray-out'"), ls)
+-- 3118-ng52: ask test(1), not the text of ls's error. Only GNU ls quotes the name it
+-- cannot find, so on macOS the "gone" arm was always red and the two "kept" arms
+-- could never be.
+local left = L:sh("cd " .. q(W) .. " && for f in pre-existing.txt target/cache/keep images/stray-out; do "
+    .. "if [ -e \"$f\" ]; then echo \"present:$f\"; else echo \"absent:$f\"; fi; done")
+T:arm("a file untracked before the candidate is kept", line(left, "^present:pre%-existing%.txt$"), left)
+T:arm("nothing under target/ is touched", line(left, "^present:target/cache/keep$"), left)
+T:arm("the stray is gone after the run", line(left, "^absent:images/stray%-out$"), left)
 T:finish()

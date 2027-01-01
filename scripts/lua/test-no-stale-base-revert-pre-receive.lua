@@ -9,12 +9,14 @@
 --
 -- The force shape was already refused by the receive hardening (arm 1 pins it). The gap was
 -- the FAST-FORWARD one: a merge whose resolution DROPS the trunk's files is a clean
--- fast-forward, and `git log --name-only` does not show a merge's own changes.
+-- fast-forward, and `git log -c` does not list what matches one of a merge's parents.
 --
 --   1 a forced stale-base push is refused
 --   2 a fast-forward merge that discards the trunk is refused   3 naming the files
 --   4 an ordinary push is accepted       5 a deletion the commit made is accepted
 --   6 a new ref (salvage) is never blocked
+--   7 a file renamed in one commit and split in the next is accepted (measured in visual-chess)
+--   8 a deletion the merge commit itself made is accepted (2533-sbrv, the client hook's arm 10)
 --
 -- Usage: tillandsias-plan script run scripts/lua/test-no-stale-base-revert-pre-receive.lua
 -- Verdict: ok:no-stale-base-revert-pre-receive:<n> arms | violation:...
@@ -59,6 +61,16 @@ git rm -q trunk_a && git commit -qm "delete a file on purpose"
 try deletion origin stale:main
 git checkout -q -b salvage/test; echo salvaged >salvaged.txt; git add -A; git commit -qm "salvage copy"
 try salvage origin salvage/test
+git checkout -q stale
+seq 1 80 >panel.ts; echo x >doomed.txt; git add -A; git commit -qm "add panel"; try seed origin stale:main
+git mv panel.ts moved.ts; git commit -qm "rename the panel"
+seq 1 15 >moved.ts; seq 200 300 >split.ts; git add -A; git commit -qm "split the renamed file"
+git diff --name-status origin/main..HEAD >"$W/rename.diff"
+try rename origin stale:main
+git checkout -q -b side; echo side >side.txt; git add -A; git commit -qm side
+git checkout -q stale; echo on >>mine.txt; git commit -qam on
+git merge -q --no-commit --no-ff side; git rm -q doomed.txt; git commit -qm "merge side, deleting doomed.txt"
+try mergedel origin stale:main
 exit 0
 ]==]
 local r = T:run{ SH, "-s", cwd = d.abs, stdin = SCRIPT, env_unset = { "TILLANDSIAS_*" }, timeout_ms = 120000 }
@@ -78,4 +90,7 @@ local _, _, tip = got("ordinary")
 T:arm("4 an ordinary push on a current base is accepted and moves the ref", accepted("ordinary") and tip == "moved", why("ordinary"))
 T:arm("5 a deletion the commit made is accepted", accepted("deletion"), why("deletion"))
 T:arm("6 a new remote ref is never blocked", accepted("salvage"), why("salvage"))
+-- The diff must show a plain deletion: were it paired as a rename the arm would prove nothing.
+T:arm("7 a file renamed in one commit and split in the next is accepted", accepted("seed") and text.contains(read("rename.diff"), "D\tpanel.ts") and accepted("rename"), read("rename.diff") .. why("rename"))
+T:arm("8 a deletion the merge commit itself made is accepted", accepted("mergedel"), why("mergedel"))
 T:finish()

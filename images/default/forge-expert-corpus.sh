@@ -15,7 +15,7 @@
 # shipped /usr/local/bin/tillandsias-plan (with expert-serve) and the forge's
 # cheatsheet bundle (/opt/cheatsheets-image).
 #
-# WHAT. Two subcommands, both fail-soft (always exit 0, one verdict line):
+# WHAT. Three subcommands, all fail-soft (always exit 0, one verdict line):
 #   root  <project_dir>  build the corpus ROOT and print its path: a directory
 #         of symlinks, one per top-level entry of the checkout (minus .git and
 #         node_modules), plus `cheatsheets` -> the image bundle when the
@@ -29,6 +29,7 @@
 #         <root>/current. Content-addressed: an unchanged corpus is a 0-embed
 #         hit. The layout is spec-index-ensure.sh's (801-a2by), so the same
 #         readers (expert-serve, spec_answer) serve it.
+#   prune  drop old copies and abandoned staging under the index root.
 #
 # BUILD WINDOW (order 2839-asi9). A fresh forge has no `current` until the
 # first build publishes, and readers (experts_retrieve, spec_answer,
@@ -94,6 +95,116 @@ fec_owner_stale() {
     [ "$age" -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ]
 }
 fec_claim() { printf '%s\n' "$$" > "$1/pid"; printf '%s\n' "$FEC_HOST" > "$1/host"; }
+# TWO COPIES, NOT ONE PER COMMIT (order 3121-wbzz). Every corpus change
+# publishes a new <root>/<fp>/, and nothing deleted the old ones: 27 copies,
+# about 40 GB, in one project on macuahuitl (2026-12-31). fec_prune keeps the
+# copy `current` names and the one it replaced (<root>/.previous; without that
+# file, the newest other), and drops the rest. Kept besides those:
+#   - a copy whose project embed is alive (the heartbeat of its .embed.lock)
+# Owners are judged here by heartbeat age alone, never by pid: every forge of a
+# project has one hostname, so a live builder in another forge looks like a dead
+# pid from this one, and here the price of that mistake is a deleted copy.
+#   - a copy replaced less than TILLANDSIAS_SPEC_INDEX_PRUNE_GRACE_S ago. A
+#     reader names the copy once, then reads its files in one pass of seconds;
+#     300 s is far past that and still short enough for a busy commit day.
+# With no complete copy behind `current`, nothing is deleted.
+# Builders in other forges share this root, so a copy leaves by ONE rename, and
+# is put back if `current` came to name it meanwhile (fec_build, on its side,
+# looks again after pointing `current` at an existing copy).
+fec_beat_old() {
+    local ref="$1/pid"
+    [ -e "$ref" ] || ref="$1"
+    [ $(($(date +%s) - $(fec_mtime "$ref"))) -gt "${TILLANDSIAS_SPEC_INDEX_STALE_S:-900}" ]
+}
+fec_complete() { [ -s "$1/vectors.jsonl" ] && [ -s "$1/chunks.jsonl" ]; }
+fec_current() { tr -d '[:space:]' < "$1/current" 2>/dev/null; }
+fec_prune() {
+    local root="$1" cur prev="" d name ref m best=0 now grace aside n=0
+    [ -d "$root" ] && [ -w "$root" ] || return 0
+    # Staging a killed run left, and a rename below that was cut short.
+    for d in "$root"/.build.*; do
+        case "${d##*/}" in .build.lock | .build.progress | .build.progress.tmp) continue ;; esac
+        [ -d "$d" ] && fec_beat_old "$d" && rm -rf "$d"
+    done
+    cur="$(fec_current "$root")" || cur=""
+    [ -n "$cur" ] && fec_complete "$root/$cur" || return 0
+    [ -r "$root/.previous" ] && prev="$(tr -d '[:space:]' < "$root/.previous")"
+    if [ -z "$prev" ] || [ "$prev" = "$cur" ] || ! fec_complete "$root/$prev"; then
+        prev=""
+        for d in "$root"/*; do
+            name="${d##*/}"
+            fec_is_copy "$d" && [ "$name" != "$cur" ] && fec_complete "$d" || continue
+            m="$(fec_mtime "$d/chunks.jsonl")"
+            [ "$m" -gt "$best" ] && { best="$m"; prev="$name"; }
+        done
+    fi
+    grace="${TILLANDSIAS_SPEC_INDEX_PRUNE_GRACE_S:-300}"
+    case "$grace" in '' | *[!0-9]*) grace=300 ;; esac
+    now="$(date +%s)"
+    for d in "$root"/*; do
+        name="${d##*/}"
+        fec_is_copy "$d" || continue
+        [ "$name" = "$cur" ] || [ "$name" = "$prev" ] && continue
+        [ -d "$d/.embed.lock" ] && ! fec_beat_old "$d/.embed.lock" && continue
+        ref="$d/.superseded"; [ -e "$ref" ] || ref="$d/chunks.jsonl"; [ -e "$ref" ] || ref="$d"
+        [ $((now - $(fec_mtime "$ref"))) -ge "$grace" ] || continue
+        aside="$root/.build.prune.$$.$name"
+        fec_claim "$d" 2>/dev/null # the owner, should this run die here
+        mv "$d" "$aside" 2>/dev/null || continue
+        if [ "$(fec_current "$root")" = "$name" ] && [ ! -e "$d" ]; then
+            rm -f "$aside/pid" "$aside/host"
+            mv "$aside" "$d" && continue
+        fi
+        rm -rf "$aside" && n=$((n + 1))
+    done
+    [ "$n" -eq 0 ] || echo "expert-corpus: removed $n old index copies under $root (3121-wbzz)" >&2
+    return 0
+}
+# A published copy: a real directory named by its fingerprint (16 hex here, 64
+# from spec-index-ensure.sh). Anything else under the root is not ours to drop.
+fec_is_copy() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    local name="${1##*/}"
+    case "$name" in *[!0-9a-f]*) return 1 ;; esac
+    [ "${#name}" -eq 16 ] || [ "${#name}" -eq 64 ]
+}
+# Point `current` at a copy, remembering the one it replaces.
+fec_point_current() {
+    local root="$1" fp="$2" was
+    was="$(fec_current "$root")" || was=""
+    if [ -n "$was" ] && [ "$was" != "$fp" ] && [ -d "$root/$was" ]; then
+        printf '%s\n' "$was" > "$root/.previous.$$" && mv -f "$root/.previous.$$" "$root/.previous"
+        : > "$root/$was/.superseded"
+    fi
+    printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
+    rm -f "$root/$fp/.superseded"
+}
+# 3121-wbzz: a build writes a whole new copy beside the served one, on a drive
+# every forge on the host shares. Room is twice the served copy, and never less
+# than TILLANDSIAS_SPEC_INDEX_MIN_FREE_MB (10 GiB: several forges can be
+# building 1.5 GB copies at once). An unreadable df does not refuse. The reason
+# is printed once, until a build finds room again.
+fec_low_space() {
+    local root="$1" free need cur used
+    free="$(df -Pk "$root" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+    case "$free" in '' | *[!0-9]*) return 1 ;; esac
+    need="${TILLANDSIAS_SPEC_INDEX_MIN_FREE_MB:-10240}"
+    case "$need" in '' | *[!0-9]*) need=10240 ;; esac
+    need=$((need * 1024))
+    cur="$(fec_current "$root")" || cur=""
+    if [ -n "$cur" ] && [ -d "$root/$cur" ]; then
+        used="$(du -sk "$root/$cur" 2>/dev/null | awk '{ print $1 }')"
+        case "$used" in '' | *[!0-9]*) used=0 ;; esac
+        [ $((used * 2)) -le "$need" ] || need=$((used * 2))
+    fi
+    if [ "$free" -ge "$need" ]; then rm -f "$root/.low-space"; return 1; fi
+    if [ ! -e "$root/.low-space" ]; then
+        : > "$root/.low-space"
+        echo "expert-corpus: free space is low at $root ($((free / 1024)) MiB, a build needs $((need / 1024)) MiB): no new index is built, the current one stays in use (3121-wbzz)" >&2
+    fi
+    return 0
+}
+
 # Runs on every exit, AFTER fec_build has published `current`: the marker
 # goes only once the index it announces is live.
 fec_cleanup() {
@@ -103,6 +214,10 @@ fec_cleanup() {
 }
 trap fec_cleanup EXIT
 trap 'exit 143' TERM HUP INT
+
+fec_index_root() {
+    printf '%s\n' "${FORGE_SPEC_INDEX_ROOT:-${TILLANDSIAS_PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/spec-index}"
+}
 
 fec_plan_bin() {
     local b
@@ -184,18 +299,14 @@ fec_build() {
     ep="${TILLANDSIAS_EMBED_ENDPOINT:-}"; ep="${ep%/}"
     model="${TILLANDSIAS_EMBED_MODEL:-}"
     prefix="${TILLANDSIAS_EMBED_DOC_PREFIX:-}"
-    root="${FORGE_SPEC_INDEX_ROOT:-${TILLANDSIAS_PROJECT_CACHE:-$HOME/.cache/tillandsias-project}/spec-index}"
+    root="$(fec_index_root)"
+    # First, so old copies go at every forge start, whatever stops the build.
+    fec_prune "$root"
     [ -n "$ep" ] && [ -n "$model" ] || { echo "skip:expert-corpus:no-embed-endpoint-or-model"; return 0; }
     command -v node >/dev/null 2>&1 || { echo "skip:expert-corpus:no-node"; return 0; }
     mkdir -p "$root" 2>/dev/null && [ -w "$root" ] || { echo "skip:expert-corpus:index-root-unwritable:$root"; return 0; }
     FEC_ROOT_DIR="$root"
-    # 2839-asi9: staging left by a forge removed mid-build is reclaimed by the
-    # owner rule (the lock and progress share the .build. prefix: not staging).
-    local d
-    for d in "$root"/.build.*; do
-        case "${d##*/}" in .build.lock | .build.progress | .build.progress.tmp) continue ;; esac
-        [ -d "$d" ] && fec_owner_stale "$d" && rm -rf "$d"
-    done
+    if fec_low_space "$root"; then echo "skip:expert-corpus:low-space:$root"; return 0; fi
     work="$(mktemp -d "$root/.build.XXXXXX")" || { echo "skip:expert-corpus:no-staging"; return 0; }
     FEC_WORK="$work"
     fec_claim "$work"
@@ -213,8 +324,9 @@ fec_build() {
     # 2937-xdxy: the project queue is part of the entry's identity.
     fp="$({ cat "$work/chunks.jsonl" "$work/project.jsonl" 2>/dev/null; printf '\n%s\n%s\n' "$model" "$prefix"; } | sha256sum | cut -c1-16)"
     entry="$root/$fp"
-    if [ -s "$entry/vectors.jsonl" ] && [ -s "$entry/chunks.jsonl" ]; then
-        printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
+    # The second look is 3121-wbzz's: another forge may have dropped it since.
+    if fec_complete "$entry" && fec_point_current "$root" "$fp" && fec_complete "$entry"; then
+        fec_prune "$root"
         echo "ok:expert-corpus:fresh:$n:$entry"
         fec_project_embed_bg "$plan" "$entry" "$prev_entry" "$ep" "$model" "$prefix"
         return 0
@@ -284,12 +396,13 @@ process.exit((j.data||[]).some(x=>x&&x.id===process.argv[1])?0:1)})' "$model" 2>
     if [ -e "$entry" ]; then old="$root/.build.old.$$"; mv "$entry" "$old" 2>/dev/null || { rm -rf "$entry"; old=""; }; fi
     mv "$work" "$entry" || { echo "blocked:expert-corpus:publish-failed:$entry"; return 0; }
     FEC_WORK=""
-    printf '%s\n' "$fp" > "$root/.current.$$" && mv -f "$root/.current.$$" "$root/current"
+    fec_point_current "$root" "$fp"
     [ -n "$old" ] && rm -rf "$old"
     echo "ok:expert-corpus:built:$n:$entry"
     # 2937-xdxy: the existing tiers are live; drop the build-window marker
     # and the lock now, so readers serve them while the project embeds.
     rm -rf "$FEC_LOCK" "$root/.build.progress"; FEC_LOCK=""
+    fec_prune "$root"
     fec_project_embed_bg "$plan" "$entry" "$prev_entry" "$ep" "$model" "$prefix"
 }
 
@@ -335,6 +448,7 @@ fec_project_embed() {
 case "${1:-}" in
     root) fec_root "${2:-$PWD}" || true ;;
     build) fec_build "${2:-$PWD}" ;;
-    *) echo "usage: forge-expert-corpus.sh root|build <project_dir>" >&2 ;;
+    prune) fec_prune "$(fec_index_root)" ;;
+    *) echo "usage: forge-expert-corpus.sh root|build <project_dir> | prune" >&2 ;;
 esac
 exit 0

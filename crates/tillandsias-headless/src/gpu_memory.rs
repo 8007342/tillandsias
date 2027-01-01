@@ -159,15 +159,10 @@ pub fn read() -> Option<Value> {
         return None;
     }
     let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-    let nvidia = std::process::Command::new("nvidia-smi")
-        .args([
-            &format!("--query-gpu={NVIDIA_QUERY}"),
-            "--format=csv,noheader,nounits",
-        ])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let nvidia = crate::nvidia::smi(&[
+        &format!("--query-gpu={NVIDIA_QUERY}"),
+        "--format=csv,noheader,nounits",
+    ]);
     let kind = nvidia
         .as_ref()
         .and_then(|_| crate::accel_probe::nvidia_memory_model());

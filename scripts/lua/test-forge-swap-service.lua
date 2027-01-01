@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
--- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb
+-- @trace order:1376-8zdz, order:1448-kmyn, order:2981-3ueb, order:3118-muhn, order:3118-2rmb, order:3119-348r
 --
 -- test-forge-swap-service.lua — the non-root arms of 1376-8zdz's closure, and of
 -- 1448-kmyn's (arms 8-12: the binary's own --swap on|off|status). PORTED from
@@ -23,6 +23,8 @@
 --     /srv/fastbuild/swap/tillandsias-x): stop swapoffs and removes it, reap keeps it while
 --     active, a failed rm is refused: never ok:, and gc collects a mount-relative orphan;
 --   7 the §9.6 size policy; 7b the total across instances is capped (default 2x RAM);
+--   7c-7g (3118-2rmb) a swapfile whose size cannot be read is refused, one that vanished counts 0;
+--   7h-7n (3118-2rmb) no usable total RAM is refused, and start then runs no swap tool;
 --   8-12 --swap on writes the staged files with their modes, a second on changes
 --     nothing and keeps an edited swap.conf, a hostile --user is refused, off removes every installed path and the per-launch swapfile, the removal
 --     list is complete, and off on an empty root removes nothing.
@@ -291,15 +293,116 @@ do
     local SD = W.abs .. "/swapcap"
     T:must{ "mkdir", "-p", SD }
     fs.write(W.rel .. "/meminfo", "MemTotal:       16000000 kB\n")   -- 16.4 GB -> cap 32 GB
-    local E = { TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/meminfo", SWAP_DIR = SD }
+    -- 3118-muhn: the helper runs only on Linux and sizes files with GNU `stat -c %s`. A
+    -- BSD stat has no -c, so every file counted 0 and the cap was never reached here. Such
+    -- a host gets a stat that answers that one question, as it gets a fake meminfo.
+    -- The sizes are in bytes: "16GB" is 16 GiB to a BSD truncate.
+    local path = PATH
+    if select(2, run({ "stat", "-c", "%s", W.abs .. "/meminfo" })) ~= 0 then
+        T:must{ "mkdir", "-p", W.abs .. "/stubcap" }
+        fs.write(W.rel .. "/stubcap/stat", "#!/bin/sh\n[ \"$1 $2 $3\" = '-c %s --' ] || exit 64\nexec /usr/bin/stat -f %z -- \"$4\"\n")
+        T:must{ "chmod", "+x", W.abs .. "/stubcap/stat" }
+        path = W.abs .. "/stubcap:" .. PATH
+    end
+    local E = { PATH = path, TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/meminfo", SWAP_DIR = SD }
     local function capped(free) local g, rc = helper({ "size-capped", free }, E); return rc == 0 and g or "refused" end
     local a1 = capped("250")
-    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-1" }
+    T:must{ "truncate", "-s", "16000000000", SD .. "/tillandsias-c-1" }
     local a2 = capped("250")
-    T:must{ "truncate", "-s", "16GB", SD .. "/tillandsias-c-2" }
+    T:must{ "truncate", "-s", "16000000000", SD .. "/tillandsias-c-2" }
     local a3 = capped("250")
     T:arm("7b the total is capped at 2x RAM: none -> 24, 16 used -> 16, 32 used -> refused",
         a1 == "24" and a2 == "16" and a3 == "refused", a1 .. " " .. a2 .. " " .. a3)
+
+    -- 3118-2rmb: a size that cannot be read is refused, never counted as 0. Only a file
+    -- that vanished between the listing and the stat (its forge ended) counts 0.
+    T:must{ "mkdir", "-p", W.abs .. "/stubbad" }
+    local real = path == PATH and fixture.which("stat") or W.abs .. "/stubcap/stat"
+    local bad = { PATH = W.abs .. "/stubbad:" .. path, TILLANDSIAS_SWAP_MEMINFO = E.TILLANDSIAS_SWAP_MEMINFO, SWAP_DIR = SD }
+    -- `action` runs for c-2 only; every other file goes to the working stat.
+    local function stat_that(action)
+        fs.write(W.rel .. "/stubbad/stat", "#!/bin/sh\ncase \"$4\" in */tillandsias-c-2) echo hit >> \"" .. W.abs
+            .. "/stubbad/hits\"; " .. action .. " ;; esac\nexec \"" .. real .. "\" \"$@\"\n")
+        T:must{ "chmod", "+x", W.abs .. "/stubbad/stat" }
+        fs.write(W.rel .. "/stubbad/hits", "")
+    end
+    local function ask(e)
+        local g, rc, r = helper({ "size-capped", "250" }, e)
+        local hit = fs.read(W.rel .. "/stubbad/hits") ~= ""
+        return g, rc, r.stderr or "", hit
+    end
+    local UNREADABLE = "refused:swap-size-unreadable:" .. SD .. "/tillandsias-c-2:"
+    for _, c in ipairs({
+        { "7c a stat that fails on a file still there", "echo \"stat: cannot statx '$4': Input/output error\" >&2; exit 1" },
+        { "7d a stat that exits 0 and prints no size", "exit 0" },
+    }) do
+        stat_that(c[2])
+        local g, rc, err, hit = ask(bad)
+        T:arm(c[1] .. " is refused by name, with no size", hit and rc == 3 and g == "" and err:find(UNREADABLE, 1, true) ~= nil,
+            "hit=" .. tostring(hit) .. " rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+    end
+
+    -- A directory that lists names but lets nobody stat them: `[ -e ]` is false there too,
+    -- so a test for existence cannot tell this from a file that vanished.
+    T:must{ "chmod", "444", SD }
+    local seen = select(2, run({ "test", "-e", SD .. "/tillandsias-c-1" })) ~= 0
+    local g, rc, err = ask(E)
+    T:must{ "chmod", "755", SD }
+    if seen then
+        T:arm("7e files that are listed but cannot be reached are refused", rc == 3 and g == ""
+            and err:find("refused:swap-size-unreadable:", 1, true) ~= nil, "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+    else skp("7e: this user reads through a mode 444 directory (root)") end
+
+    -- An operator who turned the cap off is not refused by a file it no longer needs to size.
+    stat_that("echo boom >&2; exit 1")
+    g, rc, err = ask({ PATH = bad.PATH, TILLANDSIAS_SWAP_MEMINFO = bad.TILLANDSIAS_SWAP_MEMINFO, SWAP_DIR = SD, SWAP_TOTAL_CAP_GB = "0" })
+    T:arm("7f negative control: with the cap off an unreadable size refuses nothing", rc == 0 and g == "24", "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+
+    -- 3118-2rmb: without a usable total RAM there is no cap to apply, so the helper refuses.
+    -- It used to go on with no cap at all.
+    fs.write(W.rel .. "/mem-none", "MemFree:        16000000 kB\n")
+    fs.write(W.rel .. "/mem-zero", "MemTotal:              0 kB\n")
+    fs.write(W.rel .. "/mem-junk", "MemTotal:       plenty kB\n")
+    for _, c in ipairs({ { "7h a missing meminfo", "mem-absent" }, { "7i a meminfo without MemTotal", "mem-none" },
+        { "7j a MemTotal of zero", "mem-zero" }, { "7k a MemTotal that is not a number", "mem-junk" } }) do
+        g, rc, err = ask({ PATH = path, SWAP_DIR = SD, TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/" .. c[2] })
+        T:arm(c[1] .. " is refused, with no size", rc == 3 and g == "" and err:find("refused:swap-total-ram-unreadable:" .. W.abs .. "/" .. c[2], 1, true) ~= nil,
+            "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+    end
+    g, rc, err = ask({ PATH = path, SWAP_DIR = SD, TILLANDSIAS_SWAP_MEMINFO = E.TILLANDSIAS_SWAP_MEMINFO, SWAP_TOTAL_CAP_GB = "lots" })
+    T:arm("7l a configured cap that is not a number is refused", rc == 3 and g == "" and err:find("refused:swap-total-cap-config:", 1, true) ~= nil,
+        "rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
+
+    -- `start` itself, with every tool that could make or enable swap replaced by a logger.
+    local SB, SN = W.abs .. "/stubstart", W.abs .. "/swapstart"
+    T:must{ "mkdir", "-p", SB }
+    for _, n in ipairs({ "btrfs", "fallocate", "mkswap", "swapon", "chcon" }) do
+        fs.write(W.rel .. "/stubstart/" .. n, "#!/bin/sh\necho \"" .. n .. " $*\" >> \"" .. W.abs .. "/start.log\"\n")
+    end
+    fs.write(W.rel .. "/stubstart/df", "#!/bin/sh\necho Avail; echo 250000000000\n")
+    for _, n in ipairs({ "btrfs", "fallocate", "mkswap", "swapon", "chcon", "df" }) do T:must{ "chmod", "+x", SB .. "/" .. n } end
+    local function start(mem)
+        fs.write(W.rel .. "/start.log", "")
+        -- premise: the loggers are found first, so no real swapon can run
+        if sh("command -v swapon\n", {}, { PATH = SB .. ":" .. path }) ~= SB .. "/swapon" then return "", -1, "swapon is not the stub", "" end
+        local o, code, r = helper({ "start", "ram-1" }, { PATH = SB .. ":" .. path, SWAP_DIR = SN,
+            TILLANDSIAS_SWAP_MEMINFO = W.abs .. "/" .. mem, TILLANDSIAS_SWAP_PROC_SWAPS = W.abs .. "/meminfo" })
+        return o, code, r.stderr or "", fs.read(W.rel .. "/start.log")
+    end
+    local o, code, e2, log = start("mem-absent")
+    T:arm("7m start with no total RAM fails and runs no swap tool", code == 3 and o == "" and log == "",
+        "rc=" .. tostring(code) .. " out=[" .. o .. "] log=[" .. log .. "] err=[" .. e2 .. "]")
+    -- fallocate is a stub, so chmod finds no file on a host that is not btrfs: the log is the verdict.
+    o, code, e2, log = start("meminfo")
+    T:arm("7n control: with total RAM known, start does reach the swap tools", log:find("24", 1, true) ~= nil,
+        "rc=" .. tostring(code) .. " out=[" .. o .. "] log=[" .. log .. "] err=[" .. e2 .. "]")
+
+    -- Last: this one removes c-2, as a forge that ends between the listing and the stat does.
+    stat_that("rm -f -- \"$4\"")
+    local hit
+    g, rc, err, hit = ask(bad)
+    T:arm("7g a file that vanished before its stat counts 0: 16 left -> 16", hit and rc == 0 and g == "16"
+        and not exists(SD .. "/tillandsias-c-2"), "hit=" .. tostring(hit) .. " rc=" .. tostring(rc) .. " out=[" .. g .. "] err=[" .. err .. "]")
 end
 
 -- ── 7: size policy (§9.6) ─────────────────────────────────────────────────
@@ -363,6 +466,16 @@ else
         "rc=" .. tostring(rbad) .. " " .. obad)
 
     local st_on = swapbin("--swap", "status", "--prefix", B)
+    -- 3119-348r: a normal user may not look into rules.d. That is not a missing file.
+    local RD = B .. "/etc/polkit-1/rules.d"
+    T:must{ "chmod", "000", RD }
+    local closed = not exists(RD .. "/50-tillandsias-swap.rules")
+    local st_hid = swapbin("--swap", "status", "--prefix", B)
+    T:must{ "chmod", "755", RD }
+    if closed then
+        T:arm("11b status calls a polkit rule it may not look at not visible, never missing",
+            st_hid == "ok:swap-status:installed=unconfirmed-5/6:active=0:not-visible=/etc/polkit-1/rules.d/50-tillandsias-swap.rules", st_hid)
+    else skp("11b: this user reads through a mode 000 directory (root)") end
     T:must{ "mkdir", "-p", B .. "/var/swap" }
     T:must{ "touch", B .. "/var/swap/tillandsias-launch-1", B .. "/var/swap/forge-live.swap" }
     local o10, r10 = swapbin("--swap", "off", "--prefix", B)
