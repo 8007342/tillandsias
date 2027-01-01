@@ -1,0 +1,32 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: the-windows-guest-build-stages-the-forge-plan-binary-or-refuses
+    order: 2690-ac8s
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.6
+    pickup_role: windows
+    capability_tags: [windows, wsl2, forge-image, local-models]
+    size: M
+    related: [2690-3msj, 1750-a4re, 2657-393q]
+    title: |
+      Windows half of 2690-3msj: the guest build stages tillandsias-plan first and stamps it; the tray build refuses an unstamped guest
+    context: |
+      On Windows the forge image is built in the VM from sources embedded in the musl guest headless. The cargo lane of
+      scripts/build-guest-binaries.sh never ran build-forge-plan-bin.sh (only the nix flake stages it), and the WSL build
+      distro has no aarch64 linker, so Windows guests were hand-built and every forge lacked tillandsias-plan (doris
+      2026-12-08: every lane Lua helper silently no-op'd). Now: TILLANDSIAS_GUEST_ARCHES=x86_64 builds the host arch only;
+      the cargo lane stages the router sidecar and the plan binary before compiling (refused:forge-image:no-plan-binary
+      if absent; TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 names a skip) and writes <guest>.policy-bin.sha256; the nix lane
+      stamps its preBuild-staged guests; build-windows-tray.ps1 refuses an unstamped guest. Live on doris: rc=0, guest
+      24 -> 35.6 MB, stamp == sha256 of the staged plan binary.
+    exit_criteria:
+      - 'build-windows-tray.ps1 refuses an unstamped staged guest with refused:forge-image:no-plan-binary (gate step 1034)'
+      - 'TILLANDSIAS_GUEST_ARCHES=x86_64 scripts/build-guest-binaries.sh stages a stamped guest in the WSL build distro'
+    verifiable_closure: 'tillandsias-plan script run scripts/lua/test-windows-guest-plan-stamp.lua prints ok:windows-guest-plan-stamp:5 arms.'
+    unscoreable: 'pinned by gate step 1034 (a Lua fixture, not a litmus)'
+    next_action: Land; then a forge from a stamped guest runs tillandsias-plan script run --helper (live check).
+events:
+  - packet_id: the-windows-guest-build-stages-the-forge-plan-binary-or-refuses
+    event: {type: note, ts: "2026-12-08T02:00:01Z", host: doris-forge, summary: "claimed at filing by doris-forge"}

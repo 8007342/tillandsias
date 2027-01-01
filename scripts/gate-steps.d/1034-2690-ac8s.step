@@ -1,0 +1,13 @@
+# Gate step 2690-ac8s — data, not code (order 1072-b7eq).
+#
+# WHAT IT GUARDS. The Windows half of 2690-3msj: the tray build refuses to
+# embed a staged guest headless built without the forge's plan binary
+# (refused:forge-image:no-plan-binary; TILLANDSIAS_FORGE_PLAN_OPTIONAL=1 names a
+# skip), and build-guest-binaries.sh's cargo lane stages the plan binary first
+# and stamps the guest. Red before 2690-ac8s: 5 of 5 arms (doris 2026-12-08).
+STEP_DESC="Checking the Windows tray refuses a guest built without the forge plan binary (2690-ac8s)"
+STEP_LUA="scripts/lua/test-windows-guest-plan-stamp.lua"
+STEP_ERROR="a Windows tray could embed a guest whose forges have no tillandsias-plan (2690-ac8s); see which arm failed above"
+STEP_OK="the Windows tray embeds only guests built with the forge plan binary"
+STEP_READS="scripts/lib-guest-plan-stamp.ps1 scripts/build-windows-tray.ps1 scripts/build-guest-binaries.sh scripts/lua/test-windows-guest-plan-stamp.lua"
+STEP_SECOND_REGIME="doris 2026-12-08 msys ok:windows-guest-plan-stamp:5 arms"
