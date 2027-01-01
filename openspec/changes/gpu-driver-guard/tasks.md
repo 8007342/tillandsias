@@ -12,3 +12,7 @@
 - [x] 9 A render without a card is refused early, on the host and in the client; exit 72
 - [ ] 10 The operator confirms the written rule in 9
 - [ ] 11 Live check of 9 from a forge
+- [x] 12 AMD and Intel cards on Linux through one render node, proven before each session
+- [x] 13 Measured with podman on two AMD chips, one 640x400 EEVEE frame, card against
+      software: Cezanne (lenovinha) 3.1 s against 28.7 s, 840M (yoga) 2.9 s against 23.8 s
+- [ ] 14 Measure 12 through a lane on an AMD host, and on an Intel one

@@ -767,48 +767,66 @@ pub(crate) fn blender_gpu_args(dxg_present: bool, wsl_tree_present: bool) -> Vec
     .to_vec()
 }
 
-/// 3115-jwkn: what gives one blender session the graphics card, or why nothing
-/// does. A WSL2 host takes the D3D12 path alone, also with an NVIDIA card: the
-/// two must not mix, because `GALLIUM_DRIVER` and the CDI libraries select
-/// different drivers. `attach` starts a container with the NVIDIA device once:
-/// some hosts refuse it under keep-id (2284-p6is).
-pub(crate) fn blender_gpu(
+/// The podman options for a card, and what the caller is told about it.
+type GivenCard = (Vec<String>, Option<String>);
+
+/// 3115-jwkn, 3123-4nhd: what gives one blender session a graphics card, and what
+/// its caller is told; or why nothing does. In order:
+///  1 a WSL2 host's D3D12 path, alone, also with an NVIDIA card: the two must
+///    not mix, because `GALLIUM_DRIVER` and the CDI libraries select different
+///    drivers;
+///  2 NVIDIA through CDI;
+///  3 one other card's render node, a discrete card first.
+///
+/// `attach` starts a container with the NVIDIA device once: some hosts refuse it
+/// under keep-id (2284-p6is). `prove` answers which driver Blender gets from a
+/// node; its outer error ends the session, its inner one tries the next node.
+fn blender_gpu(
     wsl: Vec<String>,
     has_cdi: bool,
+    nodes: &crate::render_node::Nodes,
     attach: impl FnOnce() -> Result<(), String>,
-) -> Result<Vec<String>, String> {
+    mut prove: impl FnMut(&crate::render_node::RenderNode) -> Result<Result<String, String>, Refused>,
+) -> Result<Result<GivenCard, String>, Refused> {
     if !wsl.is_empty() {
-        return Ok(wsl);
+        return Ok(Ok((wsl, None)));
     }
-    if !has_cdi {
-        return Err(no_device(crate::gpu_fallback::has_render_node(
-            std::path::Path::new("/dev/dri"),
-        )));
+    let mut causes = Vec::new();
+    if has_cdi {
+        match attach() {
+            Ok(()) => {
+                let args = vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()];
+                return Ok(Ok((args, None)));
+            }
+            Err(cause) => causes.push(format!(
+                "podman could not give Blender this computer's NVIDIA card ({})",
+                cause.trim()
+            )),
+        }
     }
-    attach().map_err(|cause| {
-        format!(
-            "podman could not give Blender this computer's NVIDIA card ({})",
-            cause.trim()
-        )
-    })?;
-    Ok(vec!["--device".into(), crate::gpu_fallback::CDI_GPU.into()])
+    for node in &nodes.usable {
+        match prove(node)? {
+            Ok(renderer) => {
+                let instead = causes.first().map(|c| format!("{c}; ")).unwrap_or_default();
+                let said = format!(
+                    "[tillandsias] {instead}Blender uses {renderer}, {}.{}",
+                    node.name(),
+                    crate::render_node::harmless_noise(&renderer)
+                );
+                return Ok(Ok((node.args(), Some(said))));
+            }
+            Err(cause) => causes.push(format!("{}: {}", node.name(), cause.trim())),
+        }
+    }
+    if causes.is_empty() {
+        causes.push(nodes.none_usable());
+    }
+    Ok(Err(causes.join("; ")))
 }
 
-/// Why there is nothing to attach. A computer whose card Tillandsias does not
-/// hand to Blender yet (AMD or Intel on Linux, 3123-4nhd; NVIDIA without its CDI
-/// file) must not be told that it has none.
-fn no_device(render_node: bool) -> String {
-    if render_node {
-        "this computer has a graphics card, but Tillandsias cannot give it to Blender yet; \
-         that works for an NVIDIA card with a CDI file, and under WSL2"
-    } else {
-        "this computer has no graphics card"
-    }
-    .into()
-}
-
-/// The podman argv of that one trial: this session's image and id mapping.
-fn nvidia_trial_args(image: &str) -> Vec<String> {
+/// The podman argv of one trial: this session's image and id mapping.
+fn trial_args(image: &str, gpu: &[String], program: &[&str]) -> Vec<String> {
+    let own = |s: &str| s.to_string();
     [
         "run",
         "--rm",
@@ -817,22 +835,23 @@ fn nvidia_trial_args(image: &str) -> Vec<String> {
         "--security-opt=no-new-privileges",
         "--security-opt=label=disable",
         "--userns=keep-id",
-        "--device",
-        crate::gpu_fallback::CDI_GPU,
-        image,
-        "true",
     ]
-    .map(String::from)
-    .to_vec()
+    .into_iter()
+    .map(own)
+    .chain(gpu.iter().cloned())
+    .chain([own(image)])
+    .chain(program.iter().map(|s| own(s)))
+    .collect()
 }
 
-fn try_nvidia(image: &str) -> Result<(), String> {
+/// One trial's stdout, or podman's last word.
+fn trial(image: &str, gpu: &[String], program: &[&str]) -> Result<String, String> {
     let out = crate::podman_command()
-        .args(nvidia_trial_args(image))
+        .args(trial_args(image, gpu, program))
         .output_bounded(Duration::from_secs(20))
         .map_err(|e| e.to_string())?;
     if out.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let err = String::from_utf8_lossy(&out.stderr);
     Err(err
@@ -841,6 +860,17 @@ fn try_nvidia(image: &str) -> Result<(), String> {
         .rfind(|l| !l.is_empty())
         .unwrap_or("podman gave no reason")
         .to_string())
+}
+
+fn try_nvidia(image: &str) -> Result<(), String> {
+    let cdi = ["--device".to_string(), crate::gpu_fallback::CDI_GPU.into()];
+    trial(image, &cdi, &["true"]).map(drop)
+}
+
+/// The driver Blender really gets from this node (0.7 s).
+fn try_node(image: &str, node: &crate::render_node::RenderNode) -> Result<String, String> {
+    let program = ["blender-python", "-c", crate::render_node::PROBE];
+    crate::render_node::probed(&trial(image, &node.args(), &program)?)
 }
 
 /// What a blender session is told while it waits for the card.
@@ -925,15 +955,13 @@ fn without_card(must_have_gpu: bool, cause: &str) -> Result<String, Refused> {
     ))
 }
 
-/// Take the card for one blender session: wait for the turn, then make room.
-/// `talk` sends the caller a message and answers whether it is still there.
-fn gpu_for_blender(
-    asked: Option<u64>,
+/// Wait for one blender session's turn on the card. `talk` sends the caller a
+/// message and answers whether it is still there.
+fn gpu_turn(
+    need: u64,
     talk: &mut dyn FnMut(Option<&str>) -> bool,
 ) -> Result<crate::gpu_queue::GpuTurn, Refused> {
-    use crate::gpu_queue::{NoTurn, arbiter, wait_for_gpu_while};
-    let arbiter = arbiter();
-    let need = arbiter.render_need(asked);
+    use crate::gpu_queue::{NoTurn, wait_for_gpu_while};
     let talk = std::cell::RefCell::new(talk);
     let turn = wait_for_gpu_while(
         Some(need),
@@ -942,13 +970,22 @@ fn gpu_for_blender(
         },
         &mut || (talk.borrow_mut())(None),
     );
-    let mut talk = talk.borrow_mut();
-    let turn = match turn {
-        Ok(t) => t,
-        Err(NoTurn::GaveUp) => return Err(Refused::cancelled()),
-        Err(NoTurn::Fault(why)) => return Err(gpu_faulty(&why)),
-    };
-    crate::imagegen_warm::release("a Blender session takes the GPU");
+    match turn {
+        Ok(t) => {
+            crate::imagegen_warm::release("a Blender session takes the GPU");
+            Ok(t)
+        }
+        Err(NoTurn::GaveUp) => Err(Refused::cancelled()),
+        Err(NoTurn::Fault(why)) => Err(gpu_faulty(&why)),
+    }
+}
+
+/// With the turn held, make room on the card that `arbiter` measures.
+fn gpu_room(
+    arbiter: &crate::gpu_queue::Arbiter,
+    need: u64,
+    talk: &mut dyn FnMut(Option<&str>) -> bool,
+) -> Result<(), Refused> {
     let evicted = arbiter
         .admit_render(need)
         .map_err(|free| gpu_memory_short(need, free))?;
@@ -960,7 +997,7 @@ fn gpu_for_blender(
     if !talk(gpu_room_notice(&evicted).as_deref()) {
         return Err(Refused::cancelled());
     }
-    Ok(turn)
+    Ok(())
 }
 
 /// The session is over, but is its container? Killing podman's client does not
@@ -1671,21 +1708,54 @@ pub(crate) fn serve_exec(
         std::path::Path::new("/usr/lib/wsl").is_dir(),
     );
     let has_cdi = crate::imagegen_studio::host_has_cdi_gpu();
-    let has_card = has_cdi || !wsl.is_empty();
+    let nodes = if takes_gpu && wsl.is_empty() {
+        crate::render_node::find()
+    } else {
+        Default::default()
+    };
+    let main_card = has_cdi || !wsl.is_empty();
+    let has_card = main_card || !nodes.usable.is_empty();
     let before = (takes_gpu && (has_card || must_have_gpu)).then(|| {
         let (args, turn) = (&args, &turn);
         move |talk: &mut dyn FnMut(Option<&str>) -> bool| {
+            let host = crate::gpu_queue::arbiter();
+            // Room is made and judged on the card the session will use.
+            let on = |node: &crate::render_node::RenderNode| {
+                host.measuring(std::sync::Arc::new(node.clone()))
+            };
             // No card is known at once: nobody waits in line to hear it.
             let held = if has_card {
-                Some(gpu_for_blender(req.gpu_need, talk)?)
+                let need = match nodes.usable.first() {
+                    Some(n) if !main_card => on(n).render_need(req.gpu_need),
+                    _ => host.render_need(req.gpu_need),
+                };
+                let turn = gpu_turn(need, talk)?;
+                if main_card {
+                    gpu_room(&host, need, talk)?;
+                }
+                Some(turn)
             } else {
                 None
             };
             let image = image_tag("blender");
-            match blender_gpu(wsl, has_cdi, || try_nvidia(&image)) {
-                Ok(gpu) => {
+            let given = blender_gpu(
+                wsl,
+                has_cdi,
+                &nodes,
+                || try_nvidia(&image),
+                |node| {
+                    let card = on(node);
+                    gpu_room(&card, card.render_need(req.gpu_need), talk)?;
+                    Ok(try_node(&image, node))
+                },
+            )?;
+            match given {
+                Ok((gpu, said)) => {
                     insert_before_image(&mut args.borrow_mut(), &image, gpu);
                     *turn.borrow_mut() = held;
+                    if !talk(said.as_deref()) {
+                        return Err(Refused::cancelled());
+                    }
                 }
                 // Without the device there is nothing to hold the turn for.
                 Err(cause) => {
@@ -2459,14 +2529,19 @@ mod tests {
         let plain = build_exec_args(&req, "lean", "s1", "vol", "cache", "forge1", &[]);
         let at = plain.iter().position(|a| *a == image).unwrap();
 
-        let none = blender_gpu(vec![], false, || panic!("no CDI spec, so no trial"));
-        let none = none.unwrap_err();
-        assert!([no_device(true), no_device(false)].contains(&none));
-        assert!(no_device(false).ends_with("has no graphics card"));
-        let undelivered = gpu_missing(&no_device(true)).why;
-        assert!(undelivered.contains("has a graphics card, but Tillandsias cannot give it"));
+        use crate::render_node::{Nodes, RenderNode};
+        let empty = Nodes::default();
+        let unasked = |_: &RenderNode| -> Result<Result<String, String>, Refused> {
+            panic!("no node to prove")
+        };
+        let no_cdi = || panic!("no CDI file, so no trial");
+        let none = blender_gpu(vec![], false, &empty, no_cdi, unasked).unwrap();
+        assert_eq!(none.unwrap_err(), "this computer has no graphics card");
 
-        let gpu = blender_gpu(vec![], true, || Ok(())).unwrap();
+        let (gpu, quiet) = blender_gpu(vec![], true, &empty, || Ok(()), unasked)
+            .unwrap()
+            .unwrap();
+        assert!(quiet.is_none());
         assert_eq!(gpu, ["--device", "nvidia.com/gpu=all"]);
         let mut with_gpu = plain.clone();
         insert_before_image(&mut with_gpu, &image, gpu);
@@ -2474,7 +2549,8 @@ mod tests {
         assert_eq!(with_gpu[at..at + 2], ["--device", "nvidia.com/gpu=all"]);
         assert_eq!(with_gpu[at + 2..], plain[at..]);
 
-        let said = blender_gpu(vec![], true, || Err("mount_setattr refused\n".into()));
+        let refuses = || Err("mount_setattr refused\n".to_string());
+        let said = blender_gpu(vec![], true, &empty, refuses, unasked).unwrap();
         let said = said.unwrap_err();
         assert!(said.contains("(mount_setattr refused)"), "{said}");
         // Its own code: not 69 (the front's "no host lane"), 71 or 75.
@@ -2487,11 +2563,45 @@ mod tests {
 
         // WSL2 takes its own path, without the NVIDIA trial.
         let wsl = blender_gpu_args(true, true);
-        let given = blender_gpu(wsl.clone(), true, || panic!("no trial under WSL2"));
-        assert_eq!(given.unwrap(), wsl);
+        let no_trial = || panic!("no trial under WSL2");
+        let given = blender_gpu(wsl.clone(), true, &empty, no_trial, unasked).unwrap();
+        assert_eq!(given.unwrap(), (wsl, None));
+
+        // Another card: the first node that gives a real driver, and it is named.
+        let two = Nodes {
+            usable: ["renderD129", "renderD128"].map(RenderNode::named).into(),
+            ..Nodes::default()
+        };
+        let second = |n: &RenderNode| {
+            Ok(match n.name().as_str() {
+                "renderD128" => Ok("AMD Radeon".to_string()),
+                _ => Err("Blender would still draw in software, with llvmpipe".to_string()),
+            })
+        };
+        let (gpu, said) = blender_gpu(vec![], true, &two, refuses, second)
+            .unwrap()
+            .unwrap();
+        assert_eq!(gpu[..2], ["--device", "/dev/dri/renderD128"]);
+        let said = said.unwrap();
+        assert!(said.contains("mount_setattr refused"), "{said}");
+        assert!(
+            said.ends_with("Blender uses AMD Radeon, renderD128."),
+            "{said}"
+        );
+        // Attached is not enough: software drawing on every node is a refusal.
+        let soft = |_: &RenderNode| Ok(Err("Blender would still draw in software".to_string()));
+        let why = blender_gpu(vec![], false, &two, no_cdi, soft)
+            .unwrap()
+            .unwrap_err();
+        assert!(why.contains("renderD129: Blender would still draw in software; renderD128: "));
+        // No room on it ends the session instead of trying a weaker card.
+        let full = |_: &RenderNode| Err(gpu_memory_short(6 << 30, 1 << 30));
+        let r = blender_gpu(vec![], false, &two, no_cdi, full).unwrap_err();
+        assert_eq!(r.code, 75);
 
         // The trial must meet the refusal the session would meet.
-        let trial = nvidia_trial_args(&image);
+        let cdi = ["--device".to_string(), "nvidia.com/gpu=all".into()];
+        let trial = trial_args(&image, &cdi, &["true"]);
         for flag in ["--userns=keep-id", "--cap-drop=ALL", "nvidia.com/gpu=all"] {
             assert!(trial.iter().any(|a| a == flag), "{flag}: {trial:?}");
         }
@@ -2504,6 +2614,26 @@ mod tests {
     fn live_the_nvidia_trial_starts_and_a_missing_image_is_reported() {
         try_nvidia(&image_tag("blender")).unwrap();
         assert!(try_nvidia("localhost/no-such-image:none").is_err());
+    }
+
+    /// Needs the blender image and an AMD or Intel card.
+    #[test]
+    #[ignore]
+    fn live_a_render_node_gives_blender_a_real_driver() {
+        let nodes = crate::render_node::find();
+        let node = nodes
+            .usable
+            .first()
+            .expect("a render node that is not NVIDIA's");
+        let renderer = try_node(&image_tag("blender"), node).unwrap();
+        println!("{} {renderer}", node.name());
+        use crate::gpu_queue::VramMeter;
+        println!(
+            "total {:?} free {:?}",
+            node.total_bytes(),
+            node.free_bytes()
+        );
+        assert!(node.free_bytes().is_some());
     }
 
     /// 2959-c7x8: a lean session keeps elan's and Mathlib's homes and .lake on

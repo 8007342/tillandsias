@@ -30,6 +30,18 @@ That one cannot decline, so refusing it would leave its scene-building scripts
 no way to run. A host without any card refuses too; there, scripts that draw
 nothing must say `TILLANDSIAS_GPU=0`.
 
+**A render node must prove itself.** Mesa falls back to software without an
+error: NVIDIA's own node attaches and gives llvmpipe. So Blender is started once
+with the node, in the session's image and confinement (0.7 s), and names its
+driver. It runs before every session, because a driver can break between two.
+
+**Shared memory is measured, on the card that is used.** An amdgpu chip reports
+its counters; the part that is system memory never counts more than the free RAM,
+less the reserve that Lemonade also keeps for the desktop. Intel's driver has no
+such counters, so half the RAM is taken as its size and free RAM as its limit.
+Only a discrete card without counters is still let through unmeasured. The free
+RAM is read once: a program that grows during a render is not seen.
+
 **6 GiB by default, at most half the card.** Three renders in 3.4 GB hung the
 driver. 6 GiB is a chosen margin, not a measured limit; a script that knows
 better says so.
