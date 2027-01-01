@@ -1845,8 +1845,14 @@ pub const CONSENT_MAX_TTL_SECS: i64 = 24 * 60 * 60;
 const CONSUMED_LEDGER: &str = "consumed.jsonl";
 
 /// TILLANDSIAS_CONSENT_DIR, else $XDG_RUNTIME_DIR/tillandsias/consent, else
-/// $HOME/.cache/tillandsias/consent.
+/// $HOME/.cache/tillandsias/consent. Rebuilt from its components, so a folder
+/// given with forward slashes on Windows does not print a mixed token path
+/// (2451-wpth).
 pub fn consent_dir() -> PathBuf {
+    consent_dir_as_given().components().collect()
+}
+
+fn consent_dir_as_given() -> PathBuf {
     for (var, tail) in [
         ("TILLANDSIAS_CONSENT_DIR", None),
         ("XDG_RUNTIME_DIR", Some(["tillandsias", "consent"])),

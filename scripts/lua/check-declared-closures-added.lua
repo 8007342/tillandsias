@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace spec:spec-traceability, order:885-92iu, order:1642-cc54
 -- @env TILLANDSIAS_DECLARED_CLOSURES_BASE TILLANDSIAS_GATE_DIFF_BASE TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --

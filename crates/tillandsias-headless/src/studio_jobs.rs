@@ -114,6 +114,36 @@ fn pid_alive(_pid: u64) -> bool {
     true
 }
 
+/// 3077-y766: the longest a waiting ticket sleeps between admissions. The
+/// operator's polling ruling is minutes, not hours.
+pub(crate) const RETRY_CAP_S: u64 = 300;
+
+/// The `retry_after_s=<n>` a refusal carries, if it carries one.
+fn retry_after_s(e: &str) -> Option<u64> {
+    let rest = e.split("retry_after_s=").nth(1)?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The wait before admission `attempt + 1`: `after`, doubled per attempt,
+/// capped at [`RETRY_CAP_S`].
+fn backoff_s(after: u64, attempt: u32) -> u64 {
+    after
+        .max(1)
+        .saturating_mul(1u64 << attempt.min(16))
+        .min(RETRY_CAP_S)
+}
+
+/// Test seam: how long one backoff second sleeps (a millisecond under test).
+static BACKOFF_UNIT_SEAM: Mutex<Option<std::time::Duration>> = Mutex::new(None);
+
+fn backoff_unit() -> std::time::Duration {
+    BACKOFF_UNIT_SEAM
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .unwrap_or(std::time::Duration::from_secs(1))
+}
+
 /// The runner a queued job uses: `studio_tool::call` in production, a stub
 /// under test.
 pub(crate) type Runner = dyn Fn(&str, &str, &Value) -> Result<Value, String> + Send + Sync;
@@ -162,7 +192,50 @@ pub(crate) fn queue_with(
                 r["status"] = json!("running");
                 r["started_at"] = json!(now_secs());
             });
-            let out = runner(&p, &i, &a);
+            // 3077-y766: a refusal that names a retry_after_s (runtime_busy:
+            // the host is busy now, the job would fit later) waits and is
+            // admitted again, with exponential backoff from that figure capped
+            // at RETRY_CAP_S. Every other error fails the ticket as before.
+            // Pre-fix a busy host failed the ticket, so an agent polled with
+            // sleeps for hours (lean-forge, macuahuitl 2026-12-23).
+            let mut attempt: u32 = 0;
+            let out = loop {
+                let out = runner(&p, &i, &a);
+                let Err(e) = &out else { break out };
+                let Some(after) = retry_after_s(e) else {
+                    break out;
+                };
+                let wait = backoff_s(after, attempt);
+                attempt += 1;
+                let _ = update(&d, &t, |r| {
+                    r["status"] = json!("waiting");
+                    r["waiting_reason"] = json!(e);
+                    r["attempts"] = json!(attempt);
+                    r["retry_at"] = json!(now_secs() + wait);
+                });
+                // 3080-ia7n: the ticket waits; say so on the curated path.
+                let reason: String = e
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                crate::studio_tool::emit_admission(crate::studio_tool::admission_span(
+                    &p,
+                    "waiting",
+                    &[
+                        ("ticket", json!(t)),
+                        ("attempt", json!(attempt)),
+                        ("retry_after_s", json!(wait)),
+                        ("reason", json!(reason)),
+                    ],
+                ));
+                std::thread::sleep(backoff_unit() * wait as u32);
+                let _ = update(&d, &t, |r| {
+                    r["status"] = json!("running");
+                });
+            };
             let _ = update(&d, &t, |r| {
                 r["finished_at"] = json!(now_secs());
                 match out {
@@ -210,7 +283,10 @@ pub(crate) fn status_with(
     };
     let state = rec["status"].as_str().unwrap_or("").to_string();
     let owner = rec["owner_pid"].as_u64().unwrap_or(0);
-    if (state == "queued" || state == "running") && owner != 0 && !alive(owner) {
+    if (state == "queued" || state == "running" || state == "waiting")
+        && owner != 0
+        && !alive(owner)
+    {
         let why = format!(
             "interrupted: the lane process that ran it (pid {owner}) ended while it was {state}; queue it again"
         );
@@ -327,6 +403,128 @@ mod tests {
         let e = queue_with("game", "a", &json!({}), Arc::new(|_, _, _| Ok(json!({})))).unwrap_err();
         assert!(e.starts_with("invalid_arguments"), "{e}");
         set_root_for_test(None);
+    }
+
+    /// 3077-y766: two tickets back to back, the second refused runtime_busy
+    /// while the first holds the host: the second goes `waiting` (never
+    /// `failed`), is admitted again once the first finishes, and runs. An
+    /// error carrying no retry_after_s still fails at once.
+    /// Pre-fix: FAILS, the second ticket went straight to failed.
+    #[test]
+    fn a_busy_refusal_waits_and_then_runs() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let _s = crate::studio_tool::SEAM_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *crate::studio_tool::SPAN_SEAM.lock().unwrap() = Some(Vec::new());
+        let tmp = tempfile::tempdir().unwrap();
+        set_root_for_test(Some(tmp.path().to_path_buf()));
+        *BACKOFF_UNIT_SEAM.lock().unwrap() = Some(std::time::Duration::from_millis(1));
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let rx = Mutex::new(rx);
+        let b = busy.clone();
+        let runner: Arc<Runner> = Arc::new(move |_, _, args: &Value| {
+            if args["workflow"] == "tool/sfx/first.api.json" {
+                b.store(true, std::sync::atomic::Ordering::SeqCst);
+                rx.lock().unwrap().recv().ok();
+                b.store(false, std::sync::atomic::Ordering::SeqCst);
+                return Ok(json!({"outputs": [{"kind": "audio"}]}));
+            }
+            if args["workflow"] == "tool/sfx/nofit.api.json" {
+                return Err(
+                    "does_not_fit_host: this job needs more memory than the host has".into(),
+                );
+            }
+            if b.load(std::sync::atomic::Ordering::SeqCst) {
+                Err("runtime_busy: this job needs about 21.5 GiB of host RAM beside the GPU, and 46.3 GiB is available; retry_after_s=60. Close other heavy work".into())
+            } else {
+                Ok(json!({"outputs": [{"kind": "image"}]}))
+            }
+        });
+        let first = queue_with(
+            "game",
+            "a",
+            &json!({"workflow": "tool/sfx/first.api.json"}),
+            runner.clone(),
+        )
+        .unwrap();
+        wait_for("game", first["ticket"].as_str().unwrap(), "running");
+        while !busy.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let second = queue_with(
+            "game",
+            "a",
+            &json!({"workflow": "tool/sfx/second.api.json"}),
+            runner.clone(),
+        )
+        .unwrap();
+        let t2 = second["ticket"].as_str().unwrap().to_string();
+        let w = wait_for("game", &t2, "waiting");
+        assert!(
+            w["waiting_reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("runtime_busy:"),
+            "{w}"
+        );
+        assert!(w["attempts"].as_u64().unwrap() >= 1, "{w}");
+        tx.send(()).unwrap();
+        wait_for("game", first["ticket"].as_str().unwrap(), "done");
+        let done = wait_for("game", &t2, "done");
+        assert_eq!(done["result"]["outputs"][0]["kind"], "image");
+
+        let nofit = queue_with(
+            "game",
+            "a",
+            &json!({"workflow": "tool/sfx/nofit.api.json"}),
+            runner,
+        )
+        .unwrap();
+        let f = wait_for("game", nofit["ticket"].as_str().unwrap(), "failed");
+        assert!(
+            f["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("does_not_fit_host"),
+            "{f}"
+        );
+        let spans = crate::studio_tool::SPAN_SEAM
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default();
+        let waiting: Vec<_> = spans
+            .iter()
+            .filter(|s| s["outcome"] == "waiting" && s["ticket"] == t2.as_str())
+            .collect();
+        assert!(
+            !waiting.is_empty(),
+            "3080-ia7n: a waiting span for the busy ticket: {spans:?}"
+        );
+        assert_eq!(waiting[0]["reason"], "runtime_busy");
+        assert_eq!(waiting[0]["retry_after_s"], 60);
+        *BACKOFF_UNIT_SEAM.lock().unwrap() = None;
+        set_root_for_test(None);
+    }
+
+    /// 3077-y766: the backoff starts at the refusal's retry_after_s, doubles,
+    /// and never exceeds RETRY_CAP_S; a refusal without the field is not read
+    /// as one.
+    #[test]
+    fn backoff_starts_at_retry_after_doubles_and_caps() {
+        assert_eq!(
+            retry_after_s("runtime_busy: x; retry_after_s=60. Close"),
+            Some(60)
+        );
+        assert_eq!(retry_after_s("engine_failed: KSampler"), None);
+        assert_eq!(
+            (0..4).map(|a| backoff_s(60, a)).collect::<Vec<_>>(),
+            vec![60, 120, 240, 300]
+        );
+        assert_eq!(backoff_s(60, 40), RETRY_CAP_S);
+        assert_eq!(backoff_s(0, 0), 1);
     }
 
     /// 2002-stjb: after a lane restart (a new process reading the same store,

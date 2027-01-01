@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1619-7i9r
 -- inputs: scripts/lua/check-bare-mktemp.lua lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
@@ -145,7 +146,7 @@ else
         fs.write(REL .. "/" .. name .. ".sh", 'p=$(' .. call .. ') || exit 3\necho "$p"\nrm -rf "$p"\n')
         local r = proc.run({ argv = { "bash", ROOT .. "/" .. REL .. "/" .. name .. ".sh" }, cwd = ROOT,
             env = { TMPDIR = TMPD }, timeout_ms = 30000 })
-        local p = text.trim(r.stdout or "")
+        local p = require("common.fixture").native_path(text.trim(r.stdout or ""))
         return p, p:sub(1, #TMPD + 1) == TMPD .. "/"
     end
     local bp, b_in = where(bare, "bare")

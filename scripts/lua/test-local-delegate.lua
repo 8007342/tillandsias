@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1833-ytbe, spec:local-coding-delegation, order:2386-lrg1
 -- inputs: plan/index.yaml scripts/lua/claude-delegate.lua scripts/local-delegate.sh scripts/lua/local-delegate.lua scripts/plan-binary-probe.sh lib/lua/common/ crates/tillandsias-plan/
 -- @env PATH HOME
@@ -31,7 +32,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("local-delegate")
-local ROOT, SH = fixture.repo_root(), fixture.posix_shell()
+local ROOT, SH = fixture.repo_root(), fixture.direct_shell()
 local DELEGATE = ROOT .. "/scripts/local-delegate.sh"
 local LUA = ROOT .. "/scripts/lua/local-delegate.lua"
 local PLAN = fixture.plan_binary()

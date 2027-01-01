@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1254-fdsu, order:2278-x4tw, order:1587-qqzs, order:2899-pgj3
 -- @env PATH TILLANDSIAS_AWKLC_PIDFILE
 --
@@ -41,7 +42,7 @@
 
 local F = require("common.fixture")
 local ROOT = F.repo_root()
-local SH = F.posix_shell()
+local SH = F.direct_shell()
 local PATH = env.get("PATH") or "/usr/bin:/bin"
 local PIDFILE = env.get("TILLANDSIAS_AWKLC_PIDFILE") or ""
 

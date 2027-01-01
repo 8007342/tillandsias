@@ -39,6 +39,10 @@ pub(crate) fn image_disk_need(image: &str) -> u64 {
     let gib = match image {
         "forge-base" => 8,
         "chromium-core" | "flutter" => 6,
+        // 2959-c7x8: elan + one Lean toolchain + lean-lsp-mcp, 3.83 GB measured.
+        "lean" => 5,
+        // 3037-sp91: the 428 MB bpy wheel unpacks to ~1.6 GB beside python and numpy.
+        "blender" => 3,
         "inference" => 4,
         "forge" | "chromium-framework" | "webkit" => 2,
         _ => 1,
@@ -93,7 +97,7 @@ pub(crate) fn disk_preflight(image: &str, debug: bool) -> Result<(), String> {
 }
 
 /// `podman info --format {{.Store.GraphRoot}}`, once per process.
-fn graph_root() -> Option<&'static str> {
+pub(crate) fn graph_root() -> Option<&'static str> {
     static ROOT: OnceLock<Option<String>> = OnceLock::new();
     ROOT.get_or_init(|| {
         let out = tillandsias_podman::podman_cmd_sync()

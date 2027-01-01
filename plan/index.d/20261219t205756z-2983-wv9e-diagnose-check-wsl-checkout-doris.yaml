@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: tray-diagnose-check-reads-a-windows-cargo-file-lock-failure-in-a-wsl-checkout-as-a-violation
+    order: 2983-wv9e
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, wsl, litmus, testing]
+    related: [624-cf9f]
+    title: "litmus:windows-tray-diagnose-cli-surface fails in a checkout inside WSL, because the Windows cargo cannot lock files there"
+    context: |
+      Measured on doris, 2026-12-19, in the tillandsias-build WSL distro with the checkout on the distro's own disk. Trunk
+      da42e53f5 fails at step 3 (check-windows-tray-diagnose-surface.lua). Output:
+        error: incremental compilation: could not create session directory lock file: Incorrect function. (os error -2147024895)
+        error: could not compile `tillandsias-core` (build script) due to 1 previous error
+        violation:diagnose-surface:runner-failed
+      The check finds cargo.exe under /mnt/c/Users and runs it on the WSL checkout. It is NOT red on Linux in general: with
+      no Windows cargo to find, the same check says skip:diagnose-surface-unverifiable:no-windows-toolchain, exit 0.
+      Tried CARGO_INCREMENTAL=0 with WSLENV=CARGO_INCREMENTAL: same error. Not verified that the variable reached cargo.
+    next_action: "first find out whether CARGO_INCREMENTAL=0 or a target dir on the Windows disk reaches cargo.exe and lets the tests run; if neither does, give this one error its own named skip"
+    exit_criteria:
+      - "in a WSL checkout with a Windows cargo, the check runs the pinned tests or names a skip for the file-lock failure"
+      - "any other cargo refusal is still a violation"
+    verifiable_closure: "the check run in a WSL checkout on a Windows host, plus an arm in test-windows-tray-diagnose-surface.lua with the recorded output"
+    unscoreable: "needs WSL with a Windows cargo"
+    notes: |
+      size: S

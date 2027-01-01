@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:1087-h2z9, order:801-a2by, order:2386-zxgc
 --
@@ -28,7 +29,7 @@ local function resolve(podman_body)
     fs.write(w.rel .. "/bin/podman", "#!/bin/sh\n" .. podman_body .. "\n")
     T:must{ "chmod", "+x", w.abs .. "/bin/podman" }
     local r = T:run{ SH, "-s", "--", w.abs, CO, cwd = w.abs, timeout_ms = 30000, stdin = [==[
-exec env -i HOME="$1/home" PATH="$1/bin:/usr/bin:/bin" TILLANDSIAS_SPEC_INDEX_CHECKOUT="$2" TILLANDSIAS_SPEC_INDEX_VOLUME=testvol \
+exec env -i HOME="$1/home" PATH="$(cd "$1" && pwd)/bin:/usr/bin:/bin" TILLANDSIAS_SPEC_INDEX_CHECKOUT="$2" TILLANDSIAS_SPEC_INDEX_VOLUME=testvol \
     sh -c '. "$1/block.sh"; cd "$2" && _tillandsias_spec_index_paths' _ "$1" "$2"
 ]==] }
     local lines = {}

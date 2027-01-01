@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1570-25iq, order:599-4wzr, order:1087-h2z9, order:831-ezea
 --
 -- audit-guard-activation.lua — "a guard nobody can prove is running is not a
@@ -93,8 +94,8 @@ local SURFACES = {
     -- 2167-gmfl: build.sh calls the memory-floor BOOTSTRAP at gate start (it
     -- must run before a plan binary exists), which execs the Lua decider.
     "scripts/check-gate-memory-floor.sh",
-    -- 861-n7f5: check-engine-cpu-dispatch (the .lua since 2199-luab) via a $(dirname)-relative path.
-    "scripts/bench-inference-floor.sh",
+    -- 861-n7f5: check-engine-cpu-dispatch (the .lua since 2199-luab), run by the bench harness (the .lua since 2918-h7xz) from a root-relative path.
+    "scripts/lua/bench-inference-floor.lua",
     -- 1129-xm5z: check-host-tools.sh's SPEC table names each <prover>, which
     -- test-host-tools.lua (the .sh until 2855-d4w3) then runs from a variable (invisible to a name scan).
     "scripts/check-host-tools.sh",

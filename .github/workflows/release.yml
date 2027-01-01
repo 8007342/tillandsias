@@ -585,7 +585,10 @@ jobs:
   # release; this job adds the macOS assets via --clobber.
   macos-release:
     name: Build, sign, and publish macOS tray (Apple Silicon)
-    runs-on: macos-latest
+    # ORDER 3095-ce5n: an Intel host, because GitHub's arm64 Macs (macos-latest,
+    # then macos-15) had no capacity. The product is still arm64: the build script
+    # passes --target aarch64-apple-darwin. Nothing here may EXECUTE the app.
+    runs-on: macos-15-intel
     needs: release
     permissions:
       contents: write
@@ -622,11 +625,27 @@ jobs:
           workspaces: . -> target
           shared-key: release-${{ runner.os }}
 
+      # ORDER 3114-fhqp: Homebrew has no Intel bottle for zig, so `brew install
+      # zig` compiled cmake and zig from source (75 min on v56.12.27.1). This is
+      # ziglang.org's own build of the same version, refused on a wrong sha256.
+      # To bump: take version and shasum from https://ziglang.org/download/index.json
+      - name: Install pinned zig
+        env:
+          ZIG_VERSION: "0.17.1"
+          ZIG_SHA256: 9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7
+        run: |
+          name="zig-x86_64-macos-${ZIG_VERSION}"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 600 \
+              -o "$RUNNER_TEMP/zig.tar.xz" "https://ziglang.org/download/${ZIG_VERSION}/${name}.tar.xz"
+          echo "${ZIG_SHA256}  $RUNNER_TEMP/zig.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          test "$("$RUNNER_TEMP/$name/zig" version)" = "$ZIG_VERSION"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
       - name: Install guest cross-build tools
         run: |
-          brew install zig
           cargo install cargo-zigbuild --locked
-          rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+          rustup target add aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl
 
       - name: Resolve version (same as Linux job)
         id: version
@@ -651,6 +670,9 @@ jobs:
           codesign --verify --deep --strict --verbose=2 dist/Tillandsias.app
           codesign -d --entitlements - dist/Tillandsias.app 2>&1 \
               | grep -q 'com.apple.security.virtualization'
+          # Static only: this host is Intel and cannot run the arm64 app.
+          test "$(lipo -archs dist/Tillandsias.app/Contents/MacOS/tillandsias-tray)" = arm64
+          test -x dist/Tillandsias.app/Contents/Resources/guest/tillandsias-headless-aarch64-unknown-linux-musl
           ls -la dist/
 
       # Styled drag-to-Applications disk image for manual installs (the

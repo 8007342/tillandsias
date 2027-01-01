@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:813-frih, order:2302-pspt, spec:litmus-framework
 -- @env TILLANDSIAS_TEST_MOCK
 --

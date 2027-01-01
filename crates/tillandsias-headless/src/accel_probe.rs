@@ -382,10 +382,8 @@ pub struct HostInfo {
     /// a battery. Nothing on that host had looked. The row was not
     /// under-annotated, it was WRONG, and no consumer could see it.
     ///
-    /// This matters beyond tidiness because the inference policy router
-    /// suspends background work on battery (spec inference-policy-router,
-    /// ADAPT-2). A laptop that reports `false` because nobody probed it is a
-    /// laptop the router will never throttle.
+    /// This matters beyond tidiness: anything that saves power on battery would
+    /// never act on a laptop that reports `false` because nobody probed it.
     ///
     /// `serde(default)` so a document filed before this field was optional —
     /// including the fixtures under `scripts/fixtures/hardware-fingerprint/` —
@@ -3580,6 +3578,15 @@ fn read_gpu_memory_evidence(pci_addr: &str) -> GpuMemoryEvidence {
     }
 }
 
+/// The first NVIDIA card's memory model, from its PCI evidence (964-r98h).
+#[cfg(target_os = "linux")]
+pub(crate) fn nvidia_memory_model() -> Option<&'static str> {
+    drm_cards()
+        .into_iter()
+        .find(|(_, vendor_id, _)| vendor_id == "0x10de")
+        .and_then(|(pci, _, _)| memory_model_from_evidence(&read_gpu_memory_evidence(&pci)))
+}
+
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A device's own VRAM in GiB, or `None` (order 1903-6hkw).
@@ -3666,13 +3673,8 @@ pub fn memory_model_from_dxgi(
 /// `nvidia-smi --query-gpu=memory.total` (MiB), or `None`.
 #[cfg(target_os = "linux")]
 fn nvidia_memory_total_bytes() -> Option<u64> {
-    let out = Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    parse_nvidia_memory_total_mib(&String::from_utf8_lossy(&out.stdout))
-        .map(|mib| mib * 1024 * 1024)
+    let out = crate::nvidia::smi(&["--query-gpu=memory.total", "--format=csv,noheader,nounits"])?;
+    parse_nvidia_memory_total_mib(&out).map(|mib| mib * 1024 * 1024)
 }
 
 /// The first line of `nvidia-smi --query-gpu=memory.total
@@ -3713,7 +3715,7 @@ fn gb_cell(gb: f64) -> String {
 /// an honest `None`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // @trace order:964-r98h, spec:accel-capability-probe
-fn largest_prefetchable_bar(resource_file: &str) -> u64 {
+pub(crate) fn largest_prefetchable_bar(resource_file: &str) -> u64 {
     const PCI_PREFETCHABLE: u64 = 0x8;
     let hex = |t: &str| u64::from_str_radix(t.trim_start_matches("0x"), 16).ok();
     resource_file
@@ -3810,12 +3812,8 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
 
     #[cfg(target_os = "linux")]
     {
-        let nvidia_present = Command::new("nvidia-smi")
-            .arg("-L")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        let nvidia_present = crate::nvidia::smi(&["-L"])
+            .map(|o| o.trim().to_string())
             .filter(|s| !s.is_empty());
 
         if let Some(nvidia_output) = nvidia_present {
@@ -3839,13 +3837,7 @@ fn enumerate_gpus() -> Vec<DeviceRecord> {
             // one that shows why that matters — the NVIDIA card exports no
             // `mem_info_vram_total` at all, so it is classified from its 8 GiB
             // prefetchable BAR, which is evidence, or it is not classified.
-            let nvidia_memory_model = drm_cards()
-                .into_iter()
-                .find(|(_, vendor_id, _)| vendor_id == "0x10de")
-                .and_then(|(pci_addr, _, _)| {
-                    memory_model_from_evidence(&read_gpu_memory_evidence(&pci_addr))
-                })
-                .map(|m| m.to_string());
+            let nvidia_memory_model = nvidia_memory_model().map(|m| m.to_string());
             gpus.push(DeviceRecord {
                 device_class: "gpu".to_string(),
                 vendor: "nvidia".to_string(),

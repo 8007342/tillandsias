@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: service-binary-glibc-skew-docs-and-first-stderr
+    field: status
+    value: implemented
+    ts: "2026-12-22T06:46:53Z"
+    host: yoga
+    agent_id: linux-yoga-claude-20261222t064651z
+
+events:
+  - packet_id: service-binary-glibc-skew-docs-and-first-stderr
+    event:
+      type: progress
+      ts: "2026-12-22T06:46:53Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261222t064651z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: 1da188402
+  - packet_id: service-binary-glibc-skew-docs-and-first-stderr
+    event:
+      type: note
+      ts: "2026-12-22T06:46:53Z"
+      host: yoga
+      agent_id: linux-yoga-claude-20261222t064651z
+      summary: |-
+        #2740 landed: services.ensure reports an early exit with its first stderr line; docs advise static or in-image builds

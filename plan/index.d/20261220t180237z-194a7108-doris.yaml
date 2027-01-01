@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: common-lua-modules-planbin-verdict-scratch-git-host
+    field: status
+    value: completed
+    ts: "2026-12-20T18:02:37Z"
+    host: doris
+
+events:
+  - packet_id: common-lua-modules-planbin-verdict-scratch-git-host
+    event:
+      type: completed
+      ts: "2026-12-20T18:02:37Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 94fe09f1ab4c07fb3fa157426e9180196eff733c
+  - packet_id: common-lua-modules-planbin-verdict-scratch-git-host
+    event:
+      type: note
+      ts: "2026-12-20T18:02:37Z"
+      host: doris
+      summary: |-
+        PR 2686 landed. On Linux at trunk: common-fixture 18 arms, common-git 10, derive-host-identity 26, and the proving port's side-by-side run matches the retired .sh (mo-full-attest-parity 23 arms, with the history back to b3e02875).

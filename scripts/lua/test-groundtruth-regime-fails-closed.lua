@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1500-gu5r, order:2205-cepb, spec:ci-release
 -- @env TILLANDSIAS_TEST_CHECK
 -- @env FORGE_SPEC_INDEX_DIR
@@ -25,7 +26,7 @@
 -- `PASS: groundtruth-regime-fails-closed <n>/<n>` line (the litmus reads it),
 -- or `FAIL: ...` then violation:groundtruth-regime-fails-closed:<n>.
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local CHECK = env.get("TILLANDSIAS_TEST_CHECK") or (root .. "/scripts/lua/check-groundtruth-regime-invariance.lua")
 local rel = "target/plan-scratch/gt-fails-closed-" .. tostring(time.now_ms())
 local W = root .. "/" .. rel

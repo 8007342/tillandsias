@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: check-claims-across-branches-script-error
+    field: status
+    value: completed
+    ts: "2026-12-19T06:36:24Z"
+    host: windows
+
+events:
+  - packet_id: check-claims-across-branches-script-error
+    event:
+      type: completed
+      ts: "2026-12-19T06:36:24Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 0894d897e test-claims-across-branches.lua ok:claims-across-branches:25 arms
+  - packet_id: check-claims-across-branches-script-error
+    event:
+      type: note
+      ts: "2026-12-19T06:36:24Z"
+      host: windows
+      summary: |-
+        The recorded error was the runner refusing the verdict word unknown-packet (doris, 2026-11-26 05:37Z); 0894d897e allowed that word. On doris 2026-12-19 an unknown packet answers unknown-packet, rc 2, and arm 10 of the test pins it.

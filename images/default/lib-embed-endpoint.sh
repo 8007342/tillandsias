@@ -452,6 +452,11 @@ _embed_models_lists() {
     return 1
 }
 _embed_backend_kind() {
+    # 2999-w5cj: the second backend is known by its URL, not by its path.
+    if [ -n "${TILLANDSIAS_OPENVINO_URL:-}" ] && [ "${1%/}" = "${TILLANDSIAS_OPENVINO_URL%/}" ]; then
+        printf 'openvino\n'
+        return 0
+    fi
     case "$1" in
         */api/v1) printf 'lemonade\n' ;;
         *) printf 'ollama\n' ;;
@@ -475,6 +480,13 @@ embed_index_model() {
 }
 _embed_default_model() {
     local kind="$1" m="${TILLANDSIAS_EMBED_MODEL:-}"
+    # An OpenVINO id (*-ov) belongs to that backend only. It has no default: it
+    # serves an index built with its model, or a model named here.
+    if [ "$kind" = openvino ]; then
+        case "$m" in *-ov) printf '%s\n' "$m" ;; esac
+        return 0
+    fi
+    case "$m" in *-ov) m="" ;; esac
     if [ "$kind" = lemonade ]; then
         case "$m" in
             "" | nomic-embed-text | *:*) m="" ;;
@@ -548,17 +560,25 @@ resolve_embed_pair() {
         printf '%s\n' "$TILLANDSIAS_EMBED_ENDPOINT_VERDICT"
         return 1
     fi
-    for c in "${TILLANDSIAS_EMBED_ENDPOINT:-}" "${TILLANDSIAS_LEMONADE_URL:-}" "$ollama"; do
+    for c in "${TILLANDSIAS_EMBED_ENDPOINT:-}" "${TILLANDSIAS_LEMONADE_URL:-}" "${TILLANDSIAS_OPENVINO_URL:-}" "$ollama"; do
         c="${c%/}"
         [ -n "$c" ] || continue
         case "$seen" in *" $c "*) continue ;; esac
         seen="$seen$c "
-        if ! body="$(curl -fsS -m 3 "$c/models" 2>/dev/null)"; then
+        kind="$(_embed_backend_kind "$c")"
+        model="${want:-$(_embed_default_model "$kind")}"
+        if [ "$kind" = openvino ]; then
+            # It documents GET models/<id>, not a list: ask for the one model.
+            [ -n "$model" ] || continue
+            if ! curl -fsS -m 3 -o /dev/null "$c/models/$model" 2>/dev/null; then
+                tried="${tried:+$tried,}$c=does-not-serve-$model"
+                continue
+            fi
+            body="\"id\":\"$model\""
+        elif ! body="$(curl -fsS -m 3 "$c/models" 2>/dev/null)"; then
             tried="${tried:+$tried,}$c=unreachable"
             continue
         fi
-        kind="$(_embed_backend_kind "$c")"
-        model="${want:-$(_embed_default_model "$kind")}"
         if _embed_models_lists "$body" "$model"; then
             export TILLANDSIAS_EMBED_ENDPOINT="$c" TILLANDSIAS_EMBED_MODEL="$model"
             TILLANDSIAS_EMBED_ENDPOINT_VERDICT="ok:embed-pair:$kind:$c:$model"

@@ -20,6 +20,8 @@
   "mcp_resource_tool_chars_each": { "read_mcp_resource": 548, "list_mcp_resources": 426, "list_mcp_resource_templates": 458 },
   "_mcp_resource_tool_chars_each_doc": "sent whenever any MCP server is enabled; a permission deny does NOT remove them (measured 2026-12-16).",
   "skills_header_chars": 300,
+  "_recorded_mcp_tools_doc": "Order 2994-9374. MCP servers that are measured from a recorded tools/list instead of being started: file is the record beside this file (in the repository under cli/), project_file is what the project must contain for the server to offer any tool. lean: cli/lean-mcp-snapshot.jsonl, held to the version images/lean installs by scripts/lua/test-lean-mcp-answers-while-preparing.lua (arm 11); 18 tools, 4744 tokens.",
+  "recorded_mcp_tools": { "lean": { "file": "lean-mcp-snapshot.jsonl", "project_file": "lean-toolchain" } },
   "_skills_header_chars_doc": "the text around <available_skills> (measured ~210, rounded up to cover a 58-char residual against the linux capture); each skill adds its name, description and location (/home/forge/.config/opencode/skills/<name>/SKILL.md), measured from /opt/skills (the repo's skills/) at launch and by the guard.",
   "mcp_tool_shape": "name = <server>_<tool>; parameters = inputSchema with additionalProperties false; {type:function,function:{name,description,parameters}}"
 }

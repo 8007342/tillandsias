@@ -28,6 +28,7 @@
 --   pretooluse                append the overlay's PreToolUse entry (dropping
 --                             the pre-1750 classify-bash one); keep when its
 --                             command is already there
+--   sessionstart              the same for the overlay's SessionStart entry (3074-nr74)
 --   codex-trust <dir>         the `[projects."<dir>"]` table to append, or keep
 --   mcp-merge                 the overlay's .mcpServers merged (jq `*`) into the
 --                             file's; the overlay itself for a fresh file
@@ -77,6 +78,63 @@ local function emit(v) print(json.encode(v, { pretty = true })) end
 local function strip_slashes(d)
     while d ~= "/" and d:sub(-1) == "/" do d = d:sub(1, -2) end
     return d
+end
+
+-- ORDER 3074-nr74: the overlay's hooks.<ev> entries merged into the file's,
+-- shared by `pretooluse` and `sessionstart`. drop_legacy drops the pre-1750
+-- classify-bash entry (PreToolUse only).
+local function merge_hook(ev, drop_legacy)
+    local os_ = read(env.get("AGENT_SEED_OVERLAY"))
+    local okp, ov = pcall(json.parse, os_ or "")
+    local ovp = okp and is_object(ov) and is_object(ov.hooks) and ov.hooks[ev]
+    if not is_array(ovp) then
+        print("bad-overlay")
+        return
+    end
+    local d = doc()
+    if d == nil then
+        emit(ov)
+        return
+    end
+    if not is_object(d) then
+        print("not-object")
+        return
+    end
+    local function commands(entry)
+        local out = {}
+        if is_object(entry) and is_array(entry.hooks) then
+            for _, h in ipairs(entry.hooks) do
+                if is_object(h) and present(h.command) then out[#out + 1] = h.command end
+            end
+        end
+        return out
+    end
+    -- jq: $ov[0].hooks[ev][0].hooks[0].command, whatever it is
+    local e0 = ovp[1]
+    local h0 = is_object(e0) and is_array(e0.hooks) and e0.hooks[1] or nil
+    local want = is_object(h0) and present(h0.command) and h0.command or nil
+    local hooks = is_object(d.hooks) and d.hooks or nil
+    local cur = hooks and is_array(hooks[ev]) and hooks[ev] or nil
+    if cur and want ~= nil then
+        for _, e in ipairs(cur) do
+            for _, c in ipairs(commands(e)) do
+                if c == want then print("keep"); return end
+            end
+        end
+    end
+    local merged = json.array()
+    for _, e in ipairs(cur or {}) do
+        local legacy = false
+        for _, c in ipairs(commands(e)) do
+            if type(c) == "string" and drop_legacy and c:find("^tillandsias%-plan policy classify%-bash") then legacy = true end
+        end
+        if not legacy then merged[#merged + 1] = e end
+    end
+    for _, e in ipairs(ovp) do merged[#merged + 1] = e end
+    hooks = hooks or {}
+    hooks[ev] = merged
+    d.hooks = hooks
+    emit(d)
 end
 
 if mode == "first-run" then
@@ -146,57 +204,9 @@ elseif mode == "agy-trust" and arg[2] then
         emit(d)
     end
 elseif mode == "pretooluse" then
-    local os_ = read(env.get("AGENT_SEED_OVERLAY"))
-    local okp, ov = pcall(json.parse, os_ or "")
-    local ovp = okp and is_object(ov) and is_object(ov.hooks) and ov.hooks.PreToolUse
-    if not is_array(ovp) then
-        print("bad-overlay")
-        return
-    end
-    local d = doc()
-    if d == nil then
-        emit(ov)
-        return
-    end
-    if not is_object(d) then
-        print("not-object")
-        return
-    end
-    local function commands(entry)
-        local out = {}
-        if is_object(entry) and is_array(entry.hooks) then
-            for _, h in ipairs(entry.hooks) do
-                if is_object(h) and present(h.command) then out[#out + 1] = h.command end
-            end
-        end
-        return out
-    end
-    -- jq: $ov[0].hooks.PreToolUse[0].hooks[0].command, whatever it is
-    local e0 = ovp[1]
-    local h0 = is_object(e0) and is_array(e0.hooks) and e0.hooks[1] or nil
-    local want = is_object(h0) and present(h0.command) and h0.command or nil
-    local hooks = is_object(d.hooks) and d.hooks or nil
-    local cur = hooks and is_array(hooks.PreToolUse) and hooks.PreToolUse or nil
-    if cur and want ~= nil then
-        for _, e in ipairs(cur) do
-            for _, c in ipairs(commands(e)) do
-                if c == want then print("keep"); return end
-            end
-        end
-    end
-    local merged = json.array()
-    for _, e in ipairs(cur or {}) do
-        local legacy = false
-        for _, c in ipairs(commands(e)) do
-            if type(c) == "string" and c:find("^tillandsias%-plan policy classify%-bash") then legacy = true end
-        end
-        if not legacy then merged[#merged + 1] = e end
-    end
-    for _, e in ipairs(ovp) do merged[#merged + 1] = e end
-    hooks = hooks or {}
-    hooks.PreToolUse = merged
-    d.hooks = hooks
-    emit(d)
+    merge_hook("PreToolUse", true)
+elseif mode == "sessionstart" then
+    merge_hook("SessionStart", false)
 elseif mode == "codex-trust" and arg[2] then
     local key = strip_slashes(arg[2]):gsub("\\", "\\\\"):gsub('"', '\\"')
     local cfg = read(env.get("AGENT_SEED_FILE"))
@@ -240,5 +250,5 @@ elseif mode == "mcp-merge" then
     d.mcpServers = merge(cur, ov.mcpServers)
     emit(d)
 else
-    error("agent-config-seed.lua: usage: first-run | bypass <key> | worktree-base | claude-trust <dir> | agy-trust <dir> | pretooluse | codex-trust <dir> | mcp-merge")
+    error("agent-config-seed.lua: usage: first-run | bypass <key> | worktree-base | claude-trust <dir> | agy-trust <dir> | pretooluse | sessionstart | codex-trust <dir> | mcp-merge")
 end

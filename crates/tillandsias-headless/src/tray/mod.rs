@@ -1092,6 +1092,47 @@ fn notify_memory_stall(message: String) {
         .and_then(|mut c| c.wait());
 }
 
+/// The NVIDIA driver logged damage: the desktop may freeze within minutes.
+#[cfg(target_os = "linux")]
+fn notify_gpu_driver_fault(message: String) {
+    let _ = std::process::Command::new("notify-send")
+        .args([
+            "--app-name=Tillandsias",
+            "--urgency=critical",
+            "Tillandsias: save your work and restart",
+        ])
+        .arg(&message)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .and_then(|mut c| c.wait());
+}
+
+/// 3070-g43f: why a Lemonade click could not open the window. With
+/// `offer_build`, the notification carries a "Set it up" action and this waits
+/// for the operator's answer; true means they chose it. Best-effort, like the
+/// others: without notify-send (or a server without actions) it is false, and
+/// the reason is still on stderr.
+fn notify_lemonade(message: &str, offer_build: bool) -> bool {
+    let mut cmd = std::process::Command::new("notify-send");
+    cmd.args(["--app-name=Tillandsias", "--urgency=normal"]);
+    if offer_build {
+        cmd.arg("--wait").arg(format!(
+            "--action=build={}",
+            crate::lemonade_web::NOTICE_BUILD_ACTION
+        ));
+    }
+    cmd.arg(crate::lemonade_web::NOTICE_TITLE)
+        .arg(message)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.output() {
+        Ok(out) => offer_build && String::from_utf8_lossy(&out.stdout).trim() == "build",
+        Err(_) => false,
+    }
+}
+
 /// Order 1762-bano: the desktop notification for certificates a running tray
 /// cannot renew on its own. Plain words only; the message is the whole action.
 fn notify_cert_expiring(message: String) {
@@ -3864,8 +3905,22 @@ impl DbusMenuIface {
                     .0
                     .task_executor
                     .spawn_task(move || {
+                        // 3070-g43f: say why, where the operator looks, and
+                        // offer the build when the window image is missing.
                         if let Err(e) = crate::lemonade_web::open_window(debug) {
-                            warn!("lemonade web client: {e}");
+                            eprintln!("[tillandsias] lemonade: {}", e.detail());
+                            let missing =
+                                matches!(e, crate::lemonade_web::OpenError::ImageMissing(_));
+                            if notify_lemonade(&e.notice(), missing) && missing {
+                                eprintln!("[tillandsias] lemonade: building the window image");
+                                let opened = crate::lemonade_web::build_window_image(debug)
+                                    .map_err(crate::lemonade_web::OpenError::Other)
+                                    .and_then(|()| crate::lemonade_web::open_window(debug));
+                                if let Err(e) = opened {
+                                    eprintln!("[tillandsias] lemonade: {}", e.detail());
+                                    notify_lemonade(&e.notice(), false);
+                                }
+                            }
                         }
                     })
                     .is_err()
@@ -4392,6 +4447,10 @@ pub fn run_tray_mode_with_debug(config_path: Option<String>, debug: bool) -> Res
     // on the desktop, once per episode, instead of freezing silently.
     #[cfg(target_os = "linux")]
     crate::memory_stall_watch::spawn(Box::new(notify_memory_stall));
+    // @trace spec:gpu-driver-guard: a damaged NVIDIA driver is named on the
+    // desktop while there may still be time to save.
+    #[cfg(target_os = "linux")]
+    crate::nvidia::spawn_watch(Box::new(notify_gpu_driver_fault));
     // Order 363: the NDJSON MCP tool socket for in-forge agents. A bind
     // failure degrades the tray to no-agent-publish rather than killing
     // it — the control socket above is load-bearing, this one is not
@@ -5477,7 +5536,7 @@ mod tests {
             "tillandsias-host-services"
         );
 
-        let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+        let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"full": true}});
         let resp = handle_mcp_jsonrpc("demo", "default", &list, &test_browser(), &test_rt())
             .expect("tools/list replies");
         let tools: Vec<&str> = resp["result"]["tools"]
@@ -5606,8 +5665,8 @@ mod tests {
             // 2003-stbf: + tillandsias.lane_version; 2002-stjb: + queue_workflow, job_status;
             // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
             // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-            if cfg!(feature = "vault") { 59 } else { 58 },
-            "5 preview.* + toolchain.prepare + image.generate + 10 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart; 2002-stjb: + studio.queue_workflow, studio.job_status) + 13 browser.* + 4 webstudio.* + tillandsias.index + tillandsias.lane_version (2003-stbf) + audio.transform + audio.detect_glitches (2055-grzz) + audio.separate (2068-eeti) + 10 deprecated aliases (1969-7qm7) + gpu.status + gpu.unload_model (1957-emar) + gpu.load_advice (2568-ghcn) + gpu.forecast (2568-tyqn) + 4 queue.* and watch.wait (2094-ay52) + cloud.usage under vault (1966-47vt), nothing else"
+            if cfg!(feature = "vault") { 63 } else { 62 },
+            "5 preview.* + toolchain.prepare + image.generate + 10 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart; 2002-stjb: + studio.queue_workflow, studio.job_status) + 13 browser.* + 4 webstudio.* + tillandsias.index + tillandsias.lane_version (2003-stbf) + audio.transform + audio.detect_glitches (2055-grzz) + audio.separate (2068-eeti) + 10 deprecated aliases (1969-7qm7) + gpu.status + gpu.unload_model (1957-emar) + gpu.load_advice (2568-ghcn) + gpu.forecast (2568-tyqn) + 4 queue.* and watch.wait (2094-ay52) + cloud.usage under vault (1966-47vt) + services.ensure, services.status, services.stop, services.logs (3040-3hhg), nothing else"
         );
 
         let note = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
@@ -5682,10 +5741,11 @@ mod tests {
                 // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-                if cfg!(feature = "vault") { 59 } else { 58 },
-                "over the transport (beside the 1772-irs3 cloudflare family): 5 preview.*, toolchain.prepare, image.generate, 8 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart), 13 browser.*, 4 webstudio.*, tillandsias.index, audio.transform + audio.detect_glitches (2055-grzz), audio.separate (2068-eeti), the 10 deprecated flat aliases (1969-7qm7), gpu.status + gpu.unload_model (1957-emar), cloud.usage under vault (1966-47vt), got {tools:?}"
+                // 3040-3hhg: + services.ensure, services.status, services.stop, services.logs.
+                if cfg!(feature = "vault") { 53 } else { 52 },
+                "over the transport (beside the 1772-irs3 cloudflare family): 5 preview.*, toolchain.prepare, image.generate, 8 studio.* (1969-cfyt: + studio.start, studio.status; 1986-snpx: + studio.models; 1987-smnt: + studio.restart), 13 browser.*, 4 webstudio.*, tillandsias.index, audio.transform + audio.detect_glitches (2055-grzz), audio.separate (2068-eeti), not the 10 deprecated flat aliases (they answer but are not listed), gpu.status + gpu.unload_model (1957-emar), cloud.usage under vault (1966-47vt), the 4 services.* (3040-3hhg), got {tools:?}"
             );
-            assert!(tools.contains(&"browser.open") && tools.contains(&"publish_local"));
+            assert!(tools.contains(&"browser.open") && tools.contains(&"preview.publish"));
             assert!(tools.contains(&"image.generate"), "1874-kkrc: {tools:?}");
 
             // A disallowed URL must come back as a typed JSON-RPC error from the
@@ -6277,8 +6337,9 @@ mod tests {
                 // 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate.
                 // 2002-stjb: + studio.queue_workflow, studio.job_status.
                 // 2094-ay52 / 2095-kgdj: + queue.submit, queue.status, queue.cancel, queue.list, watch.wait.
-                if cfg!(feature = "vault") { 59 } else { 58 },
-                "1969-7qm7: + webstudio.* canonical names, tillandsias.index, 10 deprecated aliases; 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate; 1957-emar: + gpu.status, gpu.unload_model; 1966-47vt: + cloud.usage under vault"
+                // 3040-3hhg: + services.ensure, services.status, services.stop, services.logs.
+                if cfg!(feature = "vault") { 53 } else { 52 },
+                "1969-7qm7: + webstudio.* canonical names, tillandsias.index (the 10 deprecated aliases are not listed); 2055-grzz: + audio.transform, audio.detect_glitches; 2068-eeti: + audio.separate; 1957-emar: + gpu.status, gpu.unload_model; 1966-47vt: + cloud.usage under vault"
             );
 
             drop(writer);

@@ -1,0 +1,16 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+events:
+  - packet_id: windows-qwen4-coder-npu-helpers
+    event:
+      type: progress
+      ts: "2027-01-01T23:25:02Z"
+      host: macuahuitl
+      summary: |-
+        Operator decision, relayed 2027-01-01: the windows profile follows doris. Qwen4 is the only big
+        model and no small GPU chat model runs beside it. c92d72534 and 053b4ce6e are redone on current
+        trunk; the router's sub-agent arms now expect Qwen4 where the GPU 4B used to take over.
+        Not tried live: doris is offline. When it is back, check a Local Models turn while Qwen4 is busy,
+        an image turn on Qwen4, and a delegate conversation that outgrows the NPU 4B.
+        On hold until doris can test it: memo's opposite change (Qwen3.6 first, ctx 131072) on
+        salvage/memo/20261228-windows-ctx131072-qwen36. Undecided and not part of this: the gpu.status
+        text (2918-gnyp, e961cbb30). No branch deletion is approved.

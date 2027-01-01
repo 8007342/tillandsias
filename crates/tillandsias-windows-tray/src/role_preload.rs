@@ -152,13 +152,7 @@ pub fn preload_set(json: &str, profile: &str) -> Result<PreloadSet, String> {
         chat,
         chat_ctx_size,
         model_ctx,
-        llamacpp_args: p
-            .get("llamacpp_args")
-            .and_then(|m| m.as_object())
-            .into_iter()
-            .flatten()
-            .filter_map(|(k, v)| v.as_str().map(|a| (k.clone(), a.to_string())))
-            .collect(),
+        llamacpp_args: tillandsias_lemonade_relay::chat::profile_llamacpp_args(p),
     })
 }
 
@@ -223,6 +217,22 @@ pub fn chat_policy(
     policy.llamacpp_args = set.llamacpp_args;
     policy.profile = Some(profile.to_string());
     Ok(policy)
+}
+
+/// 2918-ciqi: the small chat models that may stand in for the big one during a
+/// GPU job, from the profile's `gpu_job_chat`. Empty (jobs run as before)
+/// unless `flag`, the host's TILLANDSIAS_GPU_JOB_CHAT, is exactly `1`.
+pub fn gpu_job_stand_ins(json: &str, profile: &str, flag: Option<&str>) -> Vec<String> {
+    if flag != Some("1") {
+        return Vec::new();
+    }
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v["profiles"][profile]["gpu_job_chat"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Every id Lemonade reports `downloaded: true`.

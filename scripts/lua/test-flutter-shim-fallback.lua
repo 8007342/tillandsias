@@ -1,5 +1,6 @@
--- @trace spec:local-web-preview, order:1874-pn3s, order:2394-4iwp
--- @env PATH
+#!/usr/bin/env -S tillandsias-plan script run
+-- @trace spec:local-web-preview, order:1874-pn3s, order:2394-4iwp, order:3117-gpux, spec:gpu-driver-guard
+-- @env PATH TILLANDSIAS_PLAN_BIN TILLANDSIAS_SCRIPT_RUNNER_BIN
 --
 -- test-flutter-shim-fallback.lua — when the host cannot run Flutter, the forge's
 -- `flutter` runs a cached SDK from the durable project cache, or refuses with a
@@ -19,10 +20,26 @@
 --               back to the cached SDK
 -- Red before 1874-pn3s: the shim was a Python client that exits a bare 69.
 --
+-- images/default/cli/blender-python has the same shape, and its cached copy
+-- has no graphics card, so it runs only for a caller that needs none:
+--   7 NO-CARD   dead lane, a cached venv: exit 72, gpu-required, nothing ran
+--   8 HOST-DOWN a live lane whose client says 69: the same refusal
+--   9 DECLINED  TILLANDSIAS_GPU=0, no lane at all: the venv runs
+--  10 NO-VENV   dead lane, no venv: refused:blender-python:lane-stale, 69
+--  11 READY     NEGATIVE CONTROL: the lane client's own code is the answer
+-- Red before 3117-gpux: 7 and 8 ran the venv and drew for minutes.
+--
 -- Usage: tillandsias-plan script run scripts/lua/test-flutter-shim-fallback.lua
 
 local SHIM = "images/default/cli/flutter"
-local SH = require("common.fixture").posix_shell()
+local BLENDER = "images/default/cli/blender-python"
+local FX = require("common.fixture")
+local SH = FX.posix_shell()
+-- 3066-38zu: lib-lane.sh judges the lane through the plan binary (2703-fjbp).
+-- Name it, or a host without tillandsias-plan on PATH reads every lane as
+-- unknown and arms 1, 4, 5 and 6 go red for a reason that is not the shim.
+local PLAN = FX.named_plan_binary() or FX.running_plan_binary()
+if PLAN == nil then verdict.emit("could-not-run:flutter-shim-fallback:no-plan-binary", 2) end
 if not fs.exists(SHIM) then
     verdict.emit("violation:flutter-shim-fallback:no-subject", 1, SHIM .. " does not exist")
 end
@@ -64,20 +81,25 @@ local live = fs.listen_unix(REL .. "/l.s")
 fs.mkdir(REL .. "/cache/flutter-sdk/bin")
 fs.mkdir(REL .. "/src/cache/flutter-sdk/bin")
 fs.mkdir(REL .. "/empty")
+fs.mkdir(REL .. "/cache/bpy/venv/bin")
+fs.write(REL .. "/cache/bpy/venv/bin/python", "#!/bin/sh\necho \"cached-venv $*\"\n")
 fs.write(REL .. "/cache/flutter-sdk/bin/flutter", "#!/bin/sh\necho \"cached-sdk $*\"\n")
 fs.write(REL .. "/src/cache/flutter-sdk/bin/flutter", "#!/bin/sh\necho \"src-sdk $*\"\n")
 fs.write(REL .. "/client-3", "#!/bin/sh\necho \"lane-client $*\"\nexit 3\n")
 fs.write(REL .. "/client-69", "#!/bin/sh\necho 'flutter (tillandsias): the image failed to build' >&2\nexit 69\n")
 proc.run({ argv = { "chmod", "+x", DIR .. "/cache/flutter-sdk/bin/flutter", DIR .. "/src/cache/flutter-sdk/bin/flutter",
-    DIR .. "/client-3", DIR .. "/client-69" }, timeout_ms = 10000 })
+    DIR .. "/cache/bpy/venv/bin/python", DIR .. "/client-3", DIR .. "/client-69" }, timeout_ms = 10000 })
 
-local function run(sock, cache, client)
+local function run(sock, cache, client, shim, gpu)
+    shim = shim or SHIM
     local envt = {
         PATH = env.get("PATH") or "/usr/bin:/bin",
         TILLANDSIAS_FLUTTER_LIB_DIR = ROOT .. "/images/default",
+        TILLANDSIAS_PLAN_BIN = PLAN,
         TILLANDSIAS_FLUTTER_LANE_CLIENT = client or (DIR .. "/client-3"),
         TILLANDSIAS_PROJECT_CACHE = cache,
         TILLANDSIAS_FLUTTER_SRC_DIR = DIR .. "/src",
+        TILLANDSIAS_GPU = gpu,
     }
     if sock then envt.TILLANDSIAS_CONTROL_SOCKET = sock end
     -- The shim is stock Lua (2394-4iwp): it is loaded here, with io.popen and
@@ -89,7 +111,7 @@ local function run(sock, cache, client)
         return proc.run({ argv = { SH, "-s" }, stdin = c .. "\n", env = envt, timeout_ms = 30000 })
     end
     local world = { string = string, table = table, ipairs = ipairs, tostring = tostring, type = type,
-        arg = { [0] = SHIM, "build", "web" },
+        arg = { [0] = shim, "build", "web" },
         io = { stdout = sink(so), stderr = sink(se), popen = function(c)
             local r = shell(c)
             local x = r.stdout or ""
@@ -101,7 +123,7 @@ local function run(sock, cache, client)
                 so[#so + 1] = r.stdout or ""; se[#se + 1] = r.stderr or ""
                 return r.code == 0 or nil, "exit", r.code
             end } }
-    local f, why = load((fs.read(SHIM):gsub("^#![^\n]*", "")), "=flutter", "t", world)
+    local f, why = load((fs.read(shim):gsub("^#![^\n]*", "")), "=flutter", "t", world)
     if not f then return "load", "", tostring(why) end
     local ok, got = pcall(f)
     if not ok and got ~= stop then se[#se + 1] = tostring(got) end
@@ -131,6 +153,27 @@ arm("5 READY a live lane runs the lane client and returns its code, not the cach
 c, o, e = run(DIR .. "/l.s", DIR .. "/cache", DIR .. "/client-69")
 arm("6 HOST-DOWN a live lane whose host cannot run flutter falls back to the cache",
     c == 0 and has(o, "cached-sdk build web") and has(e, "host-toolchain-unavailable"), "rc=" .. tostring(c) .. " " .. o .. " " .. e)
+
+c, o, e = run(DIR .. "/d.s", DIR .. "/cache", nil, BLENDER)
+arm("7 NO-CARD dead lane: a render is refused at once with 72, the cached venv does not run",
+    c == 72 and o == "" and has(e, "refused:blender-python:gpu-required") and has(e, "lane-stale") and has(e, "TILLANDSIAS_GPU=0"),
+    "rc=" .. tostring(c) .. " " .. o .. " " .. e)
+
+c, o, e = run(DIR .. "/l.s", DIR .. "/cache", DIR .. "/client-69", BLENDER)
+arm("8 HOST-DOWN a host that does not run the script gives the same refusal",
+    c == 72 and o == "" and has(e, "refused:blender-python:gpu-required"), "rc=" .. tostring(c) .. " " .. o .. " " .. e)
+
+c, o, e = run(nil, DIR .. "/cache", nil, BLENDER, "0")
+arm("9 DECLINED without a lane, a script that needs no card runs in the cached venv",
+    c == 0 and has(o, "cached-venv build web"), "rc=" .. tostring(c) .. " " .. o .. " " .. e)
+
+c, o, e = run(DIR .. "/d.s", DIR .. "/empty", nil, BLENDER)
+arm("10 NO-VENV dead lane, no venv: a typed refusal with a remedy, exit 69",
+    c == 69 and o == "" and has(e, "refused:blender-python:lane-stale remedy="), "rc=" .. tostring(c) .. " " .. e)
+
+c, o, e = run(DIR .. "/l.s", DIR .. "/cache", nil, BLENDER)
+arm("11 READY a live lane runs the lane client and returns its code",
+    c == 3 and has(o, "lane-client blender-python build web"), "rc=" .. tostring(c) .. " " .. o)
 
 live:close()
 proc.run({ argv = { "rm", "-rf", DIR }, timeout_ms = 30000 })

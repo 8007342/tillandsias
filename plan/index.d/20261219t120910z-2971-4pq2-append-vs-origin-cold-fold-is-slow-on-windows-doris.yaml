@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: append-vs-origin-cold-fold-is-slow-on-windows
+    order: 2971-4pq2
+    status: ready
+    kind: optimization
+    priority: p3
+    desired_release: v0.5
+    owner_host: doris
+    pickup_role: windows
+    capability_tags: [windows, plan, ledger, performance]
+    related: [2970-zb52, 964-tzmp]
+    title: "on Windows the append-vs-origin guard spends over a minute reading a fresh extraction of origin's fragments"
+    context: |
+      Measured on doris, 2026-12-19, 9,629 fragments, release build: the first field-get in a fresh extraction took 70 s of wall and
+      5.4 s of CPU; with every file already read and an empty cache, 3.8 s; with a warm cache, 0.7 s. Reading the files first with 16
+      threads took 36 s, so threads alone do not fix it. The whole guard takes 90 s per push that writes a long field. A debug build
+      on Linux takes 4.7 s cold. The wait is per newly written file; a virus scanner is the likely cause, not confirmed.
+    next_action: "fold origin's fragments from git objects, or otherwise without writing each one to disk first"
+    exit_criteria:
+      - "the guard answers checked:<n> on doris in under 20 s from a cold start, with the same verdicts"
+    verifiable_closure: "test-append-vs-origin-fold.lua passes, and a timed run on doris is recorded"
+    unscoreable: "fixture-scored"
+    notes: |
+      size: M
+      implementer_tier: opus
+    events:
+    - {type: filed, ts: "2026-12-19T12:09:10Z", host: doris, summary: "measured while fixing 2970-zb52"}

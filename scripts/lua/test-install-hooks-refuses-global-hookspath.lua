@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1442-wyf9, order:2212-2m8s, spec:forge-environment-discoverability
 --
 -- test-install-hooks-refuses-global-hookspath.lua — PORTED from
@@ -27,7 +28,7 @@
 -- (1442-wyf9)`, ok:install-hooks-refuses-global-hookspath:4 |
 -- `FAIL: <why>` then violation:install-hooks-refuses-global-hookspath:<branch>
 
-local root = text.trim(proc.run{ argv = { "pwd", "-P" } }.stdout or "")
+local root = require("common.fixture").repo_root()
 local relW = "target/plan-scratch/install-hooks-global-" .. tostring(time.now_ms())
 local W = root .. "/" .. relW
 local HOME = W .. "/home"

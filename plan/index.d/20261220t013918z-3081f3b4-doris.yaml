@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-wsl-bash-cheatsheet-stops-telling-agents-to-use-podman-machine
+    field: status
+    value: completed
+    ts: "2026-12-20T01:39:18Z"
+    host: doris
+
+events:
+  - packet_id: the-wsl-bash-cheatsheet-stops-telling-agents-to-use-podman-machine
+    event:
+      type: completed
+      ts: "2026-12-20T01:39:18Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 6cb885bb3
+  - packet_id: the-wsl-bash-cheatsheet-stops-telling-agents-to-use-podman-machine
+    event:
+      type: note
+      ts: "2026-12-20T01:39:18Z"
+      host: doris
+      summary: |-
+        #2647 landed: the one podman machine mention left in wsl-bash.md says it is not the Tillandsias path, and last_verified is refreshed. windows-setup.md and windows-networking.md still describe podman machine; outside this row

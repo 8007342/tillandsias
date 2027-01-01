@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: old-agent-session-folders-in-the-project-cache-are-cleaned-without-losing-work
+    field: next_action
+    value: 'Do not build yet: the operator has the question for lean''s existing files. MEASURED by macuahuitl-fedora 2026-12-31, read-only, on lean: 639 git checkouts, 54.8 GB of about 63 GB (nested ones may be counted twice). 465 of them, 28.9 GB, have a network remote, no unpushed commit, no stash and no changed or untracked file, so the rule recovers a bit under half. The largest checkout it would keep is 10.5 GB, a public repository showing 121485 changed files, cause not checked. That status count left out plain deletions. TWO ADDITIONS to the rule: "on a remote" was judged from local refs only, so confirm the remote still exists and holds the commits before deleting; and git status does not show ignored files, so they need a rule of their own (proposed: an ignored file outside a CACHEDIR.TAG directory keeps the checkout). Still to measure: the share under CACHEDIR.TAG.'
+    ts: "2026-12-31T14:32:55Z"
+    host: yoga
+    replaces_sha256: "5a60a0dd9864de95d03100e35be739cfa976acb971fc85e15a615094f15e905e"
+
+events:
+  - packet_id: old-agent-session-folders-in-the-project-cache-are-cleaned-without-losing-work
+    event:
+      type: progress
+      ts: "2026-12-31T14:32:55Z"
+      host: yoga
+      summary: |-
+        status 'Do not build yet: the operator has the question for lean's existing files. MEASURED by macuahuitl-fedora 2026-12-31, read-only, on lean: 639 git checkouts, 54.8 GB of about 63 GB (nested ones may be counted twice). 465 of them, 28.9 GB, have a network remote, no unpushed commit, no stash and no changed or untracked file, so the rule recovers a bit under half. The largest checkout it would keep is 10.5 GB, a public repository showing 121485 changed files, cause not checked. That status count left out plain deletions. TWO ADDITIONS to the rule: "on a remote" was judged from local refs only, so confirm the remote still exists and holds the commits before deleting; and git status does not show ignored files, so they need a rule of their own (proposed: an ignored file outside a CACHEDIR.TAG directory keeps the checkout). Still to measure: the share under CACHEDIR.TAG.' (not terminal) with evidence_refs: Measurement sent by macuahuitl-fedora 2026-12-31

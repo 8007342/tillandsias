@@ -22,11 +22,10 @@
 #
 # BASH 3.2 CLEAN — macOS ships 3.2 and some callers run there (761-g36m).
 #
-# NOT FOR SHIPPED DIAGNOSTICS. scripts/tray-diagnose.sh and
-# scripts/diagnose-macos-provision.sh deliberately keep their own inline copies:
-# they run on end-user machines where a sibling lib may not exist, and a shipped
-# diagnostic that fails to SOURCE a helper is worse than one that duplicates six
-# lines. Two justified copies beat a diagnostic that cannot start.
+# NOT FOR SHIPPED SCRIPTS. scripts/tray-diagnose.sh keeps its own inline copy,
+# and the release-asset installers source nothing: they run on end-user
+# machines where a sibling lib may not exist, and a shipped script that fails
+# to SOURCE a helper is worse than one that duplicates six lines.
 
 # resolve_tool <tool> [container]
 #

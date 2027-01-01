@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: yq-absent-on-a-windows-host-degrades-litmus-without-a-verdict-boundary
+    field: status
+    value: completed
+    ts: "2026-12-19T22:44:52Z"
+    host: doris
+
+events:
+  - packet_id: yq-absent-on-a-windows-host-degrades-litmus-without-a-verdict-boundary
+    event:
+      type: completed
+      ts: "2026-12-19T22:44:52Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: PR 2640; real litmus no-unprotected-plan-ledger-readers on Linux with and without yq, on the branch; its fixture passes on trunk 5acba9eb5
+  - packet_id: yq-absent-on-a-windows-host-degrades-litmus-without-a-verdict-boundary
+    event:
+      type: note
+      ts: "2026-12-19T22:44:52Z"
+      host: doris
+      summary: |-
+        the degradation is in the per-test result, and the control with yq present reports none

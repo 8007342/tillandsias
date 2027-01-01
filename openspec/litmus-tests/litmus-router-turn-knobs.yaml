@@ -1,4 +1,5 @@
 # @trace spec:inference-policy-router
+# @trace order:2930-frvk
 # @trace order:2891-v9mr
 #
 # Operator question 2026-12-16 (coordinator-assigned): per-class turn knobs in
@@ -22,12 +23,12 @@ critical_path:
   - step: "defaults byte-identical, knobs applied per class, budget per request, seq-limit fit, decision-event fields and OTel map"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-router-turn-knobs.lua 2>&1"
     timeout_ms: 300000
-    expected_behavior: "ok:router-turn-knobs:12 arms"
+    expected_behavior: "ok:router-turn-knobs:13 arms"
 
 observability:
   traces:
     - "@trace spec:inference-policy-router"
-  expected_log: "arms DEFAULTS, CONTROL, CLIENT, BUDGET, SEQFIT, EVENT, OTEL, CUDA, NOBUDGET, LADDER, LANE, FLAGS"
+  expected_log: "arms DEFAULTS, CONTROL, CLIENT, BUDGET, SEQFIT, EVENT, OTEL, CUDA, NOBUDGET, LADDER, LANE, FLAGS, SHAPE"
   log_fields:
     spec: "inference-policy-router"
     test: "router-turn-knobs"

@@ -1,0 +1,50 @@
+=== 4B-MTP ngl99 ctx131072
+##### Qwen3.5-4B-MTP-GGUF
+mem idle gpu=106 MiB ram_avail=11812MB swap_used=881MB
+{"checkpoint":"unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf","model_name":"Qwen3.5-4B-MTP-GGUF","recipe":"llamacpp","status":"success"}
+
+load_s=3
+2026-12-17 23:06:30.036 [Info] (Server) Ensuring model loaded: Qwen3.5-4B-MTP-GGUF ctx_size=131072, llamacpp_args=-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 -ngl 99 --no-mmproj-offload
+2026-12-17 23:06:30.037 [Info] (LlamaCpp) Loading model: Qwen3.5-4B-MTP-GGUF
+--ctx-size 131072 --port 8001 --jinja --metrics --mmproj /home/ollama/.ollama/models/.lemonade/hf/hub/models--unsloth--Qwen3.5-4B-MTP-GGUF/snapshots/86835bf9949e4d14d6860f7910b1340ad4f271a9/mmproj-F16.gguf --no-mmproj-offload --parallel 1 -b 2048 -ctk q8_0 -ctv q8_0 -fa on -ngl 99 -ub 512 --spec-type draft-mtp 
+mem loaded gpu=6756 MiB ram_avail=10299MB swap_used=879MB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=edit result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=3956 prefill_ms=62 decode_tps=174.3 n_ctx=131072 rss=2119MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=test result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=1235 prefill_ms=62 decode_tps=177.3 n_ctx=131072 rss=2119MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=diff result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=1377 scoring=keyword prefill_ms=61 decode_tps=175.6 n_ctx=131072 rss=2119MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=toolcall result=pass pass=3/3 capped=0 max_tokens=4096 thinking=on think_tokens=32 prefill_ms=62 decode_tps=195.1 n_ctx=131072 rss=2119MiB
+row: host=lenovinha engine=llama.cpp cuda b12973 model=Qwen3.5-4B-MTP-GGUF task=grounded result=capped pass=0/3 capped=3 max_tokens=4096 thinking=on think_tokens=4096 prefill_ms=62 decode_tps=196.1 n_ctx=131072 rss=2119MiB
+ok:bench-small-models:Qwen3.5-4B-MTP-GGUF:4/4:capped=1
+{"model": "Qwen3.5-4B-MTP-GGUF", "short_prompt_tokens": 1987, "ttft_ms_p50": 635, "ttft_ms_p90": 642, "decode_tps_median": 164.4}
+{"model": "Qwen3.5-4B-MTP-GGUF", "long_prompt_tokens": 20825, "ttft_ms": 7213, "prefill_tps": 2887, "decode_tps": 131.6}
+{"model": "Qwen3.5-4B-MTP-GGUF", "long_prompt_tokens": 20755, "ttft_ms": 7200, "prefill_tps": 2883, "decode_tps": 125.5}
+mem after gpu=6792 MiB ram_avail=6330MB swap_used=879MB
+111.97 W, 1905 MHz, 79.44, 96 %
+VmRSS:6174MB RssAnon:5086MB RssFile:683MB VmSwap:0MB 
+{"message":"All models unloaded successfully","status":"success"}=== 4B-MTP ngl99 ctx262144
+##### Qwen3.5-4B-MTP-GGUF
+mem idle gpu=106 MiB ram_avail=11811MB swap_used=878MB
+{"error":{"code":"model_load_error","message":"Failed to load model 'Qwen3.5-4B-MTP-GGUF': llama-server failed to start","param":"model","requested_model":"Qwen3.5-4B-MTP-GGUF","type":"model_load_error"}}
+
+load_s=4
+2026-12-17 23:10:11.485 [Info] (Server) Ensuring model loaded: Qwen3.5-4B-MTP-GGUF ctx_size=262144, llamacpp_args=-b 2048 -ub 512 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 -ngl 99 --no-mmproj-offload
+2026-12-17 23:10:11.486 [Info] (LlamaCpp) Loading model: Qwen3.5-4B-MTP-GGUF
+2026-12-17 23:10:13.554 [Info] (LlamaCpp) Loading model: Qwen3.5-4B-MTP-GGUF
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import sys,json; print(json.load(sys.stdin)["all_models_loaded"][0]["backend_url"].rsplit("/v1",1)[0])
+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+IndexError: list index out of range
+LOAD FAILED
+{"message":"All models unloaded successfully","status":"success"}=== 9B ngl99 ctx131072
+##### Qwen3.5-9B-GGUF
+mem idle gpu=106 MiB ram_avail=11782MB swap_used=878MB
+{"error":{"code":"model_load_error","message":"Failed to load model 'Qwen3.5-9B-GGUF': llama-server failed to start","param":"model","requested_model":"Qwen3.5-9B-GGUF","type":"model_load_error"}}
+
+load_s=7
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import sys,json; print(json.load(sys.stdin)["all_models_loaded"][0]["backend_url"].rsplit("/v1",1)[0])
+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+IndexError: list index out of range
+LOAD FAILED
+{"message":"All models unloaded successfully","status":"success"}

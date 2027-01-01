@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: scratch-inside-checkout-rule
+    field: status
+    value: completed
+    ts: "2026-12-19T21:54:17Z"
+    host: memo
+
+events:
+  - packet_id: scratch-inside-checkout-rule
+    event:
+      type: completed
+      ts: "2026-12-19T21:54:17Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2634 merged: methodology/distributed-work.yaml scratch_inside_checkout (target/scratch/<order>, worktrees there too, tree-walking gates exclude target/; operator ruling 2026-12-19); all tree-copying gates verified to exclude target/; join-the-fleet step 12 notes outside worktrees (report-only); litmus join-the-fleet-idempotent 19 arms; skill line operator-approved in memo's session

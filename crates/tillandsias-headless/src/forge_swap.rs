@@ -63,14 +63,15 @@ fn lease_dir() -> PathBuf {
 
 /// Held for the life of one attached launch; dropping it stops the swap.
 pub(crate) struct SwapLease {
+    program: PathBuf,
     unit: String,
     lease_path: PathBuf,
     _lock: std::fs::File,
     debug: bool,
 }
 
-fn systemctl(verb: &str, unit: &str) -> Result<(), String> {
-    let out = std::process::Command::new("systemctl")
+fn systemctl(program: &Path, verb: &str, unit: &str) -> Result<(), String> {
+    let out = std::process::Command::new(program)
         .args(["--no-ask-password", verb, unit])
         .output()
         .map_err(|e| format!("systemctl {verb}: {e}"))?;
@@ -83,7 +84,19 @@ fn systemctl(verb: &str, unit: &str) -> Result<(), String> {
 
 /// Take the lease and start this launch's swap instance, or say why not.
 pub(crate) fn acquire(container_name: &str, debug: bool) -> Option<SwapLease> {
-    if !Path::new(TEMPLATE).exists() {
+    let (template, program) = (Path::new(TEMPLATE), Path::new("systemctl"));
+    acquire_from(template, program, &lease_dir(), container_name, debug)
+}
+
+/// `acquire` with the host's template, systemctl and lease directory passed in.
+fn acquire_from(
+    template: &Path,
+    program: &Path,
+    dir: &Path,
+    container_name: &str,
+    debug: bool,
+) -> Option<SwapLease> {
+    if !template.exists() {
         eprintln!(
             "[tillandsias] swap: per-launch swap not installed — the forge runs without a \
              disk swapfile. One-time, to enable it: {INSTALL_CMD} (1376-8zdz)"
@@ -92,8 +105,7 @@ pub(crate) fn acquire(container_name: &str, debug: bool) -> Option<SwapLease> {
     }
     let id = instance_id(container_name, std::process::id());
     let unit = format!("tillandsias-swap@{id}.service");
-    let dir = lease_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
         eprintln!(
             "[tillandsias] swap: skipped — cannot create {}: {e}",
             dir.display()
@@ -124,7 +136,7 @@ pub(crate) fn acquire(container_name: &str, debug: bool) -> Option<SwapLease> {
         );
         return None;
     }
-    if let Err(e) = systemctl("start", &unit) {
+    if let Err(e) = systemctl(program, "start", &unit) {
         let _ = std::fs::remove_file(&lease_path);
         eprintln!(
             "[tillandsias] swap: skipped — `systemctl start {unit}` refused: {e}. The forge runs \
@@ -135,6 +147,7 @@ pub(crate) fn acquire(container_name: &str, debug: bool) -> Option<SwapLease> {
     }
     eprintln!("[tillandsias] swap: {unit} started (removed when this forge exits)");
     Some(SwapLease {
+        program: program.to_path_buf(),
         unit,
         lease_path,
         _lock: lock,
@@ -146,7 +159,7 @@ impl Drop for SwapLease {
     fn drop(&mut self) {
         // Stop BEFORE releasing the lease: the gc must never see a free lease
         // for an instance this process is still tearing down.
-        match systemctl("stop", &self.unit) {
+        match systemctl(&self.program, "stop", &self.unit) {
             Ok(()) => {
                 if self.debug {
                     eprintln!("[tillandsias] swap: {} stopped", self.unit);
@@ -164,7 +177,7 @@ impl Drop for SwapLease {
 
 #[cfg(test)]
 mod tests {
-    use super::instance_id;
+    use super::{acquire_from, instance_id};
 
     fn valid(id: &str) -> bool {
         (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -192,5 +205,26 @@ mod tests {
             "tillandsias-yoga-forge-42"
         );
         assert_ne!(instance_id("same", 1), instance_id("same", 2));
+    }
+
+    /// 3118-2rmb: the helper refuses when it cannot check the total swap cap, so
+    /// `systemctl start` fails. The launch must go on without swap and leave no
+    /// lease behind. The control proves the stub is what decides.
+    #[test]
+    fn a_refused_swap_start_lets_the_forge_start_without_swap() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let template = tmp.path().join("template");
+        std::fs::write(&template, "").unwrap();
+        for (exit, held) in [(1, false), (0, true)] {
+            let program = tmp.path().join(format!("systemctl-{exit}"));
+            std::fs::write(&program, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let dir = tmp.path().join(format!("lease-{exit}"));
+            let lease = acquire_from(&template, &program, &dir, "forge", false);
+            assert_eq!(lease.is_some(), held, "systemctl exit {exit}");
+            let left = std::fs::read_dir(&dir).unwrap().count();
+            assert_eq!(left, usize::from(held), "leases, systemctl exit {exit}");
+        }
     }
 }

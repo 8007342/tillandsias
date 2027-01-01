@@ -102,12 +102,57 @@ pub(crate) const JOB_ENV: &[(&str, &str)] = &[
     ),
 ];
 
+/// How many stderr lines a failed job keeps, and the most bytes read to find
+/// them: a job that floods stderr costs at most this much memory.
+pub(crate) const STDERR_TAIL_LINES: usize = 40;
+pub(crate) const STDERR_KEEP_BYTES: usize = 16 * 1024;
+
+/// The last `n` lines of `text`.
+pub(crate) fn tail_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Read `r` to its end, keeping only its last `keep` bytes.
+pub(crate) fn read_tail(mut r: impl std::io::Read, keep: usize) -> String {
+    let mut kept: std::collections::VecDeque<u8> = std::collections::VecDeque::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = r.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        kept.extend(&buf[..n]);
+        let over = kept.len().saturating_sub(keep);
+        kept.drain(..over);
+    }
+    String::from_utf8_lossy(kept.make_contiguous()).into_owned()
+}
+
 /// The `podman` arguments that start a job's argv in its lane's forge.
-pub(crate) fn exec_args(checkout: &str, forge_id: &str, argv: &[String]) -> Vec<String> {
+pub(crate) fn exec_args(
+    checkout: &str,
+    forge_id: &str,
+    class: &str,
+    ceiling_bytes: u64,
+    argv: &[String],
+) -> Vec<String> {
     let mut args: Vec<String> = vec!["exec".into(), "-w".into(), checkout.into()];
     for (name, value) in JOB_ENV {
         args.push("-e".into());
         args.push(format!("{name}={value}"));
+    }
+    // 3023-hik5: the job's class, so a toolchain call the job makes (the lean
+    // front) can ask the host for the memory a heavy job needs.
+    args.push("-e".into());
+    args.push(format!("TILLANDSIAS_JOB_CLASS={class}"));
+    // 3030-wjgj: the class's declared ceiling, so a lean call the job makes
+    // gets a container that holds it instead of a slot in the shared pool.
+    if ceiling_bytes > 0 {
+        args.push("-e".into());
+        args.push(format!(
+            "TILLANDSIAS_JOB_CEILING_MIB={}",
+            ceiling_bytes / (1024 * 1024)
+        ));
     }
     args.push(forge_id.into());
     args.extend(argv.iter().cloned());
@@ -349,6 +394,12 @@ pub(crate) struct Job {
     pub events: u64,
     pub last_event: Option<Value>,
     pub launches: u32,
+    /// The last lines of a failed run's stderr (3053-y59n). Memory only: it
+    /// is never written to disk and goes with the queue.
+    pub stderr_tail: Option<String>,
+    /// 3082-ysgb: `[need, available, reserved, floor]` in bytes while held for
+    /// memory, so queue.status can say why.
+    pub memory_figures: Option<[u64; 4]>,
 }
 
 /// The closed set of refusal reasons.
@@ -580,6 +631,8 @@ impl JobQueue {
                 events: 0,
                 last_event: None,
                 launches: 0,
+                stderr_tail: None,
+                memory_figures: None,
             },
         );
         if !self.lanes.iter().any(|l| l == lane) {
@@ -614,14 +667,40 @@ impl JobQueue {
         if job.not_before > now {
             return Some(Hold::Backoff);
         }
-        let running_in_class = self
+        if self.class_is_full(job) {
+            return Some(Hold::ClassLimit);
+        }
+        let [need, available, _, floor] = self.memory_figures(job, now, snap);
+        if available < need + floor {
+            return Some(Hold::Memory);
+        }
+        None
+    }
+
+    fn class_is_full(&self, job: &Job) -> bool {
+        let running = self
             .jobs
             .values()
             .filter(|j| j.state == State::Running && j.class == job.class)
             .count() as u64;
-        if running_in_class >= self.limits[job.class].running_limit {
-            return Some(Hold::ClassLimit);
-        }
+        running >= self.limits[job.class].running_limit
+    }
+
+    /// The job `lane` offers now: its first whose class has a free place, or its
+    /// head when none has. Passing a full class cannot starve it: only a job of
+    /// that class can take the place it waits for, and those keep their order.
+    fn lane_candidate(&self, lane: &str) -> Option<String> {
+        let q = self.waiting.get(lane)?;
+        q.iter()
+            .find(|id| !self.class_is_full(&self.jobs[*id]))
+            .or_else(|| q.front())
+            .cloned()
+    }
+
+    /// `[need, available, reserved, floor]` in bytes for `job` now (3082-ysgb):
+    /// its reserve, MemAvailable less the reserves of recently admitted jobs,
+    /// those reserves, and the host's floor.
+    fn memory_figures(&self, job: &Job, now: u64, snap: Snapshot) -> [u64; 4] {
         let recent: u64 = self
             .jobs
             .values()
@@ -633,11 +712,21 @@ impl JobQueue {
             })
             .map(|j| self.reserve(j))
             .sum();
-        let available = snap.mem_available.saturating_sub(recent);
-        if available < self.reserve(job) + floor(&self.policy, self.host) {
-            return Some(Hold::Memory);
-        }
-        None
+        [
+            self.reserve(job),
+            snap.mem_available.saturating_sub(recent),
+            recent,
+            floor(&self.policy, self.host),
+        ]
+    }
+
+    /// Record `hold` on `id`, with the memory figures when it is a memory hold.
+    fn set_hold(&mut self, id: &str, hold: Hold, now: u64, snap: Snapshot) {
+        let figures =
+            (hold == Hold::Memory).then(|| self.memory_figures(&self.jobs[id], now, snap));
+        let j = self.jobs.get_mut(id).unwrap();
+        j.hold = Some(hold);
+        j.memory_figures = figures;
     }
 
     fn admit(&mut self, id: &str, now: u64) {
@@ -649,6 +738,7 @@ impl JobQueue {
         job.state = State::Running;
         job.admitted_at = Some(now);
         job.hold = None;
+        job.memory_figures = None;
         job.skips = 0;
         job.launches += 1;
         let event = json!({"event": "admitted", "ticket": id});
@@ -661,12 +751,14 @@ impl JobQueue {
         outbox.entry(job.lane.clone()).or_default().push(event);
     }
 
-    /// The oldest head job that has been skipped too often.
+    /// The oldest job some lane offers that has been skipped too often. A job
+    /// whose class is full reserves nothing: no other class can take its place.
     fn reserved_head(&self) -> Option<String> {
         self.waiting
-            .values()
-            .filter_map(|q| q.front())
-            .map(|id| &self.jobs[id])
+            .keys()
+            .filter_map(|lane| self.lane_candidate(lane))
+            .map(|id| &self.jobs[&id])
+            .filter(|j| !self.class_is_full(j))
             .filter(|j| j.skips >= self.policy.reserved_after_skips)
             .min_by_key(|j| j.seq)
             .map(|j| j.id.clone())
@@ -685,7 +777,7 @@ impl JobQueue {
             let mut skipped: Vec<String> = Vec::new();
             for k in 0..n {
                 let lane = self.lanes[(start + k) % n].clone();
-                let Some(head) = self.waiting.get(&lane).and_then(|q| q.front()).cloned() else {
+                let Some(head) = self.lane_candidate(&lane) else {
                     continue;
                 };
                 if let Some(r) = self.reserved_head()
@@ -702,8 +794,8 @@ impl JobQueue {
                         admitted_this_round = true;
                     }
                     Some(hold) => {
-                        self.jobs.get_mut(&head).unwrap().hold = Some(hold);
-                        if matches!(hold, Hold::Memory | Hold::ClassLimit) {
+                        self.set_hold(&head, hold, now, snap);
+                        if hold == Hold::Memory {
                             skipped.push(head);
                         }
                     }
@@ -741,7 +833,7 @@ impl JobQueue {
                     admitted.push(head);
                 }
                 Some(hold) => {
-                    self.jobs.get_mut(&head).unwrap().hold = Some(hold);
+                    self.set_hold(&head, hold, now, snap);
                     break;
                 }
             }
@@ -750,19 +842,33 @@ impl JobQueue {
         admitted
     }
 
-    /// A queued job that is not its lane's head waits for its turn.
+    /// A queued job its lane does not offer now waits for a place in its class,
+    /// or for its turn.
     fn mark_turns(&mut self) {
-        for q in self.waiting.values() {
-            for id in q.iter().skip(1) {
-                if let Some(j) = self.jobs.get_mut(id) {
-                    j.hold = Some(Hold::Turn);
-                }
+        let mut holds = Vec::new();
+        for (lane, q) in &self.waiting {
+            let offered = self.lane_candidate(lane);
+            for id in q.iter().filter(|id| Some(*id) != offered.as_ref()) {
+                let hold = if self.class_is_full(&self.jobs[id]) {
+                    Hold::ClassLimit
+                } else {
+                    Hold::Turn
+                };
+                holds.push((id.clone(), hold));
             }
+        }
+        for (id, hold) in holds {
+            self.jobs.get_mut(&id).unwrap().hold = Some(hold);
         }
     }
 
     /// A running job exited. The caller then delivers [`Self::on_event`].
     pub(crate) fn on_exit(&mut self, id: &str, exit_code: i32) {
+        self.on_exit_with(id, exit_code, String::new());
+    }
+
+    /// A job's exit, with its captured stderr; kept only when it failed.
+    pub(crate) fn on_exit_with(&mut self, id: &str, exit_code: i32, stderr: String) {
         let Some(job) = self.jobs.get_mut(id) else {
             return;
         };
@@ -770,8 +876,10 @@ impl JobQueue {
             return;
         }
         job.state = if exit_code == 0 {
+            job.stderr_tail = None;
             State::Done { exit_code }
         } else {
+            job.stderr_tail = Some(tail_lines(&stderr, STDERR_TAIL_LINES));
             State::Failed {
                 reason: format!("exit-code-{exit_code}"),
             }
@@ -942,12 +1050,23 @@ impl JobQueue {
                         v["retry_after_seconds"] = json!(self.policy.calm_after_seconds)
                     }
                     Hold::Backoff => v["retry_after_seconds"] = json!(job.not_before),
+                    Hold::Memory => {
+                        if let Some([need, avail, reserved, fl]) = job.memory_figures {
+                            v["memory"] = json!({
+                                "need_gib": gib(need), "available_gib": gib(avail),
+                                "reserved_gib": gib(reserved), "floor_gib": gib(fl),
+                            });
+                        }
+                    }
                     _ => {}
                 }
             }
             State::Done { exit_code } => v["exit_code"] = json!(exit_code),
             State::Failed { reason } | State::Escalated { reason } => v["reason"] = json!(reason),
             _ => {}
+        }
+        if let (State::Failed { .. }, Some(t)) = (&job.state, &job.stderr_tail) {
+            v["stderr_tail"] = json!(t);
         }
         if let Some(e) = &job.last_event {
             v["last_event"] = e.clone();
@@ -1100,7 +1219,7 @@ pub(crate) fn tool_descriptors(policy: &Policy, host: HostFigures) -> Vec<Value>
         }),
         json!({
             "name": STATUS,
-            "description": "One ticket's state: queued (with its position, the one rule holding it: pressure, memory, class-limit, turn, reserved-behind or backoff, and this computer's class_limits), running, done, failed, cancelled or escalated. Answers for only this lane's tickets: another lane's id answers as unknown, and of other lanes you learn only a position count. Starts nothing.",
+            "description": "One ticket's state: queued (with its position, the one rule holding it: pressure, memory, class-limit, turn, reserved-behind or backoff, and this computer's class_limits), running, done, failed (with stderr_tail: the last 40 lines its command wrote to stderr, held in memory only), cancelled or escalated. Answers for only this lane's tickets: another lane's id answers as unknown, and of other lanes you learn only a position count. Starts nothing.",
             "inputSchema": ticket_schema,
         }),
         json!({
@@ -1227,10 +1346,7 @@ pub(crate) mod live {
                 l.changed.notify_all();
                 Ok(reply)
             }
-            STATUS => {
-                let q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
-                q.status(&lane, ticket).map_err(|r| r.to_json())
-            }
+            STATUS => status_in(l, &snapshot, &lane, ticket),
             LIST => Ok(l
                 .queue
                 .lock()
@@ -1244,15 +1360,52 @@ pub(crate) mod live {
                 l.changed.notify_all();
                 Ok(out)
             }
-            WAIT => wait(&lane, ticket, args),
+            WAIT => wait_in(l, &snapshot, RECHECK, &lane, ticket, args),
             _ => Err(
                 json!({"refused": true, "reason": "unknown-ticket", "message": "unknown queue tool"}),
             ),
         }
     }
 
-    fn wait(lane: &str, ticket: &str, args: &Value) -> Result<Value, Value> {
-        let l = live();
+    /// 3083-duyt: evaluate the queue again with a fresh snapshot, so memory
+    /// that frees between events still admits a held ticket. Returns whether
+    /// anything was admitted (the caller then wakes the waiters).
+    fn recheck(q: &mut JobQueue, snap: &dyn Fn() -> Snapshot) -> bool {
+        let admitted = q.on_event(now(), snap());
+        let any = !admitted.is_empty();
+        start(q, admitted);
+        any
+    }
+
+    /// How long watch.wait sleeps between re-checks when no event comes.
+    /// Only a caller that is already waiting re-checks: no background timer.
+    /// NEW in 3083-duyt (trunk slept until an event or the deadline), so it is
+    /// minutes-scale under the operator's ruling on polling cadences.
+    const RECHECK: Duration = Duration::from_secs(300);
+
+    /// `queue.status`, after a re-check (3083-duyt).
+    fn status_in(
+        l: &Live,
+        snap: &dyn Fn() -> Snapshot,
+        lane: &str,
+        ticket: &str,
+    ) -> Result<Value, Value> {
+        let mut q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
+        q.own(lane, ticket).map_err(|r| r.to_json())?;
+        if recheck(&mut q, snap) {
+            l.changed.notify_all();
+        }
+        q.status(lane, ticket).map_err(|r| r.to_json())
+    }
+
+    fn wait_in(
+        l: &Live,
+        snap: &dyn Fn() -> Snapshot,
+        slice: Duration,
+        lane: &str,
+        ticket: &str,
+        args: &Value,
+    ) -> Result<Value, Value> {
         let q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
         let max = q.policy.wait_max_minutes;
         let minutes = args["timeout_minutes"].as_u64().unwrap_or(max);
@@ -1285,9 +1438,13 @@ pub(crate) mod live {
             }
             q = l
                 .changed
-                .wait_timeout(q, left)
+                .wait_timeout(q, left.min(slice))
                 .map(|(g, _)| g)
                 .unwrap_or_else(|p| p.into_inner().0);
+            // 3083-duyt: no event may ever come for a ticket held on memory.
+            if recheck(&mut q, snap) {
+                l.changed.notify_all();
+            }
         }
     }
 
@@ -1302,13 +1459,20 @@ pub(crate) mod live {
                 let _ = job;
             }
             #[cfg(not(test))]
-            spawn_in_forge(job);
+            {
+                let (class, ceiling) = q
+                    .limits
+                    .get(job.class)
+                    .map(|c| (c.name.clone(), c.ceiling))
+                    .unwrap_or_default();
+                spawn_in_forge(job, class, ceiling);
+            }
         }
     }
 
     /// The argv, as given, in the lane's forge checkout. No shell.
     #[cfg(not(test))]
-    fn spawn_in_forge(job: Job) {
+    fn spawn_in_forge(job: Job, class: String, ceiling: u64) {
         std::thread::spawn(move || {
             let (project, instance) = job.lane.split_once('/').unwrap_or((&job.lane, "default"));
             let outcome = crate::local_web_preview::resolve_live_source(project, instance)
@@ -1317,29 +1481,128 @@ pub(crate) mod live {
                     cmd.args(exec_args(
                         &crate::studio::checkout_dir(project),
                         &lane.forge_id,
+                        &class,
+                        ceiling,
                         &job.argv,
                     ))
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
+                    .stderr(std::process::Stdio::piped());
                     let mut child = cmd
                         .spawn_caller_owned_lifetime()
                         .map_err(|e| format!("podman exec: {e}"))?;
+                    // stdout is discarded, so reading stderr to its end and
+                    // then waiting cannot deadlock (3053-y59n).
+                    let stderr = child
+                        .stderr
+                        .take()
+                        .map(|e| read_tail(e, STDERR_KEEP_BYTES))
+                        .unwrap_or_default();
                     child
                         .wait()
-                        .map(|s| s.code().unwrap_or(-1))
+                        .map(|s| (s.code().unwrap_or(-1), stderr))
                         .map_err(|e| format!("waiting for the job: {e}"))
                 });
             let l = live();
             let mut q = l.queue.lock().unwrap_or_else(|p| p.into_inner());
             match outcome {
-                Ok(code) => q.on_exit(&job.id, code),
+                Ok((code, stderr)) => q.on_exit_with(&job.id, code, stderr),
                 Err(e) => q.on_start_failed(&job.id, "forge-not-running", &e),
             }
             let admitted = q.on_event(now(), snapshot());
             start(&mut q, admitted);
             l.changed.notify_all();
         });
+    }
+
+    /// 3083-duyt: a ticket held on memory starts once memory frees, with no
+    /// new event: queue.status and watch.wait evaluate the queue again.
+    /// Before, it stayed held until some other job was submitted or ended.
+    #[cfg(test)]
+    mod rechecks {
+        use super::*;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        fn private_live() -> Live {
+            Live {
+                queue: Mutex::new(JobQueue::new(Policy::shipped(), host())),
+                changed: Condvar::new(),
+                epoch: Instant::now(),
+            }
+        }
+
+        fn held(l: &Live, free: &AtomicU64) -> String {
+            let mut q = l.queue.lock().unwrap();
+            let id = q
+                .submit("p/default", &json!({"name": "proof", "command": ["lake", "build"], "class": "heavy", "idempotent": true}))
+                .unwrap();
+            q.on_event(
+                0,
+                Snapshot {
+                    mem_available: free.load(Ordering::SeqCst),
+                    swap_free: 0,
+                    pressure: Pressure::Calm,
+                },
+            );
+            assert_eq!(q.status("p/default", &id).unwrap()["holding"], "memory");
+            id
+        }
+
+        #[test]
+        fn status_admits_a_held_ticket_once_memory_frees() {
+            let l = private_live();
+            let free = AtomicU64::new(GIB);
+            let id = held(&l, &free);
+            let snap = || Snapshot {
+                mem_available: free.load(Ordering::SeqCst),
+                swap_free: 0,
+                pressure: Pressure::Calm,
+            };
+            assert_eq!(
+                status_in(&l, &snap, "p/default", &id).unwrap()["state"],
+                "queued"
+            );
+            free.store(64 * GIB, Ordering::SeqCst);
+            assert_eq!(
+                status_in(&l, &snap, "p/default", &id).unwrap()["state"],
+                "running"
+            );
+        }
+
+        #[test]
+        fn a_waiter_sees_its_held_ticket_start_without_any_event() {
+            let l = Arc::new(private_live());
+            let free = Arc::new(AtomicU64::new(GIB));
+            let id = held(&l, &free);
+            let f2 = free.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                f2.store(64 * GIB, Ordering::SeqCst);
+            });
+            let snap = || Snapshot {
+                mem_available: free.load(Ordering::SeqCst),
+                swap_free: 0,
+                pressure: Pressure::Calm,
+            };
+            let t = Instant::now();
+            let r = wait_in(
+                &l,
+                &snap,
+                Duration::from_millis(50),
+                "p/default",
+                &id,
+                &json!({"timeout_minutes": 1}),
+            )
+            .unwrap();
+            assert_eq!(r["state"], "running", "{r}");
+            assert_eq!(r["bound_reached"], false, "{r}");
+            assert!(
+                t.elapsed() < Duration::from_secs(10),
+                "within a few re-checks: {:?}",
+                t.elapsed()
+            );
+        }
     }
 }
 
@@ -1381,7 +1644,15 @@ mod tests {
     #[test]
     fn a_job_starts_with_the_forge_environment() {
         let argv: Vec<String> = ["cargo", "test", "-e", "X=1"].map(String::from).to_vec();
-        let args = exec_args("/home/forge/src/p", "forge-id", &argv);
+        let args = exec_args("/home/forge/src/p", "forge-id", "heavy", 18 << 30, &argv);
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-e", "TILLANDSIAS_JOB_CLASS=heavy"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-e", "TILLANDSIAS_JOB_CEILING_MIB=18432"])
+        );
         assert_eq!(args[..3], ["exec", "-w", "/home/forge/src/p"]);
         let at = args.iter().position(|a| a == "forge-id").unwrap();
         assert_eq!(args[at + 1..], argv[..]);
@@ -1473,6 +1744,40 @@ mod tests {
             },
         );
         assert_ne!(d, d64, "another host reads other figures");
+    }
+
+    /// 3053-y59n: a failed job's status carries the tail of its stderr; a
+    /// job that succeeded carries none. macuahuitl 2026-12-22: two build
+    /// jobs ended exit 1 and left no output anywhere.
+    #[test]
+    fn a_failed_jobs_status_carries_its_stderr_tail() {
+        let mut q = queue();
+        let s = snap(ROOM_FOR_ONE_BUILD);
+        let bad = q.submit("a", &job("bad", "build", true)).unwrap();
+        q.on_event(0, s);
+        let noisy: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+        q.on_exit_with(
+            &bad,
+            1,
+            format!("{noisy}error[E0425]: cannot find value `x`\n"),
+        );
+        let v = q.status("a", &bad).unwrap();
+        assert_eq!(v["state"], "failed", "{v}");
+        let tail = v["stderr_tail"].as_str().expect("a stderr tail");
+        assert!(
+            tail.ends_with("error[E0425]: cannot find value `x`"),
+            "{tail}"
+        );
+        assert_eq!(tail.lines().count(), STDERR_TAIL_LINES);
+        let good = q.submit("a", &job("good", "build", true)).unwrap();
+        q.on_event(5, s);
+        q.on_exit_with(&good, 0, "warning: unused\n".into());
+        assert!(q.status("a", &good).unwrap().get("stderr_tail").is_none());
+        // The reader keeps only the last bytes of a flood.
+        let flood = "x".repeat(STDERR_KEEP_BYTES * 3) + "\nlast";
+        let kept = read_tail(flood.as_bytes(), STDERR_KEEP_BYTES);
+        assert_eq!(kept.len(), STDERR_KEEP_BYTES);
+        assert!(kept.ends_with("\nlast"));
     }
 
     /// 2094-ay52 arm 1.
@@ -1573,6 +1878,55 @@ mod tests {
         }
         let next = q.on_event(500, snap(13.0));
         assert_eq!(next.first(), Some(&heavy), "{next:?}");
+    }
+
+    /// 3118-mrnm, measured in visual-chess: a second heavy job held eight others
+    /// of its lane although their classes had free places.
+    #[test]
+    fn a_job_whose_class_is_full_lets_the_other_classes_pass() {
+        let mut q = queue();
+        let s = snap(64.0);
+        let first = q.submit("a", &job("heavy1", "heavy", true)).unwrap();
+        q.on_event(0, s);
+        let second = q.submit("a", &job("heavy2", "heavy", true)).unwrap();
+        let third = q.submit("a", &job("heavy3", "heavy", true)).unwrap();
+        // More than reserved_after_skips: a full class never becomes `reserved`.
+        for i in 0..5 {
+            q.submit("a", &job(&format!("light{i}"), "light", true))
+                .unwrap();
+        }
+        q.submit("b", &job("other-lane", "light", true)).unwrap();
+        q.on_event(500, s);
+        assert_eq!(running(&q).len(), 7, "heavy1 and all six light jobs");
+        for id in [&second, &third] {
+            assert_eq!(q.status("a", id).unwrap()["holding"], "class-limit");
+        }
+        assert_eq!(q.jobs[&second].skips, 0);
+        // Its place frees: the heavy jobs keep their own order.
+        q.on_exit(&first, 0);
+        assert_eq!(q.on_event(1000, s), [second]);
+    }
+
+    /// Once its class has a place, a heavy job that lacks memory is protected
+    /// from the light ones behind it in its own lane and in others.
+    #[test]
+    fn a_job_that_passed_no_longer_passes_once_memory_is_what_holds() {
+        let mut q = queue();
+        let first = q.submit("a", &job("heavy1", "heavy", true)).unwrap();
+        q.on_event(0, snap(64.0));
+        let second = q.submit("a", &job("heavy2", "heavy", true)).unwrap();
+        q.on_exit(&first, 0);
+        let behind = q.submit("a", &job("light-a", "light", true)).unwrap();
+        for i in 0..6 {
+            q.submit("b", &job(&format!("light{i}"), "light", true))
+                .unwrap();
+        }
+        // heavy needs 8 + 4 = 12 GiB; lights need 1 + 4.
+        q.on_event(500, snap(11.9));
+        assert_eq!(running(&q).len(), 3, "three from lane b, then reserved");
+        assert_eq!(q.status("a", &second).unwrap()["holding"], "memory");
+        assert_eq!(q.status("a", &behind).unwrap()["holding"], "turn");
+        assert_eq!(q.on_event(1000, snap(13.0)).first(), Some(&second));
     }
 
     /// 2094-ay52 arm 5.
@@ -1737,5 +2091,38 @@ mod tests {
         assert_eq!(parse_meminfo(t, "MemTotal"), Some(65_536_000 * 1024));
         assert_eq!(parse_meminfo(t, "MemAvailable"), Some(1024 * 1024));
         assert_eq!(parse_meminfo(t, "Mem"), None);
+    }
+
+    /// 3082-ysgb: a ticket held for memory says why in queue.status: its need,
+    /// what is available once recent admissions' reserves are taken off, those
+    /// reserves, and the floor. Before, it said only holding=memory.
+    #[test]
+    fn a_memory_hold_shows_its_figures_in_status() {
+        let mut q = queue();
+        q.submit("a", &job("a", "build", true)).unwrap();
+        q.on_event(0, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        q.submit("b", &job("b", "build", true)).unwrap();
+        q.on_event(10, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        let c = q.submit("c", &job("c", "build", true)).unwrap();
+        q.on_event(20, snap(ROOM_FOR_ONE_BUILD + 4.0));
+        let v = q.status("c", &c).unwrap();
+        assert_eq!(v["holding"], "memory", "{v}");
+        let m = &v["memory"];
+        let f = |k: &str| m[k].as_f64().unwrap_or_else(|| panic!("{k} missing: {v}"));
+        let (need, avail, reserved, floor) = (
+            f("need_gib"),
+            f("available_gib"),
+            f("reserved_gib"),
+            f("floor_gib"),
+        );
+        assert!(need > 0.0 && floor > 0.0, "{v}");
+        assert!(
+            (avail + reserved - (ROOM_FOR_ONE_BUILD + 4.0)).abs() < 0.01,
+            "available is free less reserved: {v}"
+        );
+        assert!(avail < need + floor, "the figures show why it holds: {v}");
+        // a ticket held for its turn carries no memory figures
+        let d = q.submit("d", &job("d", "build", true)).unwrap();
+        assert!(q.status("d", &d).unwrap().get("memory").is_none());
     }
 }

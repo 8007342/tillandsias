@@ -181,6 +181,8 @@ if git ls-remote --exit-code origin "$REF" >/dev/null 2>&1; then
     REF="${REF}-$(date -u +%H%M%S)"
 fi
 
+# 1184-jqqg: a git that cannot sign in must fail the push, not wait for an answer nobody gives.
+export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never
 if [ -z "$(git status --porcelain=v1 --untracked-files=all 2>/dev/null)" ]; then
     # 1146-8j7i: a clean tree is not necessarily a SAFE tree. MEASURED
     # (yolanda, 2026-09-13): 823-u5zf finished and gated green at 1d7b29bcc,

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: router-overflow-compaction-loop
+    field: status
+    value: completed
+    ts: "2026-12-18T06:53:25Z"
+    host: memo
+
+events:
+  - packet_id: router-overflow-compaction-loop
+    event:
+      type: completed
+      ts: "2026-12-18T06:53:25Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2541 merged 3ad3a94b3: final non-retryable router_refused_final on fixed-prompt-over-limit / overflow-after-compaction / 3rd repeat; limit.input headroom so OpenCode compacts early; compaction requests trimmed; per-slot seq check; every refusal logged; resident model named; litmus router-compaction-loop 11 arms

@@ -723,6 +723,61 @@ fn the_chat_policy_comes_from_the_windows_profile() {
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
 }
 
+/// 2918-ciqi lands dark: no stand-in, so no model is ever moved for a GPU job,
+/// unless the host sets the flag to exactly 1.
+#[test]
+fn gpu_jobs_move_no_model_unless_the_host_flag_is_on() {
+    let of = |flag| gpu_job_stand_ins(ROLE_MAP_JSON, "windows", flag);
+    for off in [None, Some(""), Some("0"), Some("true")] {
+        assert!(of(off).is_empty(), "{off:?}");
+    }
+    let on = of(Some("1"));
+    assert_eq!(on, ["qwen3-it-4b-FLM"]);
+    let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
+    assert!(on.iter().all(|m| p.roles.contains(m) && !p.fat.contains(m)));
+}
+
+/// 2962-xts7: llama.cpp keeps old prompts in RAM, up to 8 GB for each model, unless
+/// told less. Every chat model the tray preloads on llama.cpp names its limit.
+#[test]
+fn every_preloaded_llamacpp_chat_model_limits_its_prompt_cache() {
+    let set = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let mut total = 0;
+    for m in set.models.iter().filter(|m| set.chat.contains(m)) {
+        if m.ends_with("-FLM") {
+            continue;
+        }
+        let args = set.llamacpp_args.get(m).map_or("", String::as_str);
+        let mut words = args.split_whitespace();
+        let limit = words
+            .find(|w| *w == "--cache-ram")
+            .and_then(|_| words.next()?.parse::<u64>().ok());
+        total += limit.unwrap_or_else(|| panic!("{m} has no --cache-ram: {args:?}"));
+    }
+    assert!((1..=6144).contains(&total), "{total} MiB in all");
+}
+
+/// 3013-ym4n: windows-small preloads no llama.cpp chat model, but loads one on
+/// demand, so every llama.cpp chat model in its roles names a limit. 1024 MiB at
+/// most on a 15 GB host, and not 0, which rereads every earlier prompt.
+#[test]
+fn every_windows_small_llamacpp_chat_model_limits_its_prompt_cache() {
+    let p = chat_policy(ROLE_MAP_JSON, "windows-small").unwrap();
+    let set = preload_set(ROLE_MAP_JSON, "windows-small").unwrap();
+    let mut seen = 0;
+    for m in set.chat.iter().filter(|m| !m.ends_with("-FLM")) {
+        seen += 1;
+        let args = p.llamacpp_args.get(m).map_or("", String::as_str);
+        let mut words = args.split_whitespace();
+        let limit = words
+            .find(|w| *w == "--cache-ram")
+            .and_then(|_| words.next()?.parse::<u64>().ok())
+            .unwrap_or_else(|| panic!("{m} has no --cache-ram: {args:?}"));
+        assert!((1..=1024).contains(&limit), "{m}: {limit} MiB");
+    }
+    assert!(seen >= 2, "only {seen} llama.cpp chat models seen");
+}
+
 /// 2708-uk9j had added Qwen3.8-27B-ThinkingCoder to THINK as a fat swap-in
 /// (operator 2026-12-08). 2918-evwy (operator 2026-12-17): one big model on
 /// doris; a swap-in evicted Qwen4 live and a turn produced nothing, so the
@@ -775,8 +830,7 @@ async fn the_windows_4b_preload_carries_its_role_map_llamacpp_args() {
 async fn a_chat_model_without_an_args_entry_loads_without_llamacpp_args() {
     let chat = "Qwen3.6-35B-A3B-MTP-GGUF";
     assert!(role_map_args("p", chat).is_none());
-    assert!(role_map_args("windows", chat).is_none());
-    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let s = preload_set(ARGS_MAP, "p").unwrap();
     let f = FakeLemonade::new(models_body(&[chat], &[]), &[]);
     let (_s, sleep) = recorder();
     let only = PreloadSet {
@@ -831,8 +885,8 @@ fn the_windows_small_policy_starts_on_the_npu_4b_and_offers_no_27b() {
 
 /// 2918-evwy (operator 2026-12-17): on a doris-class host the coder and
 /// thinker are Qwen4-35B-A3B (measured there: loads in 44 s on the 890M,
-/// 16 tok/s with MTP drafts), Qwen3.6 behind it; it is a fat model and the
-/// one 35B the profile preloads.
+/// 16 tok/s with MTP drafts) and nothing behind it; it is the one fat model
+/// and the one 35B the profile preloads.
 #[test]
 fn the_windows_coder_is_qwen4_alone() {
     let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
@@ -900,24 +954,13 @@ fn the_windows_roles_name_exactly_one_npu_flm_model() {
 
 /// 2918-evwy (operator 2026-12-17): Qwen4 takes ~37 GB of doris's 62, and a
 /// GPU 4B loaded beside it as a fallback drove the host to 0 GB free. The
-/// windows chat roles are the NPU 4B and the big models only: no GGUF under
-/// 20 GB is a chat role, so nothing small lands on the GPU next to Qwen4.
+/// windows chat roles are the NPU 4B and Qwen4 only, so nothing else lands on
+/// the GPU next to Qwen4.
 #[test]
 fn no_small_gpu_chat_model_is_a_windows_role() {
     let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
-    let small = [
-        "Qwen3-4B-Instruct-2507-GGUF",
-        "Qwen3.5-4B-MTP-GGUF",
-        "Qwen3-1.7B-GGUF",
-    ];
-    for m in small {
-        assert!(!s.chat.iter().any(|c| c == m), "{m} is a windows chat role");
-    }
-    assert!(
-        s.chat
-            .iter()
-            .all(|c| c.ends_with("-FLM") || c.contains("35B") || c.contains("27B")),
-        "{:?}",
-        s.chat
-    );
+    let mut chat: Vec<&str> = s.chat.iter().map(String::as_str).collect();
+    chat.sort_unstable();
+    chat.dedup();
+    assert_eq!(chat, ["Qwen4-35B-A3B-GGUF", "qwen3-it-4b-FLM"]);
 }

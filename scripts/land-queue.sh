@@ -247,7 +247,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-landed=0; evicted=0; requeued=0; skipped=0; _held=0  # the 2118-tpmy trunk-red FLAG (0|1); the freeze check's path list is _frz_paths (2152-lqrf: one name for both erased a hold)
+landed=0; evicted=0; requeued=0; skipped=0; _held=0; _held_test=""; _fixers=""  # _held_test: the test a hold named (3089-mqpc); the 2118-tpmy trunk-red FLAG (0|1); the freeze check's path list is _frz_paths (2152-lqrf: one name for both erased a hold)
 
 say() { printf '%s\n' "$*"; }
 # ORDER 2238-gpxz: WHERE A LAND'S WALL CLOCK GOES. One line per stage of each
@@ -625,6 +625,24 @@ if _h0="$(_lock_holder)"; then
     fi
 fi
 dirty="$(git status --porcelain 2>/dev/null)"
+# 3064-f7mj: `./build.sh --install` bumps VERSION's build counter in this
+# checkout (operator ruling: local builds keep the autoincrement), and the next
+# run refused dirty-tree (macuahuitl, run 431). When that bump is the ONLY dirt
+# (same y.m.d, a strictly higher build), it is restored from HEAD and the run
+# goes on. Any other dirt, or any other VERSION change, still refuses.
+_lq_vre='^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$'
+if [ "$dirty" = " M VERSION" ]; then
+    _vh="$(git show HEAD:VERSION 2>/dev/null | tr -d '[:space:]')"
+    _vw="$(tr -d '[:space:]' < VERSION 2>/dev/null)"
+    if [[ $_vh =~ $_lq_vre ]]; then
+        _vh_day="${BASH_REMATCH[1]}"; _vh_b="${BASH_REMATCH[2]}"
+        if [[ $_vw =~ $_lq_vre ]] && [ "${BASH_REMATCH[1]}" = "$_vh_day" ] \
+            && [ "${BASH_REMATCH[2]}" -gt "$_vh_b" ] && git checkout -q -- VERSION; then
+            say "note:land-queue:restored-local-version-bump:$_vw->$_vh"
+            dirty="$(git status --porcelain 2>/dev/null)"
+        fi
+    fi
+fi
 if [ -n "$dirty" ]; then
     say "fail:land-queue:dirty-tree — this script rewrites HEAD; commit or stash first"
     exit 2
@@ -1019,6 +1037,39 @@ daily_auto_cut() {
     daily_full_run
 }
 
+still_landable() { # <num> -> rc 1 printing hold|draft|unreadable when it must not push now; else rc 0
+    # ORDER 2951-ywu5: read_queue reads land:hold and drafts ONCE, at batch
+    # start, and a gate takes many minutes. #2548 landed at 22:08Z with a hold
+    # set at 21:57Z (2026-12-18). So the push re-asks, with the same gh list the
+    # batch read uses. An unreadable answer does not push: the next run retries.
+    # Only a hold or a draft stops the push. A PR missing from the open list
+    # (closed, retargeted, or a fixture's partial list) keeps the behaviour it
+    # had before this check: the push's own remote answer judges it.
+    local _sj
+    _sj="$("$GH" pr list --base "$TRUNK" --state open --limit "$GH_LIST_LIMIT" \
+            --json number,headRefName,isDraft,labels,title 2>/dev/null)" \
+        && "$PLAN" json get -e 'type == "array"' <<<"$_sj" >/dev/null 2>&1 \
+        || { echo unreadable; return 1; }
+    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.labels[]?.name == \"land:hold\") | .number" <<<"$_sj" 2>/dev/null)" ]; then
+        echo hold; return 1
+    fi
+    if [ -n "$("$PLAN" json get -r ".[] | select(.number == $1) | select(.isDraft) | .number" <<<"$_sj" 2>/dev/null)" ]; then
+        echo draft; return 1
+    fi
+    return 0
+}
+
+head_still() { # <branch> <gated sha> -> rc 0 when the remote branch is still at it; else rc 1 printing its sha or "unreadable"
+    # ORDER 2959-nuek: run 375 (2026-12-19) carried #2560's OLD head a2e5eb079
+    # in a train while its author had pushed e961cbb30. The gate judged the old
+    # commit; landing it lands code the PR no longer proposes.
+    local _hs
+    _hs="$(git ls-remote "$REMOTE" "refs/heads/$1" 2>/dev/null | cut -f1)"
+    [ -n "$_hs" ] || { echo unreadable; return 1; }
+    [ "$_hs" = "$2" ] && return 0
+    echo "$_hs"; return 1
+}
+
 read_queue() { # <first>
     local _qjson _qrc _qlen _all _prio _hold _drafts n h
     _qjson="$(mktemp)"
@@ -1085,6 +1136,22 @@ if [ -z "$_cands" ]; then
     say "ok:land-queue:0 landed=0 evicted=0 requeued=0 skipped=0 — the queue is empty"
     daily_auto_cut || true   # 2432-ik2d: its own verdict line says what it did
     exit 0
+fi
+
+# ORDER 2959-nuek: THE SCRIPT THAT RUNS IS THE TRUNK'S. The queue gates at the
+# remote tip, but it EXECUTES this working tree's copy of itself: run 375
+# (2026-12-19) ran a land-queue.sh older than #2553 from a checkout not pulled
+# since the evening, and landed a train over a hold the newer code would have
+# honoured. A trunk with no scripts/land-queue.sh (a fixture's toy remote) has
+# nothing to compare against, so the check does not apply there.
+git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || true
+_lq_self_blob="$(git hash-object "$_SELF_DIR/land-queue.sh" 2>/dev/null)"
+_lq_trunk_blob="$(git rev-parse -q --verify "$REMOTE/$TRUNK:scripts/land-queue.sh" 2>/dev/null)"
+if [ -n "$_lq_trunk_blob" ] && [ "$_lq_self_blob" != "$_lq_trunk_blob" ]; then
+    say "refused:land-queue:stale-script:${_lq_self_blob:0:9}..${_lq_trunk_blob:0:9} — this land-queue.sh is not $REMOTE/$TRUNK's; nothing was gated or pushed"
+    say "  why: the queue gates at the remote tip but runs this checkout's copy of itself; an older copy lacks the newer rules (run 375 landed over a hold, 2959-nuek)"
+    say "  remedy: git pull --ff-only $REMOTE $TRUNK in $ROOT, then run the queue again"
+    exit 2
 fi
 
 # ORDER 2767-4zdm (R2): THE PROOF IS CUT BEFORE THE FIRST CANDIDATE, not only on an empty
@@ -1508,7 +1575,7 @@ try_batch() {
     [ "$DRY_RUN" -eq 1 ] && return 0
     local base union n h hs lm mb pre ids="" carried="" out err rc key t0 gs c now
     local heavy_n=0 heavy_cap=0 tier t_id; t_id="train-$(date +%s)"; [ "$_train_try" -eq 1 ] || t_id="$t_id-2"
-    local -a nums=() heads=() parents=()
+    local -a nums=() heads=() refs=() parents=()
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null || return 0
     base="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)" || return 0
     _train_base="$base"
@@ -1572,7 +1639,7 @@ try_batch() {
                 fi
                 heavy_cap=$((heavy_cap + 1))
             fi
-            nums+=("$n"); heads+=("$hs"); ids="$ids#$n,"
+            nums+=("$n"); heads+=("$hs"); refs+=("$h"); ids="$ids#$n,"
             say "train:accept:#$n tier=$tier"
             case "$tier" in
                 heavy) say "train:heavy:#$n"; [ "$heavy_n" = - ] || heavy_n=$((heavy_n + 1)) ;;
@@ -1672,7 +1739,7 @@ try_batch() {
         case "$_td" in
             trunk-red=*)
                 say "hold:trunk-red:${_td#trunk-red=} — trunk ${base:0:9} fails it too; no member of $ids is evicted; the queue holds until trunk is fixed (log: $_RUNDIR/train-gate.log)"
-                _held=1 ;;
+                _held=1; _held_test="${_td#trunk-red=}" ;;
             flaky)
                 say "train:red:flaky — every named step is green on the identical union; members $ids ride one more train"
                 _train_again=1 ;;
@@ -1728,7 +1795,24 @@ try_batch() {
     # race both read train:push-did-not-land, and a refusal that named the file
     # one member deletes (blocked:stale-base-revert, run294: #1175 sank two
     # green 4-PR trains) split every member instead of the one that caused it.
-    local _tout _trc _tref _tfiles _tcul="" _tcf="" i f
+    local _tout _trc _tref _tfiles _tcul="" _tcf="" i f _hn
+    # 2951-ywu5: a member held or drafted while the train gated sinks the
+    # train's push; its members go on one at a time, where each is re-asked.
+    for i in "${!nums[@]}"; do
+        if ! _hn="$(still_landable "${nums[$i]}")"; then
+            say "train:skipped:$_hn-set-mid-run:#${nums[$i]} — member #${nums[$i]} is $_hn now; nothing pushed, members go one at a time"
+            train_log "$ids" "$base" "$union" "green:member-$_hn-mid-run" "$gs"
+            git checkout -q --detach "$base" 2>/dev/null
+            return 0
+        fi
+        # 2959-nuek: a member whose branch moved is not carried at its old head.
+        if ! _hn="$(head_still "${refs[$i]}" "${heads[$i]}")"; then
+            say "train:skipped:head-moved-mid-run:#${nums[$i]} — gated ${heads[$i]:0:9}, now ${_hn:0:9}; nothing pushed, members go one at a time"
+            train_log "$ids" "$base" "$union" "green:member-head-moved-mid-run" "$gs"
+            git checkout -q --detach "$base" 2>/dev/null
+            return 0
+        fi
+    done
     _tout="$(git push "$REMOTE" "$c:refs/heads/$TRUNK" 2>&1)"; _trc=$?
     git fetch -q "$REMOTE" "$TRUNK" 2>/dev/null
     # A remote hook's lines arrive as "remote: <text>" padded with spaces; strip both.
@@ -1805,13 +1889,45 @@ trains_due() { # rc 0 when a new round is worth a gate
     done <<< "$_cands"
     return 1
 }
+# ── ORDER 3089-mqpc: A TRUNK RED'S FIX IS TRIED BEFORE THE QUEUE HOLDS ───────
+# Measured on macuahuitl 2026-12-24: runs 445 and 446 both held on
+# hold:trunk-red:scripts/lua/test-check-test-baseline.lua while its fix (#2806)
+# sat above the train, and seven PRs had to be held by hand to land it. Before a
+# held run ends, pass 3 gates SOLO each open candidate this run has not picked
+# whose diff touches the red test, or whose title or body names it (its path or
+# its file name). One that lands ends the hold; one that is red twice on a trunk
+# still red holds again, unevicted, as any candidate does.
+# trunk_red_fixers <test>: "<num>\t<head>" lines, in queue order.
+trunk_red_fixers() {
+    local t="$1" base n h hs mb txt
+    base="$(git rev-parse "$REMOTE/$TRUNK" 2>/dev/null)" || return 0
+    while IFS=$'\t' read -r n h; do
+        [ -n "$n" ] || continue
+        case "$_seen" in *" $n "*) continue ;; esac
+        txt="$(printf '%s\n' "$_titles" | awk -v n="$n" 'p { print; exit } $0 == n { p = 1 }')"
+        txt="$txt $("$GH" pr view "$n" --json body 2>/dev/null | "$PLAN" json get -r '.body // ""' 2>/dev/null)"
+        case "$txt" in *"$t"*|*"${t##*/}"*) printf '%s\t%s\n' "$n" "$h"; continue ;; esac
+        git fetch -q "$REMOTE" "$h" 2>/dev/null || continue
+        hs="$(git rev-parse FETCH_HEAD)"; mb="$(git merge-base "$base" "$hs" 2>/dev/null)" || continue
+        txt="$(git diff --name-only "$mb" "$hs" 2>/dev/null)"
+        grep -qxF -- "$t" <<<"$txt" && printf '%s\t%s\n' "$n" "$h"
+    done <<< "$_cands"
+}
+
 _lq_strays_snap
 run_trains
 
-for _pass in 1 2; do
-[ "$_held" -eq 0 ] || break  # a train found the trunk red
+for _pass in 1 2 3; do
+if [ "$_pass" -eq 3 ]; then
+    [ "$_held" -eq 1 ] && [ -n "$_held_test" ] && [ "$DRY_RUN" -eq 0 ] || break
+    _fixers="$(trunk_red_fixers "$_held_test")"
+    [ -n "$_fixers" ] || break
+    say "fixer:land-queue:trunk-red:$_held_test — gating solo, before the hold, the open candidates that touch it or name it: $(printf '%s\n' "$_fixers" | cut -f1 | sed 's/^/#/' | paste -sd' ' -)"
+    _p2="$_fixers"$'\n'; _held=0; _fix_landed_from=$landed  # next_candidate cuts through each newline: the last line needs one
+fi
+[ "$_held" -eq 0 ] || continue  # a train or a candidate found the trunk red: pass 3 may try its fix
 if [ "$_pass" -eq 2 ]; then
-    [ -n "$_deferred" ] || break
+    [ -n "$_deferred" ] || continue
     _p2="$_deferred"; _deferred=""
 fi
 # 2684-gycw: before each pick, a new train round when one is due (trains_due).
@@ -2355,8 +2471,8 @@ Full preflight log kept on the landing host at \`$_plog\`.$(evict_marker "$num" 
                         shadow_note "$num" "$_sh_base" "$head_sha" trunk-red single
                         say "hold:trunk-red:$_trunk_red — trunk ${base_sha:0:9} fails it too; #$num is not evicted; the queue holds until trunk is fixed (full log: $_glog)"
                         rm -f "$_glog.rerun"
-                        _held=1
-                        break 2
+                        _held=1; _held_test="$_trunk_red"
+                        break  # 3089-mqpc: to the pass loop, whose pass 3 may try the fix
                     fi
                     say "evicted:$_flaky_test — #$num red twice on the identical tree ${merge_sha:0:9}"
                 fi
@@ -2487,6 +2603,20 @@ Full gate log kept on the landing host at \`$_glog\`.$(evict_marker "$num" "$hea
         fi
     fi
 
+    # ── A HOLD OR DRAFT SET WHILE THIS GATED IS NOT PUSHED (2951-ywu5) ──────
+    # Skipped, not evicted: the gate was green and nobody failed. No comment.
+    if ! _hn="$(still_landable "$num")"; then
+        say "skipped:$_hn-set-mid-run:#$num — the batch read found it landable; re-read before the push, it is $_hn now, so nothing was pushed"
+        skipped=$((skipped + 1))
+        continue
+    fi
+    # 2959-nuek: the commit gated must still be the one the PR proposes.
+    if ! _hn="$(head_still "$head" "$head_sha")"; then
+        say "skipped:head-moved-mid-run:#$num — gated ${head_sha:0:9}, $head is now ${_hn:0:9}; nothing was pushed, the next run gates the new head"
+        skipped=$((skipped + 1))
+        continue
+    fi
+
     # ── PUSH, AND PROVE IT LANDED BY ASKING THE REMOTE ───────────────────────
     # ORDER 1839-fuvg: the push's own output is KEPT (it was >/dev/null, so a
     # hook refusal and a lost race both read "push-did-not-land:rc=1"), and a
@@ -2534,6 +2664,15 @@ The queue will re-gate on its next pass."
     requeued=$((requeued + 1))
 done
 done
+# 3089-mqpc: pass 3 lifted the hold to gate the fixers. One that landed ends it;
+# otherwise the trunk is still red and the run holds as before.
+if [ -n "${_fix_landed_from:-}" ]; then
+    if [ "$landed" -gt "$_fix_landed_from" ]; then
+        say "fixer:land-queue:trunk-red:$_held_test:landed — a candidate touching the red test landed; the hold ends"
+    else
+        _held=1
+    fi
+fi
 _lq_strays_sweep "${_lq_prev:-train}"
 
 shadow_launch

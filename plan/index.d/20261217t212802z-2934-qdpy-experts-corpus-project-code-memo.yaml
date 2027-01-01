@@ -1,0 +1,26 @@
+packets:
+  - packet_id: experts-corpus-misses-project-code
+    order: 2934-qdpy
+    status: ready
+    kind: bug
+    priority: p1
+    size: M
+    desired_release: v0.5
+    owner_host: memo
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, expert-corpus]
+    related: [2657-2i7f, 2692-afz3, 2889-w34i, 2469-qigv]
+    title: "Forge Local Experts corpus indexes only cheatsheets, specs and top-level docs: zero chunks from the project's code, tests, plan, manifests or docs/"
+    context: |
+      operator via coordinator 2026-12-17; experts corpus misses project code.
+      Verified live on v56.12.17.1 (demon_attack forge, Dart/Flutter): 3729 chunks, 2,900 cheatsheet,
+      456 openspec; zero from lib/, test/, worker/, web/, scripts/, tools/, plan/, AGENTS.md, pubspec.yaml,
+      the rest of docs/. forge-expert-corpus.sh chunks with tillandsias-plan spec-index, whose roots are
+      Tillandsias-shaped (crates/scripts/images code, openspec/specs, cheatsheets, methodology).
+    next_action: "Land work/2934-qdpy: spec-index --project indexes project source by symbol, plan rows, docs, manifests, a forge tier, per-dir coverage and file-hash reuse; then live-verify experts_retrieve 'where is <a class>' cites lib/..."
+    exit_criteria:
+      - "a fixture lib/foo.dart (class Foo): retrieval for 'where is Foo defined' cites lib/foo.dart with a line"
+      - "build log carries a per-top-level-dir coverage line with skip reasons"
+    verifiable_closure: "cargo test -p tillandsias-plan project_corpus"
+    events:
+    - {type: filed, ts: "2026-12-17T21:28:02Z", host: memo, summary: "operator via coordinator 2026-12-17; experts corpus misses project code"}

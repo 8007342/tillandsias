@@ -1,0 +1,7 @@
+# Gate step — data, not code (order 1072-b7eq).
+STEP_DESC="Checking the store-wide podman check refuses what it should (2745-5pec)"
+STEP_LUA="scripts/lua/test-fixture-store-wide-podman.lua"
+STEP_ERROR="check-fixture-store-wide-podman.lua no longer refuses a store-wide podman call, or refuses a named image or a scratch store; see the FAIL lines above (2745-5pec)"
+STEP_OK="Store-wide podman fixture passed"
+STEP_SECOND_REGIME="doris 2026-12-20 msys ok:fixture-store-wide-podman-fixture:9 arms"
+STEP_READS="scripts/** openspec/litmus-tests/**"

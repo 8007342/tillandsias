@@ -1,0 +1,26 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-rungs-respect-card-size-and-profile-args
+    field: context
+    value: |-
+      Found on lenovinha 2026-12-20 (RTX 3070 Laptop 8 GB, v56.12.18.1, Local Models forge for 8007342/lean): Lemonade held
+      Qwen3-14B-GGUF and Qwen3.5-4B-MTP-GGUF at once, each at ctx 32768 with '-b 2048 -ub 2048 --parallel 1' and no -ngl,
+      so llama.cpp's fit spilled layers of both to RAM (swap rose to 2.7 GB) and a 44.6k first turn failed after ~4 min.
+      Neither model is in the role map: crates/tillandsias-core/src/experts_rungs.rs default_catalog() (~:446) lists
+      Qwen3-14B-GGUF first (largest first) at ctx (32768, 8192), and ~:366 gives any downloaded chat model the Main role at
+      (32768, 8192). No path adds -ngl unless a param_set declares it. The exact /load call for the experts lane was not found
+      (experts_probe_host.rs:393 sends only model_name and llamacpp_backend; check curated_socket.rs).
+      Split from 2940-tey7 by macuahuitl-fedora 2026-12-20: it touches Local Experts on every host and lands separately.
+      Operator rules: never lower a context; big hosts run bigger models (on big hosts the planner may pick larger rungs, never smaller).
+
+
+      [2026-12-20T23:32:05Z lenovinha] 2026-12-20 lenovinha: ROOT CAUSE CORRECTED. The spilled loads came from OpenCode's direct lemonade/<id> provider, which goes straight to Lemonade past the router and relay. Lemonade loaded each model on demand with the lane's global defaults (lemonade-lane.sh:331-335: -b 2048 -ub 2048, ctx 32768, no -ngl). experts_rungs only plans; experts_probe_host loads only under an explicit --experts-probe --model.
+      Coordinator chose C. A comes first as its own PR and touches only the OpenCode provider list; the Lean Lua workers that call inference:13305 stay as they are. B follows, tied to 3012-zenj (doris, managed loads): per-model options sized from experts_rungs size_mib, and a model of unknown fit gets no -ngl 99 (a failed load makes lemond evict every model).
+    ts: "2026-12-20T23:32:05Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20261220t233204z

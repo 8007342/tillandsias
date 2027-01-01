@@ -1,4 +1,5 @@
--- @trace order:1807-shtg, order:1840-2p9v, order:2145-fexh, order:2230-iqyu
+#!/usr/bin/env -S tillandsias-plan script run
+-- @trace order:1807-shtg, order:1840-2p9v, order:2145-fexh, order:2230-iqyu, order:3116-qvyi
 -- @env TILLANDSIAS_SHARED_TARGET_WAIT
 --
 -- test-shared-target.lua — PORTED from test-shared-target.sh (2230-iqyu), same
@@ -20,6 +21,10 @@
 --               lock is admitted; a different checkout is still refused.
 -- ARM 7 ORPHAN  a lock held only by orphans of a dead builder does not block.
 -- ARM 8 NOFLOCK no flock(1) on PATH (stock macOS) turns the shared dir off, rc 0.
+-- ARM 10 INSIDE (3116-qvyi) worktrees UNDER the target dir, a program with a
+--               library crate: every checkout runs its own library, re-entry
+--               drops nothing, and units with build-script output are kept.
+--               PRE-FIX: FAILS (the main checkout runs the nested library).
 -- ARM 5 PATH    worktree and main checkout share one canonical dir.
 -- ARM 9 NOLINK  (2230-iqyu) when the probe crate cannot LINK (yoga's bare host
 --               has no cc), arms 2 and 3 are could-not-run:no-linker, never
@@ -141,6 +146,38 @@ hour_ago "$B/src/main.rs"
 guard="$(cat "$W/g.out")"
 case "$guard" in code-from-B*"$B"*) ok "arm3 guarded run built B's code and baked B's manifest dir";;
   *) bad "arm3 guarded run did not show B: $guard";; esac
+]==]))
+        report(arm("arm10", [==[
+# Its own repository. The library has no build script and no env!(), either of
+# which makes cargo rebuild it and hides the fault.
+R="$W/r"; CANON="$R/target"; N="$CANON/work/n"; M="$CANON/work/m"
+mkdir -p "$R/src" "$R/lib/src" "$CANON"
+git -C "$R" init -q -b main; git -C "$R" config user.email t@t; git -C "$R" config user.name t
+printf '[package]\nname="probe"\nversion="0.0.0"\nedition="2021"\n[dependencies]\nplib={path="lib"}\n[workspace]\nmembers=["lib"]\n' > "$R/Cargo.toml"
+printf '[package]\nname="plib"\nversion="0.0.0"\nedition="2021"\n' > "$R/lib/Cargo.toml"
+printf 'pub const WHO: char = %s;\n' "'r'" > "$R/lib/src/lib.rs"
+printf 'fn main(){let o=std::env::var("OUT_DIR").unwrap();std::fs::write(o+"/g.rs","1").unwrap();println!("cargo::rerun-if-changed=build.rs");}\n' > "$R/build.rs"
+printf 'const G:u8=include!(concat!(env!("OUT_DIR"),"/g.rs"));\nfn main(){println!("lib-{} {}",plib::WHO,G);}\n' > "$R/src/main.rs"
+printf '/target/\nCargo.lock\n' > "$R/.gitignore"
+git -C "$R" add -A; git -C "$R" commit -qm r
+for w in n m; do
+  git -C "$R" worktree add -q -b "w$w" "$CANON/work/$w"
+  printf 'pub const WHO: char = %s;\n' "'$w'" > "$CANON/work/$w/lib/src/lib.rs"
+done
+go() { ( shared_target_enter "$1" >"$W/enter.out" 2>&1; run "$1" ); }
+units() { (cd "$CANON/debug" && find . \( -path './.fingerprint/*' -o -path './build/*/*/fingerprint' \) -name 'dep-*' | sort); }
+n1="$(go "$N")"; r1="$(go "$R")"
+[ "$n1 / $r1" = "lib-n 1 / lib-r 1" ] && ok "arm10 after a build in a nested worktree the main checkout runs its own library" \
+  || bad "arm10 nested then main ran: $n1 / $r1"
+n2="$(go "$N")"; m1="$(go "$M")"; n3="$(go "$N")"
+[ "$n2 / $m1 / $n3" = "lib-n 1 / lib-m 1 / lib-n 1" ] && ok "arm10 nested worktrees each run their own library in turn" \
+  || bad "arm10 nested turns ran: $n2 / $m1 / $n3"
+for c in "$N" "$R"; do
+  go "$c" >/dev/null; before="$(units)"
+  ( shared_target_enter "$c" ) >"$W/enter.out" 2>&1
+  [ "$(printf '%s\n' "$before" | wc -l)" -ge 3 ] && [ "$before" = "$(units)" ] && ok "arm10 re-entering ${c#"$W"/} keeps its units and the build-script output" \
+    || bad "arm10 re-entering ${c#"$W"/} changed the units: $(cat "$W/enter.out")"
+done
 ]==]))
     end
 

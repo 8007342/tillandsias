@@ -76,8 +76,8 @@ pub(crate) const GROUPS: &[Group] = &[
     },
     Group {
         prefix: "toolchain.*",
-        does: "prepare an opt-in toolchain image (flutter) shared beside the forge",
-        starts: "toolchain.prepare builds the toolchain image once; the forge's `flutter` command calls it for you",
+        does: "prepare an opt-in toolchain image (flutter, lean or blender) shared beside the forge",
+        starts: "toolchain.prepare builds the toolchain image once; the forge's `flutter`, `lean`, `lake`, `lean-mcp` and `blender-python` commands call it for you",
         use_when: "a toolchain command reports runtime_not_ready",
     },
     Group {
@@ -103,6 +103,12 @@ pub(crate) const GROUPS: &[Group] = &[
         does: "read-only (GET) views of the operator's own Cloudflare account: accounts, zones, workers, builds, pages",
         starts: "nothing; call cloudflare.scope_probe first to learn which reads the stored sign-in permits",
         use_when: "the user asks what is deployed, built or configured on their Cloudflare account",
+    },
+    Group {
+        prefix: "r2.*",
+        does: "this project's private file storage at Cloudflare R2; listed only where the user opened it for this project (r2.usage says what is missing)",
+        starts: "r2.put uploads one file; nothing stored is ever replaced",
+        use_when: "the user wants a finished file on their web pages or on another computer",
     },
     Group {
         prefix: "cloud.*",
@@ -149,7 +155,8 @@ pub(crate) fn instructions() -> String {
     }
     s.push_str(&format!(
         "- {INDEX_TOOL}: this index, as a tool result.\n\
-         Deprecated flat names ({}) still work for one release as aliases; prefer the namespaced name.",
+         The list carries short descriptions; {INDEX_TOOL} {{\"tool\": \"<name>\"}} returns one tool's whole text.\n\
+         Deprecated flat names ({}) still work when called but are not listed; use the namespaced name.",
         RENAMED
             .iter()
             .map(|(new, old)| format!("{old} -> {new}"))
@@ -163,8 +170,10 @@ pub(crate) fn instructions() -> String {
 pub(crate) fn index_descriptor() -> serde_json::Value {
     serde_json::json!({
         "name": INDEX_TOOL,
-        "description": "Which host tool does what, grouped: preview.* (local web preview, starts a sibling web container), toolchain.* (flutter image), image.* (local image generation), studio.* (headless ComfyUI pipeline), browser.* (host browser windows), cloudflare.* (read-only account views), queue.* (start a heavy job when the computer has room), watch.* (wait for a queued job's next event), webstudio.* (visual co-edit studios). Call it when you are unsure which tool starts what. Starts nothing.",
-        "inputSchema": { "type": "object", "properties": {} }
+        "description": "Which host tool does what, grouped: preview.* (local web preview, starts a sibling web container), toolchain.* (flutter or lean image), image.* (local image generation), studio.* (headless ComfyUI pipeline), browser.* (host browser windows), cloudflare.* (read-only account views), queue.* (start a heavy job when the computer has room), watch.* (wait for a queued job's next event), webstudio.* (visual co-edit studios). Call it when you are unsure which tool starts what. Listed descriptions are short: one that ends in [more] is cut, and tool: <name> returns that tool's whole description and schema. Starts nothing.",
+        "inputSchema": { "type": "object", "properties": {
+            "tool": { "type": "string", "description": "Optional: one tool's name, for its whole text." }
+        } }
     })
 }
 
@@ -210,9 +219,121 @@ pub(crate) fn with_deprecated_aliases(
     out
 }
 
+/// Longest listed tool description, and longest listed argument description.
+/// A first sentence longer than this is kept whole: never cut mid-sentence.
+const SHORT_TOOL: usize = 200;
+const SHORT_ARG: usize = 110;
+
+/// The leading whole sentences of `text` that fit in `cap`, then `[more]` when
+/// anything was left out. What a tool starts is never left out silently: a
+/// dropped "Starts nothing." is kept.
+fn shorten(text: &str, cap: usize) -> String {
+    if text.len() <= cap {
+        return text.to_string();
+    }
+    let mut ends: Vec<usize> = text
+        .match_indices(". ")
+        .map(|(i, _)| i + 1)
+        .filter(|e| !["e.g.", "i.e."].iter().any(|a| text[..*e].ends_with(a)))
+        .collect();
+    ends.push(text.len());
+    let end = ends
+        .iter()
+        .copied()
+        .take_while(|e| *e <= cap)
+        .last()
+        .unwrap_or(ends[0]);
+    if end == text.len() {
+        return text.to_string();
+    }
+    let nothing = "Starts nothing.";
+    let keep = if text[end..].contains(nothing) {
+        format!(" {nothing}")
+    } else {
+        String::new()
+    };
+    format!("{}{keep} [more]", &text[..end])
+}
+
+/// Shorten every `description` inside a schema, and drop its `x-` annotations
+/// (a client never validates against them).
+fn compact_schema(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(o) => {
+            o.retain(|k, _| !k.starts_with("x-"));
+            for (k, x) in o.iter_mut() {
+                match x.as_str() {
+                    Some(d) if k == "description" => *x = shorten(d, SHORT_ARG).into(),
+                    _ => compact_schema(x),
+                }
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(compact_schema),
+        _ => {}
+    }
+}
+
+/// What `tools/list` answers by default. Every agent pays for this list in its
+/// first turn: at full length it was about 13k tokens, which with the other
+/// servers left a local model no room to work and OpenCode compacted the
+/// conversation after almost every step (memo, 2026-12-27). Same tools, same
+/// arguments; [`INDEX_TOOL`] with `tool` returns the whole text of one, and
+/// `tools/list` with `{"full": true}` the whole list.
+pub(crate) fn compact_listing(tools: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    tools
+        .into_iter()
+        .map(|mut t| {
+            if t["name"] != INDEX_TOOL
+                && let Some(d) = t["description"].as_str()
+            {
+                t["description"] = shorten(d, SHORT_TOOL).into();
+            }
+            compact_schema(&mut t["inputSchema"]);
+            t
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorten_keeps_whole_sentences_and_says_when_it_cut() {
+        assert_eq!(shorten("One. Two.", 20), "One. Two.");
+        assert_eq!(shorten("One two. Three four five.", 12), "One two. [more]");
+        assert_eq!(
+            shorten("A first sentence over the cap. Next.", 5),
+            "A first sentence over the cap. [more]"
+        );
+        assert_eq!(
+            shorten("Read it. Long detail here, really. Starts nothing.", 10),
+            "Read it. Starts nothing. [more]"
+        );
+        assert_eq!(
+            shorten("Name it, e.g. Foo or bar. More.", 5),
+            "Name it, e.g. Foo or bar. [more]"
+        );
+        // No sentence end inside the text: nothing to cut at.
+        assert_eq!(
+            shorten("no sentence end at all", 5),
+            "no sentence end at all"
+        );
+    }
+
+    #[test]
+    fn compact_listing_keeps_names_and_arguments() {
+        let full = serde_json::json!({"name": "a.b", "description": format!("Do it. {}", "x".repeat(300)),
+            "inputSchema": {"type": "object", "required": ["description"], "properties": {
+                "description": {"type": "string", "description": format!("Short. {}", "y".repeat(200)), "x-note": 1}}}});
+        let c = compact_listing(vec![full]).remove(0);
+        assert_eq!(c["description"], "Do it. [more]");
+        let arg = &c["inputSchema"]["properties"]["description"];
+        assert_eq!(arg["type"], "string");
+        assert_eq!(arg["description"], "Short. [more]");
+        assert!(arg.get("x-note").is_none());
+        assert_eq!(c["inputSchema"]["required"][0], "description");
+    }
 
     #[test]
     fn every_alias_resolves_to_its_canonical_and_canonical_is_fixed() {

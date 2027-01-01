@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:776-cm74, order:2302-yqv5, spec:user-runtime-lifecycle
 --
 -- test-hash-image-sources.lua — canonical skills take part in the forge image
@@ -168,7 +169,12 @@ T:must{ "tee", O.abs .. "/images/x/sub/a b", stdin = "hi\n" }
 T:must{ "chmod", "755", O.abs .. "/images/x/b.bin" }
 T:must{ "chmod", "644", O.abs .. "/images/x/sub/a b" }
 rc, o, e = hash_rc(O.abs, "x", "x")
-T:arm("12 PLAIN outside git the bytes and modes are hashed, as before", rc == 0 and o == "6822cceeccb61a51131474257c4a5baaaf92d0050b0789b4bf113a7ba1d1a666", tostring(rc) .. " " .. o .. e)
+local plain = rc == 0 and o == "6822cceeccb61a51131474257c4a5baaaf92d0050b0789b4bf113a7ba1d1a666"
+if not plain and not fixture.keeps_modes() then
+    out.line("skip: 12 the value holds file modes, and this host keeps none (Windows)")
+else
+    T:arm("12 PLAIN outside git the bytes and modes are hashed, as before", plain, tostring(rc) .. " " .. o .. e)
+end
 T:must{ "ln", "-s", "b.bin", O.abs .. "/images/x/l" }
 n13, bad13 = 0, {}
 same(O.abs, "x", "x")

@@ -1,0 +1,15 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-smoke-runbooks-windows-block-aborts-provisioning-on-a-benign-stderr-line-and-leaves-a-half-provisioned-guest-that-still-passes-the-freshness-assertion
+    field: next_action
+    value: |-
+      Swap the invocation to Start-Process -Wait -PassThru with redirected streams and add the exit-code canary ahead of the first assertion — both are mechanical and were exercised on esmeraldinha during the v56.9.13.1 run. Then decide the destruction-marker question separately.
+
+      MEASURED by doris, 2026-12-19, Windows PowerShell 5.1.26100, installed tray 56.12.18.1 (341c4e9bd): step 3 of the in-place Windows lane from work/1178-eg49 passes in 60 s (Ready with podman, diagnose exit 0, JSON parses). Trunk's version of the same step aborts at once with NativeCommandError on the tray's stderr line 'Setting up Fedora Linux: pending (overall 0%)'. NOT run: section 3 proper, which needs section 2's distro unregister first; it uses the same two helpers and belongs to the weekly destructive smoke.
+    ts: "2026-12-19T21:02:13Z"
+    host: doris

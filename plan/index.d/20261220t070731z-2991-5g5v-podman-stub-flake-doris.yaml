@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: forge-src-size-test-runs-another-tests-podman-stub
+    order: 2991-5g5v
+    status: ready
+    kind: bug
+    priority: p3
+    desired_release: v0.5
+    pickup_role: any
+    capability_tags: [rust, tests]
+    related: [1933-icev, 2121-detz]
+    owned_files: [crates/tillandsias-headless/src/main.rs]
+    title: "The forge source size test runs podman without the test lock, so another test's podman stub records its calls"
+    context: |
+      Measured by doris, 2026-12-20, in 200 full runs of the headless suite on Linux (WSL), up to twelve at once:
+      tests::an_unlocked_forge_argv_build_never_reaches_another_tests_podman_stub failed in 13 of them.
+      In the three failures I read, the stray calls in its log name the project a-project-with-no-mirror-on-this-host. Only
+      forge_src_is_a_hot_tmpfs_sized_by_compute_hot_budget uses that name. It calls forge_hot_src_tmpfs, which runs
+      podman, without holding podman_seam_lock. It therefore runs whatever stub another test has installed.
+      The failing test is correct.
+    next_action: "take podman_false_seam() in forge_src_is_a_hot_tmpfs_sized_by_compute_hot_budget before it calls forge_hot_src_tmpfs; doris has this change ready locally"
+    exit_criteria:
+      - "forge_src_is_a_hot_tmpfs_sized_by_compute_hot_budget holds the podman seam while it sizes the tmpfs"
+      - "the two tests run together at least 60 times on Linux with no failure, and the same loop fails at least once without the change"
+    verifiable_closure: "the loop of the two tests, with and without the change, counting runs that ran both tests"
+    unscoreable: "a race between two Rust unit tests; no litmus or fixture runs a pair of them in a loop"
+    notes: |
+      size: S
+      implementer_tier: sonnet
+    events:
+    - {type: filed, ts: "2026-12-20T07:07:31Z", host: doris, summary: "found in the 200 runs for 2121-detz"}

@@ -1,0 +1,77 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: one-host-gate-for-every-metered-provider-call
+    order: 3124-ys7n
+    title: "One host-side gate for every Cloudflare call: counted per project, shared, repeated with growing waits, one refusal shape"
+    status: implemented
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [quota, cloudflare, mcp, rust]
+    size: M
+    depends_on: []
+    related: [3122-d2zv, 3122-u8ks, 1772-irs3, 1966-47vt]
+    owned_files: [crates/tillandsias-headless/src/provider_gate.rs]
+    verifiable_closure: "cargo test -p tillandsias-headless --features tray,listen-vsock --bin tillandsias -- provider_gate"
+    context: |
+      REQUESTED by the coordinator 2026-12-31 on the operator's word: use from forges is metered, throttled and retried automatically, with friendly errors. Slice 1 of host-resource-quotas and r2-storage-tools.
+      Fault found on the way: the HTTP client dropped Retry-After, so no Cloudflare tool could honour it.
+    exit_criteria:
+      - "A passing failure of a read is repeated with growing waits, inside a bounded time; other failures are not repeated."
+      - "A 429 holds back every lane of the host for Retry-After."
+      - "One project alone is limited only by the host's total."
+      - "A refusal says what to do next; its first line and the tool names are unchanged, so old forges keep working."
+    next_action: "Land PR 2855. Then put the GitHub reads of cloud.usage on the gate."
+    events:
+      - {type: filed, ts: "2026-12-31T20:54:48Z", host: yoga, agent_id: linux-yoga-claude, summary: "Built in PR 2855, head a9f08b286. Not tried against the real Cloudflare."}
+  - packet_id: r2-tools-on-the-one-host-store-against-a-local-stand-in
+    order: 3124-twya
+    title: "r2.* tools for forges on the one-host Store: usage, list, get, put, pin, unpin, delete, tested against a local stand-in"
+    status: in_progress
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [r2, cloudflare, mcp, rust]
+    size: L
+    depends_on: [one-host-gate-for-every-metered-provider-call]
+    related: [3122-u8ks]
+    owned_files: [crates/tillandsias-headless/src/r2_tools.rs]
+    verifiable_closure: "cargo test -p tillandsias-headless --features tray,listen-vsock --bin tillandsias -- r2_"
+    context: |
+      REQUESTED by the coordinator 2026-12-31. One host holds the key and the ledger, behind a Store that a gateway can replace later.
+      NOT APPROVED and not to be done here: making a token, a bucket or a Worker, the analytics permission, deleting automatically. Until use can be read, writes stay refused with a sentence that names what is missing.
+    exit_criteria:
+      - "Two uploads that fit alone but not together: one is stored, one is refused with used and limit."
+      - "Unknown use refuses put and nothing is sent."
+      - "A call that names a project or bucket is refused; the project comes from the socket."
+      - "The key is in no result, error or log."
+      - "An existing name is never replaced; the same content answers already stored."
+    next_action: "Write it on work/3124-twya, stacked on PR 2855."
+    events:
+      - {type: filed, ts: "2026-12-31T20:54:48Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed and taken at the coordinator's request."}
+  - packet_id: disk-space-per-project-warns-at-forge-start
+    order: 3124-4qie
+    title: "Disk is the first local quota: when space is short, the tray names the project over its share; it only warns"
+    status: ready
+    kind: feature
+    priority: p2
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [quota, disk, rust]
+    size: M
+    depends_on: []
+    related: [3122-d2zv, 3121-pqyi, 1878-2cwt]
+    owned_files: [crates/tillandsias-headless/src/disk_share.rs]
+    verifiable_closure: "cargo test -p tillandsias-headless --features tray,listen-vsock --bin tillandsias -- disk_share"
+    context: |
+      REQUESTED by the coordinator 2026-12-31. On 2026-12-30 one project's folders nearly filled a shared drive and nothing named it.
+      Decided: warn only, never refuse a forge start.
+    exit_criteria:
+      - "With space short and several projects, the one over its share is named with its largest folder."
+      - "One project alone gets no share warning; it is told only that the disk is short."
+      - "Nothing is counted while space is not short, and nothing is deleted."
+    next_action: "After 3124-twya."
+    events:
+      - {type: filed, ts: "2026-12-31T20:54:48Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed at the coordinator's request."}

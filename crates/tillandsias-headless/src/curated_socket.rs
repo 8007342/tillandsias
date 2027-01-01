@@ -1,7 +1,8 @@
 //! A4 (order 2699-thhe) step 3: the tray's curated metrics socket.
 //!
 //! One local unix socket, `$XDG_RUNTIME_DIR/tillandsias/curated-metrics/curated.sock`
-//! (socket 0600, its directory 0700 and holding nothing else, so a forge can
+//! (socket 0600, its directory 0700, or 0710 for the forge's group when served
+//! as root in a VM guest, and holding nothing else, so a forge can
 //! be given the directory: 2703-fjbp). A sender PUSHES newline-delimited JSON events; for every line
 //! the tray answers one verdict line from
 //! [`tillandsias_metrics::curated_digest::Digest::handle_line`]:
@@ -52,7 +53,40 @@ pub(crate) fn bind(path: &Path) -> Result<UnixListener, String> {
     let l = UnixListener::bind(path).map_err(|e| format!("bind {}: {e}", path.display()))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+    // 2953-e8fk: a VM guest serves as root, and the forge's account got EACCES.
+    // It may connect; the directory is shared by every forge, so it stays
+    // root's, and no forge can replace the socket there.
+    if let Some(forge) = crate::mcp_socket::forge_owner_for_euid(unsafe { libc::geteuid() }) {
+        std::os::unix::fs::lchown(path, Some(forge), Some(forge))
+            .map_err(|e| format!("chown {}: {e}", path.display()))?;
+        if let Some(dir) = path.parent() {
+            std::os::unix::fs::lchown(dir, None, Some(forge))
+                .map_err(|e| format!("chown {}: {e}", dir.display()))?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o710))
+                .map_err(|e| format!("chmod {}: {e}", dir.display()))?;
+        }
+    }
     Ok(l)
+}
+
+/// 3080-ia7n: send one event to the curated socket at `path` and return the
+/// verdict line. Best effort and bounded (1 s each way): telemetry never
+/// holds up the work it describes, and no socket means no event.
+pub(crate) fn send_to(path: &Path, line: &str) -> Option<String> {
+    let mut s = UnixStream::connect(path).ok()?;
+    let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
+    let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+    s.write_all(line.trim_end().as_bytes()).ok()?;
+    s.write_all(b"\n").ok()?;
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let mut verdict = String::new();
+    BufReader::new(s).read_line(&mut verdict).ok()?;
+    Some(verdict.trim_end().to_string())
+}
+
+/// [`send_to`] the tray's own socket.
+pub(crate) fn send(line: &str) -> Option<String> {
+    send_to(&socket_path()?, line)
 }
 
 /// Answer every line on one connection.
@@ -138,6 +172,7 @@ pub(crate) fn spawn_resident(stop: impl Fn() -> bool + Send + 'static) {
             return;
         }
     };
+    crate::router_residency::COLLECTS_REPORTS.store(true, std::sync::atomic::Ordering::Relaxed);
     // 2834-hr7z: named, so a /proc reading of the tray attributes this thread.
     let _ = std::thread::Builder::new()
         .name("curated-socket".to_string())
@@ -201,6 +236,36 @@ mod tests {
         assert_eq!(lane_of("zczq-fixture-refused"), None);
     }
 
+    /// 3080-ia7n: send_to delivers one studio.admission span, the digest
+    /// admits it, and it lands in the day's curated file. With no socket,
+    /// send_to answers None and does not wait.
+    #[test]
+    fn send_to_delivers_a_studio_admission_span_to_the_day_file() {
+        let t = tempfile::tempdir().unwrap();
+        let sock = t
+            .path()
+            .join("run")
+            .join(crate::CURATED_METRICS_SOCKET_FILE);
+        let digest = Digest::open(&t.path().join("state")).unwrap();
+        let day_file = digest.path_for(chrono::Utc::now().date_naive());
+        let listener = bind(&sock).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = Arc::clone(&stop);
+        let h =
+            std::thread::spawn(move || serve(listener, digest, move || s2.load(Ordering::SeqCst)));
+        let span = r#"{"v":1,"kind":"studio.admission","project":"lean-default","outcome":"refused","reason":"runtime_busy","need_mb":22016,"available_mb":47411,"reserved_mb":30720,"cap_mb":47616}"#;
+        let got = send_to(&sock, span);
+        stop.store(true, Ordering::SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&sock);
+        h.join().unwrap();
+        assert_eq!(got.as_deref(), Some("ok:curated-event:studio.admission"));
+        let written = std::fs::read_to_string(&day_file).unwrap();
+        assert!(written.contains(r#""reserved_mb":30720"#), "{written}");
+        let t0 = std::time::Instant::now();
+        assert_eq!(send_to(&t.path().join("absent.sock"), span), None);
+        assert!(t0.elapsed() < Duration::from_secs(2));
+    }
+
     #[test]
     fn the_socket_answers_each_line_and_only_admitted_events_reach_the_digest() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -218,10 +283,22 @@ mod tests {
         );
         // 2703-fjbp: the directory a forge may be given holds only the socket.
         let dir = sock.parent().unwrap();
-        assert_eq!(
-            std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
+        // 2953-e8fk: served as root (a VM guest), the forge account may connect
+        // but neither list the shared directory nor replace the socket.
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let (d, s) = (
+                std::fs::metadata(dir).unwrap(),
+                std::fs::metadata(&sock).unwrap(),
+            );
+            match crate::mcp_socket::forge_owner_for_euid(unsafe { libc::geteuid() }) {
+                Some(forge) => {
+                    assert_eq!((s.uid(), s.gid()), (forge, forge));
+                    assert_eq!((d.uid(), d.gid(), d.mode() & 0o777), (0, forge, 0o710));
+                }
+                None => assert_eq!(d.mode() & 0o777, 0o700),
+            }
+        }
         let entries: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())

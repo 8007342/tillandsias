@@ -1,0 +1,73 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: exchange-folder-in-every-forge
+    order: 3119-xdrv
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge]
+    owned_files: [crates/tillandsias-headless/src/exchange.rs]
+    title: "every forge gets /exchange: a user's folder read-only, results out"
+    context: |
+      A forge had no way to read a folder the user picks, or to hand results back without Git.
+    exit_criteria:
+      - "a running forge can write /exchange/output and the file appears on the host"
+      - "a picked input folder is mounted read-only"
+    unscoreable: "the Rust exchange tests and a live forge write are the evidence; a repeatable live litmus is a later slice"
+    events:
+      - {type: filed, ts: "2026-12-31T20:43:11Z", host: macuahuitl, summary: "filed late: the change is in pull request #2840"}
+  - packet_id: a-render-cannot-freeze-the-computer
+    order: 3117-afwk
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge]
+    owned_files: [crates/tillandsias-headless/src/nvidia.rs, crates/tillandsias-headless/src/gpu_queue.rs]
+    title: "a render cannot freeze the computer: one GPU turn per computer, damaged driver refused"
+    context: |
+      On 2026-12-29 macuahuitl froze with three Blender renders at once, low free VRAM and the NVIDIA 620.x mapping fault.
+    exit_criteria:
+      - "two renders started together run one after another"
+      - "a damaged driver refuses the session with exit 71"
+    unscoreable: "Rust tests cover the turn and the refusal; a real driver fault cannot be made safely in a litmus"
+    events:
+      - {type: filed, ts: "2026-12-31T20:43:11Z", host: macuahuitl, summary: "filed late: the change is in pull request #2841"}
+  - packet_id: mirror-guard-follows-renames
+    order: 3118-mrnm
+    status: ready
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge]
+    owned_files: [images/git/]
+    title: "the mirror guard follows renames; a full job class no longer blocks its lane"
+    context: |
+      A rename was refused by the mirror guard, and one full job class held back the others of its lane.
+    exit_criteria:
+      - "a push that renames a file is judged by its content"
+      - "a full class does not block another class of the lane"
+    unscoreable: "covered by the mirror and job queue tests in the pull request, no litmus of its own"
+    events:
+      - {type: filed, ts: "2026-12-31T20:43:11Z", host: macuahuitl, summary: "filed late: the change is in pull request #2838"}
+  - packet_id: wan-2-2-image-to-video-pins
+    order: 3117-5cue
+    status: ready
+    kind: feature
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [forge]
+    owned_files: [images/imagegen-studio/]
+    title: "pin Wan 2.2 image-to-video 14B, 5B and their Lightning LoRAs"
+    context: |
+      The film benchmarks need an open image-to-video model with pinned files.
+    exit_criteria:
+      - "each pinned file downloads and matches its sha256"
+    unscoreable: "a data pin: the sha256 is checked at each download"
+    events:
+      - {type: filed, ts: "2026-12-31T20:43:11Z", host: macuahuitl, summary: "filed late: the change is in pull request #2839"}

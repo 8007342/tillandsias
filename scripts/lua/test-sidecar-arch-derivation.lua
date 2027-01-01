@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:723-ji4v, spec:ci-release, order:2340-psb5
 -- @env PATH
 --
@@ -26,7 +27,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("sidecar-arch-derivation")
 local ROOT = fixture.repo_root()
-local SH = fixture.posix_shell()
+local SH = fixture.direct_shell()
 local BUILD = "scripts/build-sidecar.sh"
 local ENTRY = "images/router/entrypoint.sh"
 local W = T:scratch()

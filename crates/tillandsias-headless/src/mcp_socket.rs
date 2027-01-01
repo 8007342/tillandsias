@@ -353,6 +353,181 @@ pub(crate) fn browser_tool_descriptors(
     }
 }
 
+/// Every host tool this lane may call, canonical names only, with its whole
+/// description. `tools/list` shortens it ([`crate::host_tools::compact_listing`]).
+fn host_tool_list(
+    project_label: &str,
+    instance: &str,
+    browser: &tillandsias_browser_mcp::BrowserMcpServer,
+    rt: &tokio::runtime::Runtime,
+) -> Vec<serde_json::Value> {
+    let mut tools = vec![
+        serde_json::json!({
+            "name": "preview.publish",
+            "description": "Publish this lane's project as a local WEB preview at www.<project>.localhost. STARTS a sibling web container on the enclave (the managed auto profile selects a static server or local Wrangler; never a deploy). Re-publishing reconciles the same live-source service. For an app in a subdirectory with its own wrangler config (a monorepo), pass app_dir: that directory, relative to the project. Not for a framework dev server: run that inside the forge.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string", "enum": ["WEB"] },
+                    "runtime": { "type": "string", "enum": ["auto", "static", "wrangler"], "default": "auto" },
+                    "app_dir": { "type": "string", "description": "Optional. A directory relative to the project (no '..', no hidden segment) holding the app's wrangler config or site; omit it to publish the project root." }
+                },
+                "required": ["category"]
+            }
+        }),
+        serde_json::json!({
+            "name": "preview.status",
+            "description": "Report the state of this project's local WEB preview (the sibling web container preview.publish started), with its URL and, after a failed publish, last_failure with its remedy. Starts nothing.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        serde_json::json!({
+            "name": "preview.stop",
+            "description": "Stop this project's local WEB preview container and remove its route. Starts nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string", "enum": ["WEB"] }
+                },
+                "required": ["category"]
+            }
+        }),
+        serde_json::json!({
+            "name": "preview.reload",
+            "description": "Reload this lane's existing local WEB preview runtime (restarts the sibling web container from its recorded profile; a preview that died is recreated). Does not open or refresh a browser: use browser.open for that.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string", "enum": ["WEB"] }
+                },
+                "required": ["category"]
+            }
+        }),
+        // 1723-2fiq: after the pinned lifecycle four.
+        serde_json::json!({
+            "name": "preview.logs",
+            "description": "Read the last lines of this lane's local WEB preview output (its server's stdout and stderr), with its state and exit code. Use it when preview.status says the preview is not serving. Starts nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string", "enum": ["WEB"] },
+                    "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 }
+                },
+                "required": ["category"]
+            }
+        }),
+        // 1637-5765: opt-in toolchains, after the lifecycle tools
+        // (whose order is pinned). Prepare never blocks: the
+        // forge's `flutter` shim polls it and shows the progress.
+        serde_json::json!({
+            "name": "toolchain.prepare",
+            "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image beside the forge: flutter, lean (Lean 4 with lake and lean-lsp-mcp) or blender (Blender 5.3 as the bpy module). Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter`, `lean`, `lake`, `lean-mcp` and `blender-python` commands call this for you.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "toolchain": { "type": "string", "enum": ["flutter", "lean", "blender"] },
+                    "force": { "type": "boolean", "default": false }
+                },
+                "required": ["toolchain"]
+            }
+        }),
+        // 3040-3hhg: project-declared long-lived services.
+        serde_json::json!({
+            "name": "services.ensure",
+            "description": "Start a long-lived service this project declares in its committed .tillandsias/config.toml ([[services]]: name, toolchain, command, port, memory_mib), unless it already runs, and wait (at most 120 s) until its port accepts. It runs beside this forge in the toolchain image, on THIS forge's loopback only, with its own memory budget, and is restarted when it exits and removed when the forge exits. Returns state running with endpoint 127.0.0.1:<port>, or not-ready with the log tail; a service that exits first is reported at once with first_error, its first stderr line. Build a service binary static (Rust: RUSTFLAGS=\"-C target-feature=+crt-static\" cargo build --target x86_64-unknown-linux-gnu) or inside the toolchain image: a dynamic one built in this forge needs a newer glibc than the toolchain image has (GLIBC_2.39 not found). A static binary cannot resolve host names, so bind and connect by IP (127.0.0.1); the service gets TILLANDSIAS_INFERENCE_URL and TILLANDSIAS_PROXY_URL, IP URLs the host resolved at start, for the enclave endpoints. runtime_busy with retry_after_s means the host lacks the memory now.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            }
+        }),
+        serde_json::json!({
+            "name": "services.status",
+            "description": "The state of a declared service (running, not-ready, restarting or stopped), its endpoint and budget. Starts nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            }
+        }),
+        serde_json::json!({
+            "name": "services.stop",
+            "description": "Stop a declared service and release its memory budget. services.ensure starts it again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            }
+        }),
+        serde_json::json!({
+            "name": "services.logs",
+            "description": "The last lines of a declared service's output (stdout and stderr). Starts nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 }
+                },
+                "required": ["name"]
+            }
+        }),
+    ];
+    // 1874-kkrc: local image generation, after the pinned lifecycle
+    // and toolchain tools.
+    tools.push(crate::imagegen_tool::descriptor());
+    // 1956-x7xp: the headless studio workflow runner, beside it.
+    tools.push(crate::studio_tool::descriptor());
+    // 2002-stjb: the same run as a ticket, and its status.
+    tools.push(crate::studio_jobs::queue_descriptor());
+    tools.push(crate::studio_jobs::status_descriptor());
+    // 1986-snpx: the read-only model listing beside it.
+    tools.push(crate::studio_tool::models_descriptor());
+    // 1969-cfyt: the studio appliance, started on demand.
+    tools.extend(crate::imagegen_studio::tool_descriptors());
+    // 2055-grzz: the audio studio appliance's tools, beside it.
+    tools.extend(crate::audio_studio::tool_descriptors());
+    // 1956-26qh: the GPU-free family contract checker, beside it.
+    tools.push(validate_family_descriptor());
+    // 1957-emar: the GPU arbiter's status and unload, beside them.
+    tools.extend(crate::gpu_queue::tool_descriptors());
+    // 2094-ay52 / 2095-kgdj: the admission queue and watch.wait, with
+    // this host's class figures in their schemas.
+    tools.extend(crate::job_queue::live::descriptors());
+    // 1959-xsy5 (D12): the GPU-free pixel finish, beside it.
+    tools.push(crate::pixel_finish::descriptor());
+    // 1959-xsy5 (D13): the review contact sheet, beside it.
+    tools.push(crate::contact_sheet::descriptor());
+    // 1956-ucix: the CorridorKey 2.0 proof of concept, listed ONLY for
+    // a project with `[imagegen] corridorkey = true` (no automatic
+    // wiring for other users until Corridor has seen the demo).
+    if crate::studio_key::enabled(project_label, instance) {
+        tools.push(crate::studio_key::descriptor());
+    }
+    tools.extend(browser_tool_descriptors(browser, rt));
+    // 1772-irs3: the read-only Cloudflare tools, after the browser
+    // family (both lists above are pinned).
+    #[cfg(feature = "vault")]
+    tools.extend(crate::cloudflare_mcp::tool_descriptors());
+    // 1966-47vt: cloud.usage, right after the cloudflare.* family.
+    #[cfg(feature = "vault")]
+    tools.push(crate::cloud_usage::descriptor());
+    // 3124-twya: listed only where the operator opened storage to this project.
+    #[cfg(feature = "vault")]
+    tools.extend(crate::r2_tools::descriptors(project_label));
+    // 1860-auhm: the web-studio co-edit tools (webstudio.*, 1969-7qm7).
+    tools.extend(crate::studio::tool_descriptors());
+    // 1969-7qm7: the index tool, then the deprecated flat aliases last.
+    tools.push(crate::host_tools::index_descriptor());
+    // 2003-stbf: whether this lane runs the installed build.
+    tools.push(serde_json::json!({
+        "name": LANE_VERSION_TOOL,
+        "description": "Whether the lane serving this forge runs the installed Tillandsias \
+            build: current, stale (naming both versions; the forge's tools keep the old \
+            code until it is relaunched) or unknown. Reports only; restarts nothing.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+    }));
+    tools
+}
+
 #[cfg(test)]
 pub(crate) fn handle_mcp_jsonrpc(
     project_label: &str,
@@ -415,129 +590,15 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
         // (preview.*, toolchain.*, image.*, studio.*, browser.*, cloudflare.*,
         // webstudio.*), each description says what it starts, and the flat
         // names are listed LAST as deprecated aliases for one release.
+        // Short descriptions by default; {"full": true} adds the whole text and
+        // the deprecated aliases (both keep working either way).
         "tools/list" => {
-            let mut tools = vec![
-                serde_json::json!({
-                    "name": "preview.publish",
-                    "description": "Publish this lane's project as a local WEB preview at www.<project>.localhost. STARTS a sibling web container on the enclave (the managed auto profile selects a static server or local Wrangler; never a deploy). Re-publishing reconciles the same live-source service. For an app in a subdirectory with its own wrangler config (a monorepo), pass app_dir: that directory, relative to the project. Not for a framework dev server: run that inside the forge.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "category": { "type": "string", "enum": ["WEB"] },
-                            "runtime": { "type": "string", "enum": ["auto", "static", "wrangler"], "default": "auto" },
-                            "app_dir": { "type": "string", "description": "Optional. A directory relative to the project (no '..', no hidden segment) holding the app's wrangler config or site; omit it to publish the project root." }
-                        },
-                        "required": ["category"]
-                    }
-                }),
-                serde_json::json!({
-                    "name": "preview.status",
-                    "description": "Report the state of this project's local WEB preview (the sibling web container preview.publish started), with its URL and, after a failed publish, last_failure with its remedy. Starts nothing.",
-                    "inputSchema": { "type": "object", "properties": {} }
-                }),
-                serde_json::json!({
-                    "name": "preview.stop",
-                    "description": "Stop this project's local WEB preview container and remove its route. Starts nothing.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "category": { "type": "string", "enum": ["WEB"] }
-                        },
-                        "required": ["category"]
-                    }
-                }),
-                serde_json::json!({
-                    "name": "preview.reload",
-                    "description": "Reload this lane's existing local WEB preview runtime (restarts the sibling web container from its recorded profile; a preview that died is recreated). Does not open or refresh a browser: use browser.open for that.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "category": { "type": "string", "enum": ["WEB"] }
-                        },
-                        "required": ["category"]
-                    }
-                }),
-                // 1723-2fiq: after the pinned lifecycle four.
-                serde_json::json!({
-                    "name": "preview.logs",
-                    "description": "Read the last lines of this lane's local WEB preview output (its server's stdout and stderr), with its state and exit code. Use it when preview.status says the preview is not serving. Starts nothing.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "category": { "type": "string", "enum": ["WEB"] },
-                            "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 }
-                        },
-                        "required": ["category"]
-                    }
-                }),
-                // 1637-5765: opt-in toolchains, after the lifecycle tools
-                // (whose order is pinned). Prepare never blocks: the
-                // forge's `flutter` shim polls it and shows the progress.
-                serde_json::json!({
-                    "name": "toolchain.prepare",
-                    "description": "Prepare an opt-in toolchain for this lane. STARTS a one-time build of the shared toolchain image (flutter) beside the forge. Never blocks: returns state ready, preparing (with retry_after_s, and while it builds the step and elapsed seconds) or failed. Preparing is not an error: call again after retry_after_s. force: true rebuilds an image whose last build failed now. The forge's `flutter` command calls this for you.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "toolchain": { "type": "string", "enum": ["flutter"] },
-                            "force": { "type": "boolean", "default": false }
-                        },
-                        "required": ["toolchain"]
-                    }
-                }),
-            ];
-            // 1874-kkrc: local image generation, after the pinned lifecycle
-            // and toolchain tools.
-            tools.push(crate::imagegen_tool::descriptor());
-            // 1956-x7xp: the headless studio workflow runner, beside it.
-            tools.push(crate::studio_tool::descriptor());
-            // 2002-stjb: the same run as a ticket, and its status.
-            tools.push(crate::studio_jobs::queue_descriptor());
-            tools.push(crate::studio_jobs::status_descriptor());
-            // 1986-snpx: the read-only model listing beside it.
-            tools.push(crate::studio_tool::models_descriptor());
-            // 1969-cfyt: the studio appliance, started on demand.
-            tools.extend(crate::imagegen_studio::tool_descriptors());
-            // 2055-grzz: the audio studio appliance's tools, beside it.
-            tools.extend(crate::audio_studio::tool_descriptors());
-            // 1956-26qh: the GPU-free family contract checker, beside it.
-            tools.push(validate_family_descriptor());
-            // 1957-emar: the GPU arbiter's status and unload, beside them.
-            tools.extend(crate::gpu_queue::tool_descriptors());
-            // 2094-ay52 / 2095-kgdj: the admission queue and watch.wait, with
-            // this host's class figures in their schemas.
-            tools.extend(crate::job_queue::live::descriptors());
-            // 1959-xsy5 (D12): the GPU-free pixel finish, beside it.
-            tools.push(crate::pixel_finish::descriptor());
-            // 1959-xsy5 (D13): the review contact sheet, beside it.
-            tools.push(crate::contact_sheet::descriptor());
-            // 1956-ucix: the CorridorKey 2.0 proof of concept, listed ONLY for
-            // a project with `[imagegen] corridorkey = true` (no automatic
-            // wiring for other users until Corridor has seen the demo).
-            if crate::studio_key::enabled(project_label, instance) {
-                tools.push(crate::studio_key::descriptor());
-            }
-            tools.extend(browser_tool_descriptors(browser, rt));
-            // 1772-irs3: the read-only Cloudflare tools, after the browser
-            // family (both lists above are pinned).
-            #[cfg(feature = "vault")]
-            tools.extend(crate::cloudflare_mcp::tool_descriptors());
-            // 1966-47vt: cloud.usage, right after the cloudflare.* family.
-            #[cfg(feature = "vault")]
-            tools.push(crate::cloud_usage::descriptor());
-            // 1860-auhm: the web-studio co-edit tools (webstudio.*, 1969-7qm7).
-            tools.extend(crate::studio::tool_descriptors());
-            // 1969-7qm7: the index tool, then the deprecated flat aliases last.
-            tools.push(crate::host_tools::index_descriptor());
-            // 2003-stbf: whether this lane runs the installed build.
-            tools.push(serde_json::json!({
-                "name": LANE_VERSION_TOOL,
-                "description": "Whether the lane serving this forge runs the installed Tillandsias \
-                    build: current, stale (naming both versions; the forge's tools keep the old \
-                    code until it is relaunched) or unknown. Reports only; restarts nothing.",
-                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
-            }));
-            let tools = crate::host_tools::with_deprecated_aliases(tools);
+            let tools = host_tool_list(project_label, instance, browser, rt);
+            let tools = if req["params"]["full"] == true {
+                crate::host_tools::with_deprecated_aliases(tools)
+            } else {
+                crate::host_tools::compact_listing(tools)
+            };
             serde_json::json!({ "result": { "tools": tools } })
         }
         "tools/call" => {
@@ -585,11 +646,28 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                 return Some(resp);
             }
             if tool_name == crate::host_tools::INDEX_TOOL {
+                let one = args
+                    .and_then(|a| a.get("tool"))
+                    .and_then(|t| t.as_str())
+                    .map(crate::host_tools::canonical);
+                let result = match one {
+                    None => crate::host_tools::index_result(),
+                    Some(name) => match host_tool_list(project_label, instance, browser, rt)
+                        .into_iter()
+                        .find(|t| t["name"] == name)
+                    {
+                        Some(tool) => tool,
+                        None => {
+                            return Some(mcp_error(
+                                req,
+                                format!("unknown_tool: no host tool is named {name}"),
+                            ));
+                        }
+                    },
+                };
                 let mut resp = serde_json::json!({
                     "jsonrpc": "2.0",
-                    "result": tillandsias_browser_mcp::framing::tool_result_content(
-                        crate::host_tools::index_result()
-                    )
+                    "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                 });
                 if let Some(id) = req.get("id") {
                     resp["id"] = id.clone();
@@ -625,7 +703,7 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
             // Cloudflare tokens here, host-side; the forge only names it.
             #[cfg(feature = "vault")]
             if tool_name == crate::cloud_usage::TOOL_NAME {
-                let body = match crate::cloud_usage::call_live(args, debug) {
+                let body = match crate::cloud_usage::call_live(project_label, args, debug) {
                     Ok(result) => serde_json::json!({
                         "result": tillandsias_browser_mcp::framing::tool_result_content(result)
                     }),
@@ -640,13 +718,36 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
             }
 
             #[cfg(feature = "vault")]
+            if crate::r2_tools::is_tool(tool_name) {
+                return Some(
+                    match crate::r2_tools::call(project_label, instance, tool_name, args) {
+                        Ok(v) => serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": req.get("id").cloned().unwrap_or(serde_json::Value::Null),
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(v),
+                        }),
+                        Err((text, data)) => {
+                            let mut e = mcp_error(req, text);
+                            e["error"]["data"] = data;
+                            e
+                        }
+                    },
+                );
+            }
+
+            #[cfg(feature = "vault")]
             if tool_name.starts_with("cloudflare.") {
-                let body = match crate::cloudflare_mcp::call_live(tool_name, args, debug) {
-                    Ok(result) => serde_json::json!({
-                        "result": tillandsias_browser_mcp::framing::tool_result_content(result)
-                    }),
-                    Err(e) => return Some(mcp_error(req, e)),
-                };
+                let body =
+                    match crate::cloudflare_mcp::call_live(project_label, tool_name, args, debug) {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err((text, data)) => {
+                            let mut e = mcp_error(req, text);
+                            e["error"]["data"] = data;
+                            return Some(e);
+                        }
+                    };
                 let mut resp = body;
                 resp["jsonrpc"] = serde_json::json!("2.0");
                 if let Some(id) = req.get("id") {
@@ -980,6 +1081,32 @@ pub(crate) fn handle_mcp_jsonrpc_streaming(
                         crate::toolchain_exec::prepare(&req["params"]["arguments"], debug)
                     )
                 }),
+                "services.ensure" | "services.status" | "services.stop" | "services.logs" => {
+                    let name = args
+                        .and_then(|a| a.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let lines = args
+                        .and_then(|a| a.get("lines"))
+                        .and_then(serde_json::Value::as_u64)
+                        .map_or(100, |n| u32::try_from(n).unwrap_or(500));
+                    let out = match tool_name {
+                        "services.ensure" => {
+                            crate::services::ensure(project_label, instance, name, debug)
+                        }
+                        "services.status" => crate::services::status(project_label, instance, name),
+                        "services.stop" => crate::services::stop(project_label, instance, name),
+                        _ => crate::services::service_logs(project_label, instance, name, lines),
+                    };
+                    match out {
+                        Ok(result) => serde_json::json!({
+                            "result": tillandsias_browser_mcp::framing::tool_result_content(result)
+                        }),
+                        Err(e) => serde_json::json!({
+                            "error": { "code": -32000, "message": e }
+                        }),
+                    }
+                }
                 "preview.status" => {
                     match rt.block_on(crate::local_web_preview::status(project_label, instance)) {
                         Ok(result) => serde_json::json!({
@@ -1757,6 +1884,12 @@ pub(crate) fn lane_browser_server(
     )
     .with_lane(instance)
     .with_windows(windows, debounce)
+    .with_screenshot_store(std::sync::Arc::new(
+        crate::screenshot_store::LaneScreenshots {
+            project: project.to_string(),
+            instance: instance.to_string(),
+        },
+    ))
 }
 
 /// Global registry tracking active per-lane MCP listeners.
@@ -3166,7 +3299,7 @@ mod image_generate_fixtures {
         let list = handle_mcp_jsonrpc(
             "kkrc-proj",
             "a",
-            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"full":true}}),
             &browser,
             &rt,
         )
@@ -3444,7 +3577,7 @@ mod host_tool_discovery_fixtures {
         handle_mcp_jsonrpc(
             "p",
             "default",
-            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"full":true}}),
             browser,
             rt,
         )
@@ -3514,6 +3647,62 @@ mod host_tool_discovery_fixtures {
         for n in &names {
             assert!(seen.insert(*n), "{n} listed twice: {names:?}");
         }
+    }
+
+    /// The default list is what every agent carries in its first turn: the same
+    /// tools and arguments, no aliases, inside a size budget, and the whole
+    /// text of any tool one call away.
+    #[test]
+    fn the_default_list_is_compact_and_the_index_returns_the_whole_text() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let browser = lane_browser_server("p", "default", None, true);
+        let ask = |method: &str, params: serde_json::Value| {
+            handle_mcp_jsonrpc(
+                "p",
+                "default",
+                &serde_json::json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+                &browser,
+                &rt,
+            )
+            .unwrap()
+        };
+        let short = ask("tools/list", serde_json::json!({}))["result"]["tools"].clone();
+        let short = short.as_array().unwrap();
+        let full = list(&browser, &rt);
+        let aliases = crate::host_tools::RENAMED.len();
+        assert_eq!(short.len() + aliases, full.len());
+        let mut sizes = Vec::new();
+        for (s, f) in short.iter().zip(&full) {
+            assert_eq!(s["name"], f["name"]);
+            assert_eq!(s["inputSchema"]["required"], f["inputSchema"]["required"]);
+            let args = |t: &serde_json::Value| -> Vec<String> {
+                t["inputSchema"]["properties"]
+                    .as_object()
+                    .map(|o| o.keys().cloned().collect())
+                    .unwrap_or_default()
+            };
+            assert_eq!(args(s), args(f), "{}", s["name"]);
+            sizes.push((
+                s.to_string().len(),
+                f.to_string().len(),
+                s["name"].to_string(),
+            ));
+        }
+        let total: usize = sizes.iter().map(|s| s.0).sum();
+        let before: usize = full.iter().map(|t| t.to_string().len()).sum();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        println!("host tools: {before} -> {total} chars; {sizes:?}");
+        assert!(total <= 30_000, "{total} chars: {:?}", &sizes[..10]);
+        let one = ask(
+            "tools/call",
+            serde_json::json!({"name": crate::host_tools::INDEX_TOOL, "arguments": {"tool": "publish_local"}}),
+        );
+        assert_eq!(one["result"]["structuredContent"], full[0]);
+        let none = ask(
+            "tools/call",
+            serde_json::json!({"name": crate::host_tools::INDEX_TOOL, "arguments": {"tool": "no.such"}}),
+        );
+        assert!(none.get("error").is_some(), "{none}");
     }
 
     #[test]
@@ -3655,8 +3844,8 @@ mod host_tool_discovery_fixtures {
                 l.push(key);
                 Ok(true)
             }
-            fn tls_port(&self) -> Option<u16> {
-                Some(18443)
+            fn tls_port(&self, _: &str) -> Result<u16, String> {
+                Ok(18443)
             }
             fn open_window(&self, project: &str, instance: &str, studio: &str, url: &str) {
                 self.windows.lock().unwrap().push((
@@ -3751,6 +3940,51 @@ mod host_tool_discovery_fixtures {
             !guidance.contains("`webstudio.open` starts nothing from the lane"),
             "forge-agent-guidance.md still says webstudio.open starts nothing"
         );
+    }
+
+    /// ORDER 2106-gj2w: with no TLS listener the answer was started:true and
+    /// window_url:null, for a studio nothing could show.
+    #[test]
+    fn webstudio_open_without_a_tls_listener_refuses_and_launches_nothing() {
+        use crate::studio::{LaneLauncher, with_test_launcher};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct NoListener(AtomicUsize);
+        impl LaneLauncher for NoListener {
+            fn project_remote(&self, project: &str) -> Result<String, String> {
+                Ok(format!("https://github.com/someone/{project}.git"))
+            }
+            fn launch(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            }
+            fn tls_port(&self, _: &str) -> Result<u16, String> {
+                Err("router_not_ready: TLS listener unavailable".to_string())
+            }
+            fn open_window(&self, _: &str, _: &str, _: &str, _: &str) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let browser = lane_browser_server("gj2w-site", "default", None, true);
+        let stub = std::sync::Arc::new(NoListener::default());
+        let answer = with_test_launcher(stub.clone(), || {
+            handle_mcp_jsonrpc(
+                "gj2w-site",
+                "default",
+                &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"webstudio.open","arguments":{"studio":"grapesjs"}}}),
+                &browser,
+                &rt,
+            )
+            .unwrap()
+        });
+        assert!(answer.get("error").is_some(), "{answer}");
+        assert!(answer.to_string().contains("router_not_ready"), "{answer}");
+        assert!(!answer.to_string().contains("window_url"), "{answer}");
+        assert_eq!(stub.0.load(Ordering::SeqCst), 0, "nothing launched");
     }
 
     #[test]
@@ -3923,7 +4157,7 @@ mod job_queue_lane_fixtures {
     }
 
     fn tools(project: &str) -> Vec<serde_json::Value> {
-        rpc(project, "tools/list", serde_json::json!({}))["result"]["tools"]
+        rpc(project, "tools/list", serde_json::json!({"full": true}))["result"]["tools"]
             .as_array()
             .cloned()
             .unwrap()

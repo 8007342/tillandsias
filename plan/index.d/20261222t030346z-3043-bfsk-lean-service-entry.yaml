@@ -1,0 +1,21 @@
+packets:
+  - packet_id: 3043-bfsk
+    order: 3043-bfsk
+    title: "p1: a declared lean service runs under a service entry, not the one-shot PROGRAMS gate"
+    status: in_progress
+    priority: p1
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3040-3hhg]
+    unscoreable: "a container-entry change, verified by a stock-Lua fixture of lean-setup.lua and the run-args unit test"
+    verifiable_closure: "On today's code a declared lean service whose command is a project binary is refused with refused:lean:program (macuahuitl live run of 3040-3hhg, v56.12.22.1). After: the host runs the service under tillandsias-lean-service, which prepares the same elan home and caches and admits the host-validated declared command; tillandsias-lean (one-shots) still refuses any program but lean, lake, elan and lean-lsp-mcp, and an inherited TILLANDSIAS_LEAN_ENTRY cannot open that gate."
+    context: "3040-3hhg live run failed on macuahuitl: images/lean/lean-setup.lua PROGRAMS rejects the services slot's command. Coordinator macuahuitl-fedora: add a services entry admitting only the declared command, keep the one-shot gate unchanged."
+    exit_criteria:
+      - "A stock-Lua fixture of lean-setup.lua: in service mode a project binary is admitted after the elan-home setup (fails on today's code, which refuses it with refused:lean:program); in one-shot mode it is still refused, also with TILLANDSIAS_LEAN_ENTRY=service inherited by the one-shot entry."
+      - "services::build_run_args puts tillandsias-lean-service right after the image; the unit test pins it."
+    events:
+      - type: filed
+        ts: "2026-12-22T03:03:46Z"
+        host: yoga
+        summary: "Filed from macuahuitl-fedora's 3040-3hhg live-run failure."

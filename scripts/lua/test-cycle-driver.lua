@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME
 -- @trace order:856-s56y, order:2306-y8sg, order:2471-kdkr
 --
@@ -23,6 +24,7 @@
 local fixture = require "common.fixture"
 local T = fixture.new("cycle-driver")
 local SH = fixture.posix_shell()
+if not fixture.makes_links() then T:skip("no-symlinks-on-this-host (the PATH without flock is made of links to the tools)") end
 local DRIVER = fs.read("scripts/tillandsias-cycle-driver.sh")
 local NEUTERED
 do

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH HOME CODEX_BIN
 -- @trace order:605-u9g5, order:1667-jna9, order:2372-snfs
 --

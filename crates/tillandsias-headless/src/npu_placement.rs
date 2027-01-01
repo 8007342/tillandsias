@@ -10,7 +10,10 @@
 //!    with a backend whose `devices` name the NPU and whose state is not
 //!    `unsupported`.
 //!
-//! All three give the token [`TOKEN`]; otherwise there is no N placement and a
+//! All three give the token [`TOKEN`]. Order 2945-5zut adds the AMD sibling
+//! ([`npu_signal`]): an `amdxdna` device with its node and a system-info that
+//! lists FastFlowLM's NPU backend as installed give [`AMD_TOKEN`], which the
+//! `NF` row requires. Otherwise there is no N placement and a
 //! named reason says why. The role map's `placement` block
 //! (images/default/local-models-roles.json) orders rows N, I, G, C (NPU, iGPU,
 //! GPU, CPU); [`select_row`] takes the first row whose `requires` token is
@@ -39,6 +42,11 @@ pub(crate) enum NoNpu {
     /// The NPU is here, but the host Lemonade lists no OpenVINO NPU backend
     /// (or did not answer `system-info`).
     OpenvinoEngineMissing,
+    /// An `amdxdna` device with no `/dev/accel` node: not delivered.
+    AmdDeviceNodeMissing,
+    /// The AMD NPU is here, but the host Lemonade does not list FastFlowLM's
+    /// NPU backend as installed (or did not answer `system-info`).
+    FlmEngineMissing,
 }
 
 impl NoNpu {
@@ -49,6 +57,8 @@ impl NoNpu {
             NoNpu::NoIntelNpu => "no-intel-npu",
             NoNpu::DeviceNodeMissing => "intel-npu-device-node-missing",
             NoNpu::OpenvinoEngineMissing => "openvino-npu-engine-missing",
+            NoNpu::AmdDeviceNodeMissing => "amd-npu-device-node-missing",
+            NoNpu::FlmEngineMissing => "flm-npu-engine-missing",
         }
     }
 }
@@ -98,6 +108,56 @@ pub(crate) fn intel_npu_signal(root: &Path, system_info: Option<&str>) -> Result
         return Err(NoNpu::OpenvinoEngineMissing);
     }
     Ok(TOKEN.to_string())
+}
+
+/// The token an AMD XDNA NPU that the host Lemonade's FastFlowLM serves gives
+/// (order 2945-5zut). The role map's `NF` row requires it.
+pub(crate) const AMD_TOKEN: &str = "npu:amd:flm";
+
+/// Pure over `root`: the NPU signal, Intel first, then AMD. An Intel NPU's
+/// answer, token or miss, is returned unchanged; only the `amd-npu-not-openvino`
+/// miss goes on to the AMD path: an `amdxdna` device with its `/dev/accel` node
+/// AND a system-info that lists FastFlowLM's NPU backend as installed. The
+/// device alone is not enough, and neither is system-info alone.
+pub(crate) fn npu_signal(root: &Path, system_info: Option<&str>) -> Result<String, NoNpu> {
+    match intel_npu_signal(root, system_info) {
+        Err(NoNpu::AmdNpuOnly) => amd_npu_signal(root, system_info),
+        other => other,
+    }
+}
+
+fn amd_npu_signal(root: &Path, system_info: Option<&str>) -> Result<String, NoNpu> {
+    let accel = root.join("sys/class/accel");
+    let amd: Vec<String> = std::fs::read_dir(&accel)
+        .map_err(|_| NoNpu::NoAccelClass)?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("accel"))
+        .filter(|n| {
+            std::fs::read_to_string(accel.join(n).join("device/uevent"))
+                .unwrap_or_default()
+                .lines()
+                .any(|l| l.trim() == "DRIVER=amdxdna")
+        })
+        .collect();
+    if !amd.iter().any(|n| root.join("dev/accel").join(n).exists()) {
+        return Err(NoNpu::AmdDeviceNodeMissing);
+    }
+    if !system_info.is_some_and(flm_serves_npu) {
+        return Err(NoNpu::FlmEngineMissing);
+    }
+    Ok(AMD_TOKEN.to_string())
+}
+
+/// Pure: whether a Lemonade `system-info` body lists the `flm` recipe's `npu`
+/// backend with state `installed`. Measured shape on yoga, 2026-12-17:
+/// `recipes.flm.backends.npu = {"devices":["amd_npu"],"state":"installed",
+/// "version":"v1.0.14",...}`; before the lane installs it the state is not
+/// `installed`.
+pub(crate) fn flm_serves_npu(system_info: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(system_info)
+        .ok()
+        .is_some_and(|v| v["recipes"]["flm"]["backends"]["npu"]["state"] == "installed")
 }
 
 /// Pure: whether a Lemonade `system-info` body lists an OpenVINO recipe with
@@ -188,13 +248,17 @@ pub(crate) fn report(root: &Path, system_info: Option<&str>) -> serde_json::Valu
         "../../../images/default/local-models-roles.json"
     ))
     .unwrap_or_default();
-    let signal = intel_npu_signal(root, system_info);
-    let n_row = roles["placement"]["rows"]["N"].clone();
-    // Only the NPU is probed here, so only the N row is decided: the rows
-    // after it are the router's, from its own device reads.
+    let signal = npu_signal(root, system_info);
+    // Only the NPU is probed here, so only the NPU rows (N, NF) are decided:
+    // the rows after them are the router's, from its own device reads.
     let token = signal.as_deref().ok();
     let sel = select_row(&roles, token.as_slice(), signal.as_ref().err().copied());
-    let n_selectable = sel.row.as_deref() == Some("N");
+    let n_selectable = matches!(sel.row.as_deref(), Some("N" | "NF"));
+    let n_row = sel
+        .row
+        .as_deref()
+        .map(|r| roles["placement"]["rows"][r].clone())
+        .unwrap_or_default();
     match signal {
         Ok(t) => serde_json::json!({"signal": t, "n_row": n_row, "n_selectable": n_selectable}),
         Err(_) => serde_json::json!({
@@ -259,7 +323,7 @@ mod tests {
             .iter()
             .map(|v| v.as_str().unwrap().to_string())
             .collect();
-        assert_eq!(order, ["N", "I", "G", "C"]);
+        assert_eq!(order, ["N", "NF", "I", "G", "C"]);
         assert_eq!(roles()["placement"]["rows"]["N"]["requires"], TOKEN);
         // iGPU is next when there is no NPU; the CPU always places.
         assert_eq!(
@@ -283,7 +347,14 @@ mod tests {
         );
         let s = select_row(&roles(), &["igpu", "cpu"], Some(NoNpu::NoAccelClass));
         assert_eq!(s.row.as_deref(), Some("I"));
-        assert_eq!(s.skipped, [("N".to_string(), "no-accel-class".to_string())]);
+        // Both NPU rows (N and, since 2945-5zut, NF) are skipped for it.
+        assert_eq!(
+            s.skipped,
+            [
+                ("N".to_string(), "no-accel-class".to_string()),
+                ("NF".to_string(), "no-accel-class".to_string())
+            ]
+        );
         let r = report(t.path(), Some(OV_NPU));
         assert_eq!(r["reason"], "no-accel-class");
         assert_eq!(r["n_selectable"], false);
@@ -344,5 +415,113 @@ mod tests {
             intel_npu_signal(t.path(), Some(OV_NPU)).as_deref(),
             Ok(TOKEN)
         );
+    }
+
+    /// `GET /api/v1/system-info` from yoga (Ryzen AI 5 340, XDNA2), Lemonade
+    /// 2026.50.5 in the inference container with FastFlowLM 1.0.14 installed
+    /// by the lane, captured 2026-12-17; trimmed to the flm and llamacpp
+    /// vulkan recipes (order 2945-5zut).
+    const YOGA_SYSTEM_INFO: &str = include_str!("fixtures/system-info-yoga-2026-12-17.json");
+
+    fn flm_npu(state: &str) -> String {
+        format!(
+            r#"{{"recipes":{{"flm":{{"backends":{{"npu":{{"devices":["amd_npu"],"state":"{state}"}}}}}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn an_amd_npu_with_flm_installed_gives_the_amd_token_and_the_nf_row() {
+        let t = tree(&[("accel0", "amdxdna", true)]);
+        assert_eq!(
+            npu_signal(t.path(), Some(YOGA_SYSTEM_INFO)).as_deref(),
+            Ok(AMD_TOKEN)
+        );
+        // The Intel path is unchanged: still no OpenVINO on an AMD NPU.
+        assert_eq!(
+            intel_npu_signal(t.path(), Some(YOGA_SYSTEM_INFO)),
+            Err(NoNpu::AmdNpuOnly)
+        );
+        let s = select_row(&roles(), &[AMD_TOKEN, "gpu", "cpu"], None);
+        assert_eq!(s.row.as_deref(), Some("NF"));
+        let r = report(t.path(), Some(YOGA_SYSTEM_INFO));
+        assert_eq!(r["signal"], AMD_TOKEN);
+        assert_eq!(r["n_row"]["engine"], "flm");
+        assert_eq!(r["n_selectable"], true);
+    }
+
+    #[test]
+    fn amd_misses_each_name_their_reason() {
+        // amdxdna bound but no /dev/accel node: not delivered.
+        let t = tree(&[("accel0", "amdxdna", false)]);
+        assert_eq!(
+            npu_signal(t.path(), Some(YOGA_SYSTEM_INFO)),
+            Err(NoNpu::AmdDeviceNodeMissing)
+        );
+        assert_eq!(
+            report(t.path(), Some(YOGA_SYSTEM_INFO))["reason"],
+            "amd-npu-device-node-missing"
+        );
+        // The device and node are here; FLM is not installed, not on the NPU,
+        // or system-info is missing or unparseable: the device alone is not
+        // enough.
+        let t = tree(&[("accel0", "amdxdna", true)]);
+        for body in [
+            None,
+            Some("not json".to_string()),
+            Some(flm_npu("installable")),
+            Some(flm_npu("unsupported")),
+            Some(OV_NPU.to_string()),
+            Some(r#"{"recipes":{"flm":{"backends":{"cpu":{"devices":["cpu"],"state":"installed"}}}}}"#.to_string()),
+        ] {
+            assert_eq!(
+                npu_signal(t.path(), body.as_deref()),
+                Err(NoNpu::FlmEngineMissing),
+                "{body:?}"
+            );
+            assert_eq!(report(t.path(), body.as_deref())["reason"], "flm-npu-engine-missing");
+        }
+        // And system-info alone is not enough: no AMD device, no AMD token.
+        let t = tree(&[("accel0", "habanalabs", true)]);
+        assert_eq!(
+            npu_signal(t.path(), Some(YOGA_SYSTEM_INFO)),
+            Err(NoNpu::NoIntelNpu)
+        );
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(
+            npu_signal(t.path(), Some(YOGA_SYSTEM_INFO)),
+            Err(NoNpu::NoAccelClass)
+        );
+    }
+
+    #[test]
+    fn the_existing_reason_tokens_are_unchanged() {
+        assert_eq!(
+            [
+                NoNpu::NoAccelClass,
+                NoNpu::AmdNpuOnly,
+                NoNpu::NoIntelNpu,
+                NoNpu::DeviceNodeMissing,
+                NoNpu::OpenvinoEngineMissing,
+            ]
+            .map(NoNpu::token),
+            [
+                "no-accel-class",
+                "amd-npu-not-openvino",
+                "no-intel-npu",
+                "intel-npu-device-node-missing",
+                "openvino-npu-engine-missing",
+            ]
+        );
+        assert_eq!(TOKEN, "npu:intel:openvino");
+    }
+
+    #[test]
+    fn a_token_never_selects_the_other_vendors_row() {
+        let s = select_row(&roles(), &[AMD_TOKEN, "gpu", "cpu"], None);
+        assert_ne!(s.row.as_deref(), Some("N"));
+        let s = select_row(&roles(), &[TOKEN, "gpu", "cpu"], None);
+        assert_eq!(s.row.as_deref(), Some("N"));
+        assert_eq!(roles()["placement"]["rows"]["NF"]["requires"], AMD_TOKEN);
+        assert_eq!(roles()["placement"]["rows"]["NF"]["engine"], "flm");
     }
 }

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: agent-roles-are-counted-in-the-first-turn-and-dropped-first
+    field: status
+    value: completed
+    ts: "2026-12-21T02:35:01Z"
+    host: doris
+
+events:
+  - packet_id: agent-roles-are-counted-in-the-first-turn-and-dropped-first
+    event:
+      type: completed
+      ts: "2026-12-21T02:35:01Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: 0b34e143d1b86d1f27103fcd4c7d1b24b3a99a93
+  - packet_id: agent-roles-are-counted-in-the-first-turn-and-dropped-first
+    event:
+      type: note
+      ts: "2026-12-21T02:35:01Z"
+      host: doris
+      summary: |-
+        #2696 landed.

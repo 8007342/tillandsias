@@ -364,7 +364,7 @@ fault.
 ```bash
 KH=~/.config/tillandsias/host-push/known_hosts
 K=~/.config/tillandsias/host-push/$(hostname -s).ed25519
-ALIAS=$(awk '/^@cert-authority/{print $2; exit}' "$KH")
+ALIAS=$(awk '/^@cert-authority/{print $(2); exit}' "$KH")
 
 GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=yes \
   -o HostKeyAlias=$ALIAS -o BatchMode=yes -o IdentitiesOnly=yes -i $K -p 2223" \

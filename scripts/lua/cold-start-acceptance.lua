@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1625-9qyw, order:1663-6mns, spec:local-web-preview, spec:inference-engine-slots
 -- @env XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 --
@@ -715,10 +716,14 @@ podman exec "$f" sh -c 'tr -d "\r" < /tmp/flutter-run.log | grep -E "hot reload|
     log_line("7d title after r: " .. tostring(t2))
     local smsg, sline = call7d("browser.screenshot", '{"window_id":"' .. win .. '"}', 60)
     local shot = payload(smsg)
-    if shot and type(shot.data) == "string" then
-        fs.write(OUT .. "/flutter-after-reload.png.b64", shot.data)
+    -- 2065-9hfj: the tool answers with a path in the forge, not the picture.
+    if shot and type(shot.path) == "string" and shot.path:match("^/[%w%._/-]+%.png$") then
+        local b64 = inside([[
+f=$(podman ps --format '{{.Names}}' --filter 'name=macron.*-forge')
+podman exec "$f" base64 -w0 ]] .. shot.path)
+        fs.write(OUT .. "/flutter-after-reload.png.b64", b64.stdout or "")
     end
-    log_line("7d screenshot: " .. ((shot and shot.data) and ("png, base64 " .. #shot.data .. " chars") or ("none: " .. sline:sub(1, 200))))
+    log_line("7d screenshot: " .. ((shot and shot.path) and ("png, " .. tostring(shot.bytes) .. " bytes at " .. shot.path) or ("none: " .. sline:sub(1, 200))))
     if not seen_after then fail("flutter-hot-reload-not-seen:" .. tostring(t2)) end
 
     -- `q` ends the session; the shim's disconnect stops the sibling and the

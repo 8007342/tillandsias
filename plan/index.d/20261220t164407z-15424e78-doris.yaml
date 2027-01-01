@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-existing-distro-vhdx-is-made-sparse-so-freed-ext4-space-returns-to-ntfs
+    field: next_action
+    value: 'Operator decision first: may the tray convert an existing distro disk to sparse? WSL 2.5.8 refused --set-sparse true over potential data corruption and asked for --allow-unsafe (microsoft/WSL issue 13075). WSL 3.0.2 dropped that flag and shows an experimental warning instead (microsoft/WSL PR 41726); no Microsoft statement found by 2026-12-20 says the corruption cause is fixed. The disk holds the Vault and the forges'' data. If yes: add the sparse ensure beside wslconfig_ensure.rs for WSL 3.0.2 and later, never passing --allow-unsafe; the builder distro is the operator''s and is reported, not changed.'
+    ts: "2026-12-20T16:44:07Z"
+    host: doris
+    replaces_sha256: "ebe760ddc419fad0ea002541fd60ebff05d216821197aff7a8b7f1aef15da54c"
+
+events:
+  - packet_id: windows-existing-distro-vhdx-is-made-sparse-so-freed-ext4-space-returns-to-ntfs
+    event:
+      type: note
+      ts: "2026-12-20T16:44:07Z"
+      host: doris
+      summary: |-
+        Checked what Microsoft says about sparse disks before building; the risk is the operator's to accept.

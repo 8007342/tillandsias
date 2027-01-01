@@ -1,0 +1,31 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-blender-render-without-a-graphics-card-is-refused-early
+    field: status
+    value: implemented
+    ts: "2027-01-01T00:57:52Z"
+    host: lenovinha
+    agent_id: linux-lenovinha-claude-20270101t005750z
+
+events:
+  - packet_id: a-blender-render-without-a-graphics-card-is-refused-early
+    event:
+      type: progress
+      ts: "2027-01-01T00:57:52Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20270101t005750z
+      summary: |-
+        status 'implemented' (not terminal) with evidence_refs: land:383aa5ab0564b1b48fdb051addd5172c99a75e82
+  - packet_id: a-blender-render-without-a-graphics-card-is-refused-early
+    event:
+      type: note
+      ts: "2027-01-01T00:57:52Z"
+      host: lenovinha
+      agent_id: linux-lenovinha-claude-20270101t005750z
+      summary: |-
+        PR 2850 landed. Arms 7 and 8 of test-flutter-shim-fallback.lua fail on the old client. Not yet tried through a real lane; the operator has not confirmed the written rule (gpu-driver-guard tasks 10 and 11).

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:1274-cbk7, order:1303-2d5g, order:2164-desp, order:2387-lrg2, spec:spec-traceability
 -- @env PATH
 -- preflight: gate-only — runs scripts/run-litmus-test.sh end to end (the whole litmus runner)

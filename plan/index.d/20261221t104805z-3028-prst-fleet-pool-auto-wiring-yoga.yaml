@@ -1,0 +1,114 @@
+packets:
+  - packet_id: fleet-pool-auto-wiring
+    order: 3028-prst
+    title: "a fresh host joins the fleet pool with no manual step: every step hand-done on 2026-12-20 is automated by a mapped row"
+    status: ready
+    unscoreable: "unpinnable-until-the-guard-exists: the red-first test named in exit_criteria is written with the fix"
+    priority: p1
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3028-ryh4, 3028-h4ja, 3028-keue, 3028-fwx5, 3028-8djv, 3028-6aee, 2940-tey7, 2540-tres, 2936-rsgq, 2932-v7kd, 3013-fpiu, 3015-zbrg, 3009-tau8]
+    context: "Operator direction 2026-12-20: hand-wire the pool once, record every manual step, make later launches wire themselves. The log and the mapping are in plan/issues/fleet-pool-wiring-2026-12-20.md. Filed by yoga at macuahuitl-fedora's request."
+    exit_criteria:
+      - "on today's code a fresh host joining the pool needs at least one manual step in plan/issues/fleet-pool-wiring-2026-12-20.md"
+      - "every row mapped in plan/issues/fleet-pool-wiring-2026-12-20.md is implemented, and a fresh host joins the pool with none of those steps"
+    verifiable_closure: "plan/issues/fleet-pool-wiring-2026-12-20.md mapping table: every row implemented, plus one fresh-host join recorded with no manual step"
+    events:
+    - {type: filed, ts: "2026-12-21T10:48:05Z", host: yoga, summary: "filed from the coordinator's pool wiring log"}
+  - packet_id: inference-residency-lease-per-forge-request
+    order: 3028-ryh4
+    title: "a forge request holds a residency lease on its model, instead of the global config/manual-residency file that pauses the stray-unload watch for everyone"
+    status: ready
+    unscoreable: "unpinnable-until-the-guard-exists: the red-first test named in exit_criteria is written with the fix"
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3028-prst, 2941-5cc6]
+    events:
+    - {type: filed, ts: "2026-12-21T10:48:05Z", host: yoga, summary: "filed from the pool wiring log (3028-prst)"}
+    context: "macuahuitl touched config/manual-residency 16:39 to 22:54 on 2026-12-20 so a hand-loaded model was not evicted (plan/issues/fleet-pool-wiring-2026-12-20.md). Local Models work (memo/doris); yoga does not implement it without the operator's go-ahead."
+    exit_criteria:
+      - "on today's code keeping a hand-loaded model resident needs the global manual-residency file"
+      - "a lease taken by one forge request keeps that model resident and expires with the request; other models are still unloaded"
+  - packet_id: pinned-model-manifest-pulled-and-verified-by-the-lane
+    order: 3028-h4ja
+    title: "a pinned model manifest {repo, file, snapshot, sha256} is pulled and its sha256 verified by the inference lane, not by hand"
+    status: ready
+    unscoreable: "unpinnable-until-the-guard-exists: the red-first test named in exit_criteria is written with the fix"
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3028-prst]
+    events:
+    - {type: filed, ts: "2026-12-21T10:48:05Z", host: yoga, summary: "filed from the pool wiring log (3028-prst)"}
+    context: "lenovinha pulled Goedel-Prover-V2-8B by hand (sha256 919203ed…914c02, snapshot 43fab68); yolanda read licences and sha256 through the Hugging Face API by hand (plan/issues/fleet-pool-wiring-2026-12-20.md). Local Models work (memo/doris)."
+    exit_criteria:
+      - "on today's code a model outside the image is pulled and hashed by hand"
+      - "the lane pulls a manifest entry, refuses on a sha256 mismatch, and names the licence before the pull"
+  - packet_id: lean-front-builds-its-image-on-first-use-without-jq
+    order: 3028-keue
+    title: "the lean front builds tillandsias-lean on first use, as other lanes build theirs, with no jq"
+    status: ready
+    unscoreable: "unpinnable-until-the-guard-exists: the red-first test named in exit_criteria is written with the fix"
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3028-prst, 3025-9dji]
+    events:
+    - {type: filed, ts: "2026-12-21T10:48:05Z", host: yoga, summary: "filed from the pool wiring log (3028-prst)"}
+    context: "lenovinha built images/lean plus a jq layer by hand on 2026-12-20 (plan/issues/fleet-pool-wiring-2026-12-20.md); yoga had no Lean image on 2026-12-21. jq is outside the image policy."
+    exit_criteria:
+      - "on today's code the first lean call on a host with no tillandsias-lean image fails instead of building it"
+      - "the first lean call builds the image once and runs; nothing in the path needs jq"
+  - packet_id: router-asks-the-tray-for-sign-in-before-dialling
+    order: 3028-fwx5
+    title: "the router asks the tray whether this host is signed in before it dials a fleet backend, instead of an operator reading the tray log"
+    status: ready
+    unscoreable: "unpinnable-until-the-guard-exists: the red-first test named in exit_criteria is written with the fix"
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3028-prst, 2540-tres]
+    events:
+    - {type: filed, ts: "2026-12-21T10:48:05Z", host: yoga, summary: "filed from the pool wiring log (3028-prst)"}
+    context: "doris read the sign-in state from the tray log by hand on 2026-12-20 (plan/issues/fleet-pool-wiring-2026-12-20.md). Router work: Local Models (memo/doris)."
+    exit_criteria:
+      - "on today's code the router has no way to learn the sign-in state before it dials"
+      - "a signed-out host refuses with a named reason before any dial; a signed-in host dials"
+  - packet_id: inference-bench-verb-with-a-free-memory-guard
+    order: 3028-8djv
+    title: "a bench verb measures prefill and decode per lane, and refuses to load a model when free memory is short"
+    status: ready
+    unscoreable: "unpinnable-until-the-guard-exists: the red-first test named in exit_criteria is written with the fix"
+    priority: p3
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3028-prst, 3027-t2sp, 3013-fpiu]
+    events:
+    - {type: filed, ts: "2026-12-21T10:48:05Z", host: yoga, summary: "filed from the pool wiring log (3028-prst)"}
+    context: "Every host benched by hand on 2026-12-20; a ten-lemma run was void because the prompt cache filled RAM (plan/issues/fleet-pool-wiring-2026-12-20.md). Its numbers feed 3027-t2sp's per-lane TTFT. Local Models work (memo/doris)."
+    exit_criteria:
+      - "on today's code each bench is a hand-run curl loop and nothing stops a load into short memory"
+      - "the verb prints prefill/decode/TTFT per lane in one line each and refuses with refused:bench:free-memory when the model's cost exceeds free memory"
+  - packet_id: init-names-a-newer-stray-tag-and-offers-to-untag
+    order: 3028-6aee
+    title: "--init names the newer stray image tag it refuses over, and offers to untag it, instead of an operator untagging by hand"
+    status: ready
+    unscoreable: "unpinnable-until-the-guard-exists: the red-first test named in exit_criteria is written with the fix"
+    priority: p2
+    owner_host: any
+    pickup_role: linux
+    depends_on: []
+    related: [3028-prst]
+    events:
+    - {type: filed, ts: "2026-12-21T10:48:05Z", host: yoga, summary: "filed from the pool wiring log (3028-prst)"}
+    context: "yoga's --init refused over a stray 18.2 tag on 2026-12-20 and it was untagged by hand (plan/issues/fleet-pool-wiring-2026-12-20.md). Untagging is refused while a live process (a stale tray) still uses the image."
+    exit_criteria:
+      - "on today's code the refusal does not say which tag or how to clear it"
+      - "--init names the tag and the process using it, offers to untag it, and never untags an image a live process uses"

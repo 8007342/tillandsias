@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-small-wsl-vm-stops-taking-connections-when-its-memory-is-fragmented
+    field: next_action
+    value: 'A first attempt to reproduce it failed (doris, 2026-12-20, 20:37-20:40 UTC, forge closed): a program held 2 GB and gave back every other 4 KiB page, yet 1,395 new connections in 170 s all worked. The free blocks of 1 MiB and more were left untouched (DMA32 orders 8-10 kept about 460 MB), and the kernel can move the program''s pages anyway. The real failures came after a day of uptime, probably with memory the kernel cannot move. Next: use up the large free blocks too, or reproduce with page cache and many containers. Then compare vm.compaction_proactiveness and vm.min_free_kbytes. The tray could set them at VM start through kernelCommandLine in .wslconfig, which it already writes.'
+    ts: "2026-12-20T20:40:53Z"
+    host: doris
+    replaces_sha256: "1a6f04b896a58fd9199a9c52ab764be01041e7c1a3e17e0cca893864ed895563"
+
+events:
+  - packet_id: a-small-wsl-vm-stops-taking-connections-when-its-memory-is-fragmented
+    event:
+      type: note
+      ts: "2026-12-20T20:40:53Z"
+      host: doris
+      summary: |-
+        First reproduction attempt, doris 2026-12-20 20:37-20:40 UTC

@@ -1,0 +1,21 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: experts-exact-verbatim-span-not-ambiguous
+    field: status
+    value: completed
+    ts: "2026-12-19T11:56:48Z"
+    host: memo
+
+events:
+  - packet_id: experts-exact-verbatim-span-not-ambiguous
+    event:
+      type: completed
+      ts: "2026-12-19T11:56:48Z"
+      host: memo
+      summary: |-
+        status 'completed' with evidence_refs: PR #2587 merged: exact-mode close-set ambiguity now answers when every stating section agrees on one value (stated_answer), citing path:line, authority tier and canonical_source; disagreement stays ambiguous; 3 arms

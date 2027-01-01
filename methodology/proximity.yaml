@@ -68,10 +68,13 @@ proximity:
       Obligations earn CentiColons only when evidence is queryable and the linked
       artifact exists at the cited revision.
     evidence_credit:
-      spec_exists_and_active: 0.10
+      # The credits add up to 1.00 (2997-fh7r; scripts/lua/check-evidence-credit-sum.lua).
+      # They added up to 1.10 until 2026-12-20. The two that only need the
+      # requirement to be written down gave up 0.05 each.
+      spec_exists_and_active: 0.05
       # ORDER 976-suab. PAYABLE SINCE 2026-09-03, AND IT WAS NOT BEFORE.
       #
-      # This weight paid ten percent of evidence credit for a property NO
+      # This weight then paid ten percent of evidence credit for a property NO
       # artifact had: zero of 177 spec files carried an identifier, and a
       # committed-ref grep at v56.9.2.1 returned exactly one occurrence in the
       # whole repository — this line. The lattice model's cross-release
@@ -88,7 +91,7 @@ proximity:
       # is: it enforces that identifiers EXIST and are UNIQUE. It cannot check
       # that the RIGHT identifier was kept across an edit — see
       # `requirement_identity_across_edits` below, which is author judgement.
-      requirement_has_stable_id: 0.10
+      requirement_has_stable_id: 0.05
       implementation_trace_present: 0.15
       litmus_positive_passes: 0.20
       litmus_negative_passes: 0.20

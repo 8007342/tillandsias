@@ -106,3 +106,31 @@ fn a_helper_child_gets_the_base_environment_only() {
         "control: TILLANDSIAS_* passes: {out}"
     );
 }
+
+// 2974-q53a: on Windows the process ends without C's exit-time flush, so the
+// last block a script gave to io.write (all of a short output) never arrived.
+#[test]
+fn everything_written_with_io_write_arrives() {
+    for n in [1usize, 1000, 4096, 9000, 100_000] {
+        let o = run(&format!("io.write(string.rep('a', {n}))\n"), &[], &[]);
+        assert_eq!(o.status.code(), Some(0), "{}", s(&o.stderr));
+        assert_eq!(o.stdout.len(), n, "bytes that arrived of {n}");
+    }
+}
+
+#[test]
+fn the_verdict_comes_after_what_io_write_wrote() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir(d.path().join(".git")).unwrap();
+    let f = d.path().join("decider.lua");
+    std::fs::write(&f, "io.write('first\\n')\nverdict.ok('x')\n").unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_tillandsias-plan"))
+        .args(["script", "run"])
+        .arg(&f)
+        .current_dir(d.path())
+        .output()
+        .unwrap();
+    let out = s(&o.stdout);
+    assert!(out.starts_with("first\n"), "{out:?} {}", s(&o.stderr));
+    assert!(out.trim_end().ends_with("ok:x"), "{out:?}");
+}

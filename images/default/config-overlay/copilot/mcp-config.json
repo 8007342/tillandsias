@@ -23,6 +23,12 @@
       "command": "/home/forge/.config-overlay/mcp/forge-plan.sh",
       "args": [],
       "tools": ["*"]
+    },
+    "lean": {
+      "type": "local",
+      "command": "/usr/local/bin/lean-mcp",
+      "args": [],
+      "tools": ["*"]
     }
   }
 }

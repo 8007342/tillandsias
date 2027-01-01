@@ -1,0 +1,17 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: litmus-degraded-no-yq-warns-once-then-returns-a-verdict-anyway
+    field: next_action
+    value: |-
+      Measured on trunk by doris, 2026-12-19, by reading the corpus: 5 litmus commands contain the word yq and only 1 runs it (litmus-no-unprotected-plan-ledger-readers.yaml:71, the base-only-reader step). That step prints ok when yq is absent, because empty output counts as success. The other 4 only search for or write the word, yet the runner's DEGRADED line counts them as untrustworthy. Left: make that one step answer could-not-run (rc 3 with a could-not-run: line, 2730-zzzk) without yq, or read the file another way, and stop counting a mere mention. Coordinator: a step that could not run must never print PASS.
+
+      Fixed by doris on work/871-4c3u, 2026-12-19: without yq, a step whose command calls it is could-not-run and is not executed; a mention is not counted. A step with assert_exit is still judged by that. Close it once the PR lands.
+
+      doris, 2026-12-19: PR 2636 met criterion 2 but not criterion 1: the step read could-not-run while the test line and the final status still read PASS. A second PR on work/871-4c3u prints PASS(degraded:no-yq) on both, and only for a run where a test that calls yq ran without it. Close it when that lands.
+    ts: "2026-12-19T21:41:56Z"
+    host: doris

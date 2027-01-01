@@ -1,3 +1,4 @@
+#!/usr/bin/env -S tillandsias-plan script run
 -- @trace order:736-mcy3, order:2858-qdfp, spec:ci-release
 -- @env PATH HOME XDG_RUNTIME_DIR
 --
@@ -40,6 +41,7 @@
 
 local fixture = require "common.fixture"
 local T = fixture.new("nix-toolbox")
+if fixture.posix_shell() ~= "bash" then T:skip("windows-has-no-nix") end
 
 local ROOT = fixture.repo_root()
 local SCRIPT_REL = "scripts/nix-toolbox.sh"

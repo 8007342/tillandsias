@@ -1,0 +1,30 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: expert-index-copies-are-deleted-after-a-new-one-is-published
+    order: 3121-wbzz
+    title: "forge-expert-corpus.sh keeps the served index copy and the one before it, instead of one copy per commit"
+    status: in_progress
+    kind: bug
+    priority: p1
+    desired_release: v0.5
+    pickup_role: linux
+    capability_tags: [local-experts, spec-index, disk, bash, rust]
+    size: M
+    depends_on: []
+    related: [2934-qdpy, 2937-xdxy, 2657-2i7f, 2995-u4dq, 3073-254s, 3121-9a9k]
+    owned_files: [images/default/forge-expert-corpus.sh, images/default/lib-common.sh, crates/tillandsias-plan/src/project_embed.rs, scripts/lua/test-forge-expert-corpus-prune.lua, openspec/litmus-tests/litmus-forge-expert-corpus-prune.yaml]
+    verifiable_closure: "litmus:forge-expert-corpus-prune passes with 11 arms, and arms 1, 2, 3, 4, 6, 8 and 9 are red on the script before the fix."
+    context: |
+      REPORTED by the coordinator 2026-12-31. On macuahuitl one project held 27 index copies, about 40 GB, at about 1.5 GB each. Free space on the drive all forges share fell from 64 to 35 GB in two hours with nine builders at work. Two other projects held 4.4 and 6.6 GB of old copies.
+      CAUSE, by reading. images/default/forge-expert-corpus.sh builds the index for every project without its own producer. It published <root>/<fingerprint>/ on each corpus change and had no code to delete one. scripts/spec-index-ensure.sh, which only this repository uses, already keeps 3 copies of about 96 MB, so it is left as it is.
+      SECOND CAUSE. The background project embed of a replaced copy went on to the end of its queue, holding its lock for as long as the host was busy, so that copy could not be deleted safely.
+      A build started with any amount of free space.
+    exit_criteria:
+      - "After a publish, and at every forge start, only the served copy and the one it replaced remain, besides copies in use."
+      - "A copy that is being embedded, or was replaced within the grace period, is not deleted. Owners are judged by heartbeat age, not pid, because forges sharing the cache share a hostname."
+      - "Staging left by a killed run is removed once its heartbeat is 900 s old."
+      - "With free space below twice the served copy, or below 10 GiB, no build starts, the served copy stays, and the reason is printed once."
+      - "A project embed stops when `current` names another copy."
+    next_action: "Fix is on work/3121-wbzz. After a release with it, check a forge that held several copies: two remain."
+    events:
+      - {type: filed, ts: "2026-12-31T14:24:37Z", host: yoga, agent_id: linux-yoga-claude, summary: "Filed and taken at the coordinator's request."}

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: windows-regime-litmus-preconditions-measure
+    field: status
+    value: completed
+    ts: "2026-12-19T07:35:30Z"
+    host: windows
+
+events:
+  - packet_id: windows-regime-litmus-preconditions-measure
+    event:
+      type: completed
+      ts: "2026-12-19T07:35:30Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 21a570d6c 15 litmus run on Git Bash and in WSL, verdicts in the reason
+  - packet_id: windows-regime-litmus-preconditions-measure
+    event:
+      type: note
+      ts: "2026-12-19T07:35:30Z"
+      host: windows
+      summary: |-
+        Measured on doris 2026-12-19, not yolanda. The 15 litmus files hold every listed precondition; inference-supervise is a step of dead-tray-run-is-reaped. GIT BASH before the fixes: FAIL codex-safe-state-shape and no-credentials-at-rest (ln -s copies), FAIL smoke-lock-fd-isolation-shape (System32 find.exe); SKIP concurrent-forge-shared-stack-safety (no flock); PASS for the other 11, with named step skips for no systemd-run (headless-least-privilege), no podman engine (mirror-sshd-posture, ssh-lane-sidecar, mirror-host-cert, studio-custom-nodes), no forge image (runtime-ca-trust, standard-gitconfig, gitconfig-quarantine), no installed binary (cache-recovery) and Linux-only tests (dead-tray-run); forge-config-trust passed. WSL (tillandsias-build, root, no podman, no systemd-run) before the fixes: FAIL concurrent-forge-shared-stack-safety (no session bus); headless-least-privilege ended in the runner's own ENV-FAIL, podman not on PATH, which the gate already reads as could-not-run; the other 13 PASS, with the same podman, image and binary step skips. FAIL rows: 2968-wxgq, 2968-yhip, 2968-fpqb, fixed in the same PR.

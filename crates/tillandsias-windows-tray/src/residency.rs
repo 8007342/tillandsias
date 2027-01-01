@@ -232,6 +232,19 @@ pub fn swap_fits(need_mib: u64, home_need_mib: u64, m_without_add_back: &Measure
     need_mib + room_margin_mib(&m) <= ram_budget_mib(&m)
 }
 
+/// The host's RAM for the relay's /health memory block (order 2918-gnyp).
+pub struct TrayRam;
+
+impl tillandsias_lemonade_relay::memory::HostRamMeter for TrayRam {
+    fn measure(&self) -> Option<tillandsias_lemonade_relay::memory::HostRam> {
+        let m = measure_host(0)?;
+        Some(tillandsias_lemonade_relay::memory::HostRam {
+            total_mib: m.ram_total_mib,
+            available_mib: m.ram_available_mib,
+        })
+    }
+}
+
 /// The tray's room check for the relay's chat guard (windows-small only).
 pub struct TrayRoom;
 

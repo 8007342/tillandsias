@@ -137,6 +137,59 @@ pub fn decide_downgrade(
     }
 }
 
+/// 3028-6aee: every tag newer than `app_version`, in podman's order.
+/// Unparseable tags (`:latest`, `:sha256-…`) are never counted, as in
+/// [`decide_downgrade`].
+pub fn newer_tags(app_version: &str, image_tags: &[String]) -> Vec<String> {
+    let Some(app) = parse_app_version(app_version) else {
+        return Vec::new();
+    };
+    image_tags
+        .iter()
+        .filter(|tag| {
+            tag.rsplit_once(':')
+                .and_then(|(_, v)| parse_app_version(v))
+                .is_some_and(|v| v > app)
+        })
+        .cloned()
+        .collect()
+}
+
+/// 3028-6aee: what the operator can do about each newer tag, as plain lines
+/// (the installer rule: no prompt). A tag no container uses gets the exact
+/// command that removes only that name (`podman untag <tag> <tag>`; a bare
+/// `podman untag <image>` would drop every name the image has). A tag a
+/// container still uses is never offered: the containers are named instead,
+/// because untagging under a live enclave (a stale tray's proxy, yoga
+/// 2026-12-18) breaks it.
+pub fn stray_tag_advice(tags: &[(String, Vec<String>)]) -> String {
+    if tags.is_empty() {
+        return String::new();
+    }
+    let mut free = Vec::new();
+    let mut held = Vec::new();
+    for (tag, users) in tags {
+        if users.is_empty() {
+            free.push(format!("  podman untag {tag} {tag}"));
+        } else {
+            held.push(format!(
+                "  {tag}: used by {}, not offered; stop what started them first",
+                users.join(", ")
+            ));
+        }
+    }
+    let mut out = String::from("\n\nIf those newer images are strays (a build you no longer run):");
+    if !free.is_empty() {
+        out.push_str("\n  these names no container uses; removing them keeps the image data:\n");
+        out.push_str(&free.join("\n"));
+    }
+    if !held.is_empty() {
+        out.push_str("\n  these are in use and must not be untagged while they run:\n");
+        out.push_str(&held.join("\n"));
+    }
+    out
+}
+
 /// The operator-facing refusal text.
 ///
 /// Written to be actionable from the message alone: it names both versions,
@@ -323,5 +376,56 @@ mod tests {
             decide_downgrade("dev", &tags(&["x:v9.9.999999.9"]), false),
             None
         );
+    }
+
+    /// 3028-6aee: every newer tag is listed (not only the newest), and
+    /// unparseable or older tags never are.
+    #[test]
+    fn every_newer_tag_is_listed() {
+        let all = tags(&[
+            "localhost/tillandsias-git:v0.4.261218.2",
+            "localhost/tillandsias-proxy:v0.4.261218.2",
+            "localhost/tillandsias-forge:v0.4.261218.1",
+            "localhost/tillandsias-forge:latest",
+            "localhost/tillandsias-forge:v0.4.261201.1",
+        ]);
+        assert_eq!(
+            newer_tags("0.4.261218.1", &all),
+            tags(&[
+                "localhost/tillandsias-git:v0.4.261218.2",
+                "localhost/tillandsias-proxy:v0.4.261218.2",
+            ])
+        );
+        assert!(newer_tags("dev", &all).is_empty());
+    }
+
+    /// 3028-6aee: a tag no container uses gets the exact single-name untag;
+    /// a tag a container uses is never offered, and its users are named.
+    /// Plain lines, no prompt.
+    #[test]
+    fn untag_is_offered_only_for_names_no_container_uses() {
+        let advice = stray_tag_advice(&[
+            ("localhost/tillandsias-git:v0.4.261218.2".into(), vec![]),
+            (
+                "localhost/tillandsias-proxy:v0.4.261218.2".into(),
+                vec!["tillandsias-proxy".into()],
+            ),
+        ]);
+        assert!(
+            advice.contains(
+                "  podman untag localhost/tillandsias-git:v0.4.261218.2 localhost/tillandsias-git:v0.4.261218.2"
+            ),
+            "{advice}"
+        );
+        assert!(
+            !advice.contains("podman untag localhost/tillandsias-proxy"),
+            "{advice}"
+        );
+        assert!(advice.contains("used by tillandsias-proxy"), "{advice}");
+        assert!(
+            !advice.contains('?'),
+            "a plain message, not a question: {advice}"
+        );
+        assert_eq!(stray_tag_advice(&[]), "");
     }
 }

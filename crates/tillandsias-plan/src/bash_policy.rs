@@ -40,6 +40,9 @@ pub const RETIREMENT_CONDITION: [&str; 3] = [
     "(c) the operator flips the Bash tool's default",
 ];
 
+/// Closes every refusal the hook prints: it cancels the whole Bash call.
+pub const NOTHING_RAN: &str = "note: nothing in this command ran, not only the part named above. If it held other commands, run them again on their own.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Allow,
@@ -705,29 +708,75 @@ pub fn judge_merge(t: &MergeTarget, lookup: Result<String, String>) -> Option<Cl
     }
 }
 
-/// The hook's resolution: run `gh` (bounded by `timeout 10`) for each merge
+/// How long the hook waits for `gh` to resolve a pull request's head.
+pub const MERGE_LOOKUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Run `cmd` with stdin closed and return its stdout, or an error when it cannot
+/// start, exits non-zero, or is still running at `deadline` (then it is killed).
+/// The deadline is kept here, not by an external `timeout`: on Windows that name
+/// resolves to System32's TIMEOUT.EXE, a pause command that rejects the
+/// arguments, so every lookup failed and every merge was refused (3061-kvuj).
+pub fn run_bounded(
+    mut cmd: std::process::Command,
+    deadline: std::time::Duration,
+) -> Result<String, String> {
+    use std::io::Read;
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut out = child.stdout.take().expect("piped stdout");
+    let mut err = child.stderr.take().expect("piped stderr");
+    let out_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        b
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err.read_to_end(&mut b);
+        b
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => break st,
+            None if start.elapsed() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "no answer within {} s; stopped",
+                    deadline.as_secs()
+                ));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
+    if !status.success() {
+        return Err(format!(
+            "exited {} {}",
+            status.code().map_or("by signal".into(), |c| c.to_string()),
+            String::from_utf8_lossy(&stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+/// The hook's resolution: run `gh` (bounded by MERGE_LOOKUP_DEADLINE) for each merge
 /// target and judge it. `gh_program` is `gh` in production.
 pub fn resolve_merges(cmd: &str, gh_program: &str) -> Option<Classification> {
     for t in merge_targets(cmd) {
         let lookup = match merge_lookup_argv(&t) {
             None => Err("the command does not name the pull request literally".to_string()),
-            Some(argv) => match std::process::Command::new("timeout")
-                .arg("10")
-                .arg(gh_program)
-                .args(&argv)
-                .stdin(std::process::Stdio::null())
-                .output()
-            {
-                Err(e) => Err(format!("gh: {e}")),
-                Ok(o) if !o.status.success() => Err(format!(
-                    "gh exited {} {}",
-                    o.status
-                        .code()
-                        .map_or("by signal".into(), |c| c.to_string()),
-                    String::from_utf8_lossy(&o.stderr).trim()
-                )),
-                Ok(o) => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
-            },
+            Some(argv) => {
+                let mut c = std::process::Command::new(gh_program);
+                c.args(&argv);
+                run_bounded(c, MERGE_LOOKUP_DEADLINE).map_err(|e| format!("gh: {e}"))
+            }
         };
         if let Some(c) = judge_merge(&t, lookup) {
             return Some(c);
@@ -871,7 +920,149 @@ fn stage_env_preauthorises(
     )
 }
 
+/// ORDER 3122-3wc6: a stage as the shell sees it: the words it passes and reads,
+/// and whether its stdout goes to a file. Works on RAW words, so a quoted `>`
+/// stays an argument. `cat > plan/x.md <<'E'` WRITES that path; until this, the
+/// rule below took the target for a file being read and refused the write.
+fn split_redirects(stage: &[String]) -> (Vec<String>, bool) {
+    #[derive(PartialEq)]
+    enum Next {
+        Word,
+        Out(bool),
+        In,
+        Skip,
+    }
+    let mut words = Vec::new();
+    let mut to_file = false;
+    let mut next = Next::Word;
+    for raw in stage {
+        let mut rest = raw.as_str();
+        while !rest.is_empty() {
+            let op = redirect_at(rest);
+            let (before, after) = rest.split_at(op.unwrap_or(rest.len()));
+            // `2>`: digits touching the operator are its descriptor.
+            let is_fd = op.is_some()
+                && next == Next::Word
+                && !before.is_empty()
+                && before.chars().all(|c| c.is_ascii_digit());
+            if !before.is_empty() && !is_fd {
+                let w = unquote(before);
+                match next {
+                    Next::Out(true) if !w.starts_with("/dev/") && !w.starts_with("/proc/") => {
+                        to_file = true
+                    }
+                    Next::Word | Next::In => words.push(w),
+                    _ => {}
+                }
+                next = Next::Word;
+            }
+            if op.is_none() {
+                break;
+            }
+            let run = after.chars().take_while(|c| *c == '>').count();
+            if run > 0 {
+                next = Next::Out(!is_fd || before == "1");
+                rest = &after[run..];
+            } else {
+                let run = after.chars().take_while(|c| *c == '<').count();
+                rest = &after[run..];
+                // `<<<` takes a string, `<` a file that is read.
+                next = if run == 1 { Next::In } else { Next::Skip };
+            }
+        }
+    }
+    (words, to_file)
+}
+
+/// The first unquoted `>` or `<` of a raw word. A `$(…)`, a backtick span and
+/// a process substitution `<(…)` are not redirects of this stage.
+fn redirect_at(raw: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut depth = 0usize;
+    let mut chars = raw.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (Some('\''), '\'') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => {
+                chars.next();
+            }
+            (Some(q), _) if q == c => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"' | '`') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth = depth.saturating_sub(1),
+            (None, '<' | '>') if depth == 0 && !matches!(chars.peek(), Some((_, '('))) => {
+                return Some(i);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Classify one raw Bash-tool command.
+/// ORDER 3073-2eep: in a FORGE, reading the plan, specs or docs with grep, rg
+/// or cat is steered to the expert tools, which answer with citations. Returns
+/// the path that matched. Never fires under a dependency tree (.lake/,
+/// node_modules/, target/, vendor/, .git/), where no tool covers the files.
+/// Words after a `#` are a comment, not arguments. A redirect's target is
+/// written, not read, and a `cat` into a file is a write (3122-3wc6); a grep or
+/// rg into a file is still a search by hand.
+fn expert_tool_first(stage: &[String]) -> Option<String> {
+    let (words, to_file) = split_redirects(stage);
+    let argv = argv_of(&words);
+    let prog = cp::program_name(argv.first()?);
+    if to_file && prog == "cat" {
+        return None;
+    }
+    if !matches!(prog.as_str(), "grep" | "egrep" | "fgrep" | "rg" | "cat") {
+        return None;
+    }
+    const DEPS: [&str; 5] = [".lake/", "node_modules/", "target/", "vendor/", ".git/"];
+    const STEERED: [&str; 4] = ["plan/", "openspec/", "cheatsheets/", "research/"];
+    let mut hit = None;
+    for w in argv.iter().skip(1) {
+        if w.starts_with('#') {
+            break;
+        }
+        if w.starts_with('-') {
+            continue;
+        }
+        // Only project-relative paths: an absolute or ~ path (a skill.s SKILL.md,
+        // a file outside the checkout) is nothing the expert tools index.
+        if w.starts_with('/') || w.starts_with('~') || w.starts_with('$') {
+            continue;
+        }
+        let p = w.trim_start_matches("./");
+        if DEPS
+            .iter()
+            .any(|d| p.starts_with(d) || p.contains(&format!("/{d}")))
+        {
+            return None;
+        }
+        let dir = format!("{}/", p.trim_end_matches('/'));
+        if hit.is_none()
+            && (STEERED
+                .iter()
+                .any(|s| dir.starts_with(s) || p.contains(&format!("/{s}")))
+                || p.ends_with(".md"))
+        {
+            hit = Some(w.clone());
+        }
+    }
+    hit
+}
+
+/// The `# no-tool: <reason>` escape for [`expert_tool_first`]: the reason, when
+/// the command's last line ends with one that is not empty.
+fn no_tool_reason(cmd: &str) -> Option<String> {
+    let last = cmd.trim_end().lines().last()?;
+    let at = last.rfind("# no-tool:")?;
+    let reason = last[at + "# no-tool:".len()..].trim();
+    (!reason.is_empty()).then(|| reason.to_string())
+}
+
 pub fn classify(cmd: &str, ctx: &Context) -> Classification {
     if let Some(t) = token_literal(cmd) {
         return Classification::deny(
@@ -924,6 +1115,7 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
 
     // Per stage: shell strings, then the policy floor's classes.
     let mut ask: Option<Classification> = None;
+    let mut no_tool: Option<String> = None;
     for p in &lexed.pipelines {
         for stage in p {
             if let Some(how) = string_crosses_boundary(stage) {
@@ -956,6 +1148,24 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
                     ),
                     "never merge: give the user the PR URL and let them press Merge in the GitHub web UI",
                 );
+            }
+            if ctx.host_kind == cp::HostKind::Forge
+                && let Some(path) = expert_tool_first(stage)
+            {
+                // 3073-2eep: agent-facing wording approved by the operator 2026-12-24.
+                match no_tool_reason(cmd) {
+                    Some(reason) => no_tool = Some(reason),
+                    None => {
+                        return Classification::deny(
+                            "expert-tool-first",
+                            &format!(
+                                "`{}` reads {path} by hand; the forge's expert tools answer that with citations and a freshness check",
+                                cp::program_name(&argv[0])
+                            ),
+                            "ask instead: plan_answer or plan_query for the plan, spec_answer for openspec specs, experts_retrieve for code, docs and cheatsheets. If no tool covers this, end the command with `# no-tool: <reason>` and it runs (the reason is logged)",
+                        );
+                    }
+                }
             }
             // A plain shell string is the bridge's business only in shape 6.
             if cp::is_shell_string_call(&argv) {
@@ -1053,7 +1263,17 @@ pub fn classify(cmd: &str, ctx: &Context) -> Classification {
             }
         }
     }
-    ask.unwrap_or_else(Classification::allow)
+    if let Some(a) = ask {
+        return a;
+    }
+    match no_tool {
+        // Logged under its reason, so the escape stays visible (3073-2eep).
+        Some(reason) => Classification {
+            rule: format!("no-tool:{reason}"),
+            ..Classification::allow()
+        },
+        None => Classification::allow(),
+    }
 }
 
 /// The context the hook runs in: cwd from the hook input, host kind from the
@@ -1196,6 +1416,56 @@ pub fn status_counts(workspace: &Path) -> (usize, usize, usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    fn shell(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", script]);
+        c
+    }
+    #[cfg(not(windows))]
+    fn shell(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[test]
+    fn run_bounded_returns_stdout_without_an_external_timeout() {
+        let out = super::run_bounded(shell("echo headref"), std::time::Duration::from_secs(10))
+            .expect("a fast command answers");
+        assert_eq!(out.trim(), "headref");
+    }
+
+    #[test]
+    fn run_bounded_reports_a_non_zero_exit() {
+        let e =
+            super::run_bounded(shell("exit 3"), std::time::Duration::from_secs(10)).unwrap_err();
+        assert!(e.starts_with("exited 3"), "{e}");
+    }
+
+    #[test]
+    fn run_bounded_stops_a_command_past_its_deadline() {
+        #[cfg(windows)]
+        let slow = shell("ping -n 30 127.0.0.1 >NUL");
+        #[cfg(not(windows))]
+        let slow = shell("sleep 30");
+        let t = std::time::Instant::now();
+        let e = super::run_bounded(slow, std::time::Duration::from_secs(1)).unwrap_err();
+        assert!(e.contains("no answer within 1 s"), "{e}");
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_missing_gh_still_fails_closed() {
+        let c = super::resolve_merges("gh pr merge 4", "gh-that-does-not-exist-3061")
+            .expect("an unresolvable lookup must classify");
+        assert_eq!(c.token, "refused:bash-policy:no-agent-merge");
+    }
+
     use super::*;
 
     fn ctx() -> Context {
@@ -1207,6 +1477,112 @@ mod tests {
         }
     }
 
+    // ── order 3073-2eep: plan/spec/docs reads go through the expert tools ──
+    fn forge() -> Context {
+        Context {
+            host_kind: cp::HostKind::Forge,
+            ..ctx()
+        }
+    }
+
+    #[test]
+    fn a_forge_grep_over_the_plan_is_steered_to_the_expert_tools() {
+        for cmd in [
+            "grep -rn foo plan/",
+            "rg 'Direction' plan/index.yaml",
+            "cat openspec/specs/x/spec.md",
+            "grep -n bar cheatsheets/a.md research/b.txt",
+            "cat README.md",
+            "git log -1 && grep -c x docs/notes.md",
+        ] {
+            let c = classify(cmd, &forge());
+            assert_eq!(c.rule, "expert-tool-first", "{cmd}");
+            assert_eq!(c.verdict, Verdict::Deny, "{cmd}");
+            let r = c.remedy.unwrap_or_default();
+            assert!(
+                r.contains("plan_answer")
+                    && r.contains("spec_answer")
+                    && r.contains("experts_retrieve"),
+                "{r}"
+            );
+            assert!(r.contains("# no-tool:"), "{r}");
+        }
+    }
+
+    #[test]
+    fn the_no_tool_comment_lets_it_through_and_names_its_reason() {
+        let c = classify(
+            "grep -rn foo plan/  # no-tool: counting lines for a report",
+            &forge(),
+        );
+        assert_eq!(c.verdict, Verdict::Allow);
+        assert_eq!(c.rule, "no-tool:counting lines for a report");
+        // An empty reason is not an escape.
+        assert_eq!(
+            classify("grep -rn foo plan/ # no-tool:", &forge()).rule,
+            "expert-tool-first"
+        );
+    }
+
+    /// 3122-3wc6, both kinds. The refusal cancels the whole compound command,
+    /// so a write read as a read silently skipped the commit after it.
+    #[test]
+    fn a_write_is_not_a_hand_read_and_a_read_still_is() {
+        for cmd in [
+            "cat > plan/x.md <<'E'\nbody\nE\ngit add -A && git commit -m x",
+            "cat <<'E' > plan/x.md\nbody\nE\n",
+            "cat >plan/x.md <<-'E'\nbody\nE\n",
+            "cat <<'E'>plan/x.md\nbody\nE\n",
+            "cat >> openspec/specs/x/spec.md <<'E'\nbody\nE\n",
+            "cat 1> README.md <<'E'\nbody\nE\n",
+            "cat > \"docs/a b.md\" <<'E'\nbody\nE\n",
+            "cat part1.md part2.md > docs/whole.md",
+            "cat a.txt > plan/x.md",
+            "grep -n foo src/a.rs > plan/out.md",
+            "rg foo src/ 2> plan/err.md",
+        ] {
+            assert_eq!(classify(cmd, &forge()).verdict, Verdict::Allow, "{cmd}");
+        }
+        for cmd in [
+            "cat plan/x.md",
+            "cat < plan/x.md",
+            "cat <plan/index.yaml",
+            "cat plan/x.md 2>/dev/null",
+            "cat plan/x.md 2> /tmp/err",
+            "cat plan/x.md >&2",
+            "cat plan/x.md > /dev/stdout",
+            "cat plan/x.md | head -5 > /tmp/y",
+            "cat > /tmp/y <<'E'\nbody\nE\ncat plan/x.md",
+            "grep '>' plan/x.md",
+            "cat 'a>b.md'",
+            "grep \\> plan/x.md",
+            "grep \"a > b\" README.md",
+            "grep -rn foo plan/ > /tmp/hits",
+            "grep -f <(echo x) plan/x.md",
+        ] {
+            assert_eq!(classify(cmd, &forge()).rule, "expert-tool-first", "{cmd}");
+        }
+    }
+
+    #[test]
+    fn dependency_trees_other_tools_and_bare_metal_are_never_steered() {
+        for cmd in [
+            "grep -rn Gronwall .lake/packages/mathlib/",
+            "rg foo node_modules/x/README.md",
+            "grep -rn foo target/doc/x.md",
+            "grep -rn foo src/",
+            "sed -n 1,5p plan/index.yaml",
+            "ls plan/",
+            "cat ~/.claude/skills/x/SKILL.md",
+            "cat /home/forge/.config-overlay/notes.md",
+        ] {
+            assert_eq!(classify(cmd, &forge()).verdict, Verdict::Allow, "{cmd}");
+        }
+        assert_eq!(
+            classify("grep -rn foo plan/", &ctx()).verdict,
+            Verdict::Allow
+        );
+    }
     #[test]
     fn heredoc_quoting_decides() {
         let bad = "cat > f <<EOF\nrun `openspec init` now\nEOF\n";

@@ -1,0 +1,18 @@
+packets:
+  - packet_id: windows-tray-sizes-the-wsl-vm-from-host-ram
+    order: 3032-dj7a
+    title: "the Windows tray sizes the WSL VM from the host's RAM, so a large host can run a Mathlib check"
+    status: ready
+    priority: p2
+    owner_host: memo
+    pickup_role: windows
+    depends_on: []
+    related: [2581-wmem, 2959-c7x8]
+    verifiable_closure: "cargo test -p tillandsias-windows-tray -- the_default_vm_memory_follows_host_ram"
+    context: "Live on memo 2026-12-21, tray 56.12.17.1: a 61 GB host got memory=2GB (wslconfig_ensure decide_memory, 4 GB failover). The VM had 1.9 GiB and queue.submit offered a 0.9 GiB ceiling for every class; one Lean process importing Mathlib peaks at 4.2 GB (measured by lean-forge on macuahuitl). Replacing the marked line with an unmarked memory=24GB is kept by the tray (tray.log: present and kept) and gave 23 GiB, with an 11.7 GiB build and heavy ceiling. A default install still needs that hand edit."
+    exit_criteria:
+      - "on today's code a 61 GB host with no user memory line gets memory=2GB"
+      - "the tray-owned size is chosen from host RAM; a small host still gets the 2 GB default with the 4 GB failover"
+      - "a memory= line without the tray's marker is still kept unchanged"
+    events:
+    - {type: filed, ts: "2026-12-22T02:20:15Z", host: memo, summary: "filed by memo at the coordinator's request, with live evidence from memo"}

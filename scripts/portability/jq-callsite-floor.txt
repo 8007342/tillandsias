@@ -23,8 +23,6 @@
 9 openspec/litmus-tests/litmus-project-answer-synthesis-refusal-typed.yaml
 1 openspec/litmus-tests/litmus-runtime-logging-schema-stability.yaml
 6 openspec/litmus-tests/litmus-terminal-status-vocabulary-shape.yaml
-14 scripts/bench-accel-lane.sh
-9 scripts/bench-inference-floor.sh
 1 scripts/build-image.sh
 2 scripts/check-nix-deps-stability.sh
 1 scripts/check-yaml-reader-availability.sh

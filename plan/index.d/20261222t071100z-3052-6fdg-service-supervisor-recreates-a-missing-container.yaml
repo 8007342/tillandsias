@@ -1,0 +1,29 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+packets:
+  - packet_id: service-supervisor-recreates-a-removed-container
+    order: 3052-6fdg
+    title: "The service supervisor re-creates a declared service whose container was removed, with backoff"
+    status: ready
+    kind: bug
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    related: [3040-3hhg, 3051-bn5c]
+    unscoreable: false
+    verifiable_closure: "A test that removes a supervised service's container shows the supervisor creating it again after the restart pause, and services.status answers running again with no services.ensure call; on today's code the same test fails."
+    context: >-
+      Coordinator, macuahuitl, 2026-12-22. supervise() restarts on exit with
+      podman start; if the container is gone, start fails and the supervisor
+      forgets the service, so services.status says stopped until something
+      calls services.ensure. A declared service that is missing while its
+      forge lives should be re-created from its declaration, with the same 5 s
+      to 5 min backoff, and the memory reservation kept.
+    exit_criteria:
+      - "A removed service container is re-created by the supervisor, with the existing backoff, while its forge runs; services.stop and the forge's exit still end it."
+      - "The test that removes the container fails on today's code."
+    events:
+      - type: filed
+        ts: "2026-12-22T07:11:00Z"
+        host: yoga
+        summary: "Filed from the coordinator's live lean-forge run on macuahuitl."

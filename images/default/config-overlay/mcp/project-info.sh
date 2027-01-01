@@ -14,6 +14,10 @@
 
 set -euo pipefail
 
+# 2974-q53a: jq.exe ends every line with CRLF, so `read` took detail="true\r" and plan_status
+# ignored detail=true on Windows. --binary writes plain newlines.
+case "${OSTYPE:-}" in cygwin*|msys*) jq() { command jq --binary "$@"; } ;; esac
+
 # Shared MCP usage telemetry (packet 682-m8ek). Best-effort, guarded; a no-op
 # fallback guarantees the symbol exists under `set -e` even if sourcing fails.
 for _mcp_log_cand in \

@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-relay-get-models-passes-upstream-catalog-metadata-for-approved-models
+    field: status
+    value: completed
+    ts: "2026-12-19T06:58:44Z"
+    host: windows
+
+events:
+  - packet_id: the-relay-get-models-passes-upstream-catalog-metadata-for-approved-models
+    event:
+      type: completed
+      ts: "2026-12-19T06:58:44Z"
+      host: windows
+      summary: |-
+        status 'completed' with evidence_refs: 4e038bfc2 get_models_passes_upstream_metadata_so_the_forge_router_finds_chat_models and get_models_metadata_stays_restricted_to_the_approved_set ok
+  - packet_id: the-relay-get-models-passes-upstream-catalog-metadata-for-approved-models
+    event:
+      type: note
+      ts: "2026-12-19T06:58:44Z"
+      host: windows
+      summary: |-
+        Landed 2026-12-02. Both named tests pass on doris at current trunk; the exit criteria ask for no live check.

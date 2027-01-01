@@ -1,0 +1,28 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: the-launch-step-can-measure-mcp-servers-whose-tools-come-from-the-host
+    field: status
+    value: completed
+    ts: "2026-12-20T16:12:01Z"
+    host: doris
+
+events:
+  - packet_id: the-launch-step-can-measure-mcp-servers-whose-tools-come-from-the-host
+    event:
+      type: completed
+      ts: "2026-12-20T16:12:01Z"
+      host: doris
+      summary: |-
+        status 'completed' with evidence_refs: a8dd460b04574a9b7966ea56b91603d090daaa9e
+  - packet_id: the-launch-step-can-measure-mcp-servers-whose-tools-come-from-the-host
+    event:
+      type: note
+      ts: "2026-12-20T16:12:01Z"
+      host: doris
+      summary: |-
+        PR 2685 landed. The first-turn guard covers all three criteria: the slim-32k tier keeps the Lean tools within budget, the size comes from the recorded tool list, and an unknown server stays unmeasured.

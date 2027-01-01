@@ -1,0 +1,22 @@
+packets:
+  - packet_id: yoga-lean-first-tier-npu-vs-igpu-measured
+    order: 3007-avci
+    title: "yoga, Qwen3-4B at a 4085-token prompt and 128 decode tokens: the XDNA2 NPU (FLM) prefills 2.9x faster than the 840M iGPU (Vulkan); decode is even at 18.5 tok/s; the CPU stays at 2-7% on both"
+    status: implemented
+    priority: p2
+    owner_host: yoga
+    pickup_role: linux
+    depends_on: []
+    verifiable_closure: "litmus:experts-plan-reports-npu (yoga's NPU row answers the pool's first-tier probe)"
+    context: |
+      Measured on yoga 2026-12-20 at the coordinator's request for the Lean pool. Local only: 127.0.0.1, no new downloads.
+      Same prompt, 3 runs each, temperature 0, streamed; the prompt cache was off on llama.cpp.
+      - NPU: FLM qwen3-it:4b (Qwen3-4B-Instruct-2507-NPU2), ctx 8192, rootless podman with /dev/accel/accel0.
+        Prefill 637-646 tok/s (FLM log 650-656), TTFT 6.3-6.4 s, decode 18.5-18.7 tok/s (FLM 18.7-18.9). CPU busy 2-7%.
+      - iGPU: llama.cpp b13056 Vulkan, Qwen3-4B-Q4_K_M, -ngl 99, reasoning off.
+        Prefill 216-228 tok/s, TTFT 17.9-19.0 s, decode 18.4-18.5 tok/s. CPU busy 3%.
+      For short Lean tactic proposals (long context, short output) the NPU is the faster first tier, about 12 s sooner per 4k
+      prompt, and it leaves the iGPU free for a second model. Lenovinha holds the first tier, so yoga is a backup or extra width.
+      Not measured: concurrent NPU+iGPU, and contexts above 8192.
+    events:
+    - {type: filed, ts: "2026-12-20T18:30:00Z", host: yoga, summary: "NPU vs iGPU first-tier numbers for the Lean pool"}

@@ -1,0 +1,22 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan set-field (order 636-9m79).
+#
+# The LWW channel below is named `status:` for historical reasons but
+# corrects ANY field (642-fedr). Re-declaring the packet under
+# `packets:` would be a G-Set no-op and would silently do nothing.
+status:
+  - packet_id: a-model-backend-on-another-fleet-host-serves-the-lean-forge
+    field: next_action
+    value: 'The operator decides on draft PR 2697: the design, the terms of the cloudflare/mesh image, and model text passing through Cloudflare. They also create one Mesh node per host and the two network policies. Then tasks 6.3 to 6.10 in the change.'
+    ts: "2026-12-20T18:41:57Z"
+    host: doris
+    replaces_sha256: "989b2d18f9a15a50f4ef72556d79fde824c5670214caaf20abcac5e7316d206b"
+
+events:
+  - packet_id: a-model-backend-on-another-fleet-host-serves-the-lean-forge
+    event:
+      type: note
+      ts: "2026-12-20T18:41:57Z"
+      host: doris
+      summary: |-
+        The operator chose Cloudflare Mesh over the relay Worker (relayed by macuahuitl).

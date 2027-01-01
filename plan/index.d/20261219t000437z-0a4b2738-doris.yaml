@@ -1,0 +1,18 @@
+# Ledger fragment — append-only, IMMUTABLE once written.
+# Written by: tillandsias-plan append-event (orders 699-usxc, 966-7umc).
+#
+# Events go to the OVERLAY, never to plan/index.yaml: a base write falls
+# outside the plan-only push lane and would oblige the writer to pass a full
+# ./build.sh --check, which is precisely the gate a floor host or a forge may
+# not be able to run. The fold reads events from fragments, so every reader
+# sees this exactly as it would a base append; `compact` folds it into the
+# base later, on a host that can afford the gate.
+events:
+  - packet_id: delegation-by-resource
+    event:
+      type: progress
+      ts: "2026-12-19T00:04:37Z"
+      agent_id: windows-doris-claude-20261219t000437z
+      host: doris
+      summary: |-
+        coldLoadRefused counts the context cache, at the request of memo (router owner). A cold load beside a resident large model now needs file size x 1.1 plus the cache at its ctx: 144 MiB per 1k tokens at f16 by default, 38 for Qwen4, scaled by the profile's ctk / ctv (q8_0 is 17/32). On unified memory the room is the smaller of free GPU memory and free RAM; unknown size, ctx or memory still refuses. With that, resourcesNow reads the Windows relay's tillandsias_memory from /health, whose free_mib already has the display reserve off. test-router-resident-guard.lua: 18 arms; 14 and 16 red on trunk, 15 and 17 red when the figure is read but only the file size is compared. Not run in a live forge. Open: one shared cache table with the lane's fit guard (2950-sviz), which uses 77 for the q8_0 4B; GPU 4B slim quality when it does fit.
