@@ -1,211 +1,63 @@
 # @trace spec:meta-orchestration
 #
 # Pins the host e2e-eligibility probe (plan order 60). The meta-orchestration
-# E2E Gates must consult a structured verdict (`eligible` | `skip:<reason>`)
-# emitted once per host run instead of re-deriving "no /run/user => no podman
-# user session => skip" in prose every cycle. This test falsifies drift in the
-# probe's grammar, its no-session/smoke-lock branches, and the skill's wiring.
+# E2E Gates consult one structured verdict (`eligible` | `skip:<reason>`) instead
+# of re-deriving "no /run/user => no podman user session => skip" in prose.
+#
+# The branches are driven by scripts/lua/test-e2e-preflight-live-runtime.lua, which
+# stubs uname, podman, lsof, flock, sysctl and wsl.exe, so Linux, Darwin and Windows
+# are all asserted on every host (2903-3qtg). Until then this file carried the stubs
+# inline, and each platform's arm only ever ran on that platform: one broken escape in
+# the Linux stub went unseen because it was verified on a Mac (1207-n96g).
 name: litmus:e2e-eligibility-probe-shape
 spec: meta-orchestration
 phase: pre-build
 description: >
-  Pin scripts/e2e-preflight.sh's e2e_eligibility_verdict probe: the
-  `eligibility` standalone mode, the falsifiable verdict grammar
-  ^(eligible|skip:[a-z0-9-]+)$, the deterministic no-user-session and
-  smoke-lock-held branches, the order-442 live-runtime-present branch (a live
-  forge / shared stack it did not launch must refuse the destructive reset),
-  and the meta-orchestration skill's consultation of the probe in its E2E
-  Gates.
+  Pin scripts/lua/e2e-preflight.lua: the verdict grammar
+  ^(eligible|skip:[a-z0-9-]+)$ on one line of stdout, the branches of all three
+  host platforms (no user session, smoke lock, broken podman, no hypervisor, no
+  wsl, and order 442's live-runtime-present, which keeps a smoke from wiping a
+  forge it did not start), no verdict at all when a question gets no answer, and
+  the meta-orchestration skill's consultation of the probe in its E2E Gates.
 severity: medium
 size: instant
 
 preconditions:
-  - workspace contains scripts/e2e-preflight.sh
+  - workspace contains scripts/lua/e2e-preflight.lua
+  - workspace contains scripts/lua/test-e2e-preflight-live-runtime.lua
   - workspace contains skills/meta-orchestration/SKILL.md
-  - podman binary is available in PATH
-  - shell utilities (grep, bash) are available in PATH
 
 critical_path:
-  - step: "probe defines e2e_eligibility_verdict and the standalone eligibility mode"
-    command: "grep -q 'e2e_eligibility_verdict()' scripts/e2e-preflight.sh && grep -q '\"eligibility\"' scripts/e2e-preflight.sh && echo 'ok: probe-defined'"
-    timeout_ms: 3000
-    expected_behavior: "ok: probe-defined"
+  - step: "every branch of every platform, under stubs"
+    command: "tillandsias-plan script run scripts/lua/test-e2e-preflight-live-runtime.lua"
+    timeout_ms: 60000
+    expected_behavior: "ok:e2e-preflight-live-runtime:"
 
-  - step: "a missing rootless runtime dir yields the deterministic no-session skip verdict"
-    command: "XDG_RUNTIME_DIR=/nonexistent-litmus-e2e-elig bash scripts/e2e-preflight.sh eligibility"
-    timeout_ms: 5000
-    expected_behavior: "skip:no-podman-user-session"
-
-  - step: "a held build-install smoke lock yields a deterministic lock skip verdict"
-    command: "tmp=$(mktemp -d) && mkdir -p \"$tmp/tillandsias-locks\" && { if command -v flock >/dev/null 2>&1; then exec 9>\"$tmp/tillandsias-locks/build-install-smoke-e2e.lock\"; flock -n 9; else mkdir -p \"$tmp/tillandsias-locks/build-install-smoke-e2e.lockdir\"; fi; XDG_RUNTIME_DIR=\"$tmp\" bash scripts/e2e-preflight.sh eligibility; rc=$?; rm -rf \"$tmp\"; exit \"$rc\"; }"
-    timeout_ms: 5000
-    expected_behavior: "skip:smoke-lock-held"
-
-  # ORDER 740-88hz. SPLIT: the grammar is asserted where it is free, and the
-  # live substrate keeps its own step with its budget named for what it buys.
-  #
-  # This step used to assert the grammar by running the REAL-verdict path,
-  # which calls `podman info` (twice) and `podman ps` — measured with a
-  # tripwire on yoga 2026-09-15: three podman invocations on that path, zero on
-  # the branch below. So an assertion about LINE SHAPE was paying for a
-  # container runtime, and when MSYS process-spawn pricing blew the original 5s
-  # budget the answer was to raise it to 60s (2026-08-16, windows). That
-  # stopped the red and left the cost in place: the budget was sized for the
-  # environment the grammar had accidentally acquired.
-  #
-  # Raising a budget so a grammar assertion can afford podman is 1187-iij8's
-  # shape one level down — there the fix was to COUNT a kill apart from a
-  # failed assertion, here it is to remove a cause rather than label it.
-  - step: "the probe emits exactly one well-formed verdict line (deterministic, no podman)"
-    # The same XDG seam step 2 above already uses, and for the same reason: it
-    # reaches a documented verdict before any podman call, so this budget is
-    # the grammar's own price. 0.004s on yoga against 0.183s for the live path.
-    # COUNTS TOTAL LINES AS WELL AS MATCHING ONES. The original assertion was
-    # `grep -c <grammar>` alone, which counts only lines that MATCH — so a
-    # stray warning, debug line or error text alongside a good verdict left the
-    # count at 1 and the step green. Measured on yoga 2026-09-15: with every
-    # emitter patched to print a second, non-matching line, this step passed.
-    # The probe's own contract is "Emits exactly one line on stdout", and only
-    # a total-line count can check that half of it.
-    command: "out=$(XDG_RUNTIME_DIR=/nonexistent-litmus-e2e-grammar bash scripts/e2e-preflight.sh eligibility); total=$(printf '%s\\n' \"$out\" | grep -c .); good=$(printf '%s\\n' \"$out\" | grep -cE '^(eligible|skip:[a-z0-9-]+)$'); if [ \"$total\" = \"1\" ] && [ \"$good\" = \"1\" ]; then echo \"ok: well-formed verdict (1 line)\"; else echo \"FAIL: total=$total well-formed=$good\"; exit 1; fi"
-    timeout_ms: 5000
-    expected_behavior: "ok: well-formed verdict"
-
-  - step: "the LIVE-substrate path also emits exactly one well-formed verdict line"
-    # SEPARATE, and deliberately still here: the deterministic step above cannot
-    # see a regression in the real-verdict path, which is the path every caller
-    # actually takes. Dropping it would trade an intermittent red for a blind
-    # spot — the fail-open trade this project keeps refusing.
-    #
-    # 60s is PODMAN'S price, not the grammar's, and it is written here so the
-    # next reader knows which of the two this budget is sized for. The original
-    # comment's evidence stands: MSYS process-spawn pricing under the harness
-    # blew 5s while the probe passed standalone in <1s (2026-08-16, windows),
-    # same treatment as 770-f6u4; see plan/issues/
-    # windows-red-meta-orchestration-litmus-2026-08-16.md.
-    # Same total-vs-matching fix as the step above: the live path is where a
-    # stray line is MOST likely (podman warnings land on stdout in some
-    # configurations), and it was exactly as blind.
-    command: "out=$(bash scripts/e2e-preflight.sh eligibility); total=$(printf '%s\\n' \"$out\" | grep -c .); good=$(printf '%s\\n' \"$out\" | grep -cE '^(eligible|skip:[a-z0-9-]+)$'); if [ \"$total\" = \"1\" ] && [ \"$good\" = \"1\" ]; then echo \"ok: well-formed verdict (1 line)\"; else echo \"FAIL: total=$total well-formed=$good\"; exit 1; fi"
+  - step: "the LIVE host gives exactly one well-formed verdict line"
+    # The stubs cannot see a stray line from the real podman, which is the path every
+    # caller takes. Counting only lines that MATCH hid a second, malformed line
+    # (740-88hz), so the total is counted too. 60 s is podman's price, not the grammar's.
+    # `podman info` can fail on a host where these steps run; that is still a verdict.
+    command: "mf_stage prod 0 OUT -- tillandsias-plan script run --helper scripts/lua/e2e-preflight.lua -- eligibility && mf_holds_ere OUT '^(eligible|skip:[a-z0-9-]+)$' && [ \"$(printf '%s\\n' \"$OUT\" | wc -l)\" -eq 1 ] && echo 'ok: well-formed verdict (1 line)'"
     timeout_ms: 60000
     expected_behavior: "ok: well-formed verdict"
 
   - step: "the meta-orchestration skill E2E Gates consult the probe"
-    command: "grep -q 'e2e-preflight.sh eligibility' skills/meta-orchestration/SKILL.md && echo 'ok: skill-consults-probe'"
+    command: "grep -qF 'scripts/lua/e2e-preflight.lua -- eligibility' skills/meta-orchestration/SKILL.md && echo 'ok: skill-consults-probe'"
     timeout_ms: 3000
     expected_behavior: "ok: skill-consults-probe"
-
-  - step: "a live tillandsias forge / shared stack yields skip:live-runtime-present (order 442)"
-    # ORDER 1207-n96g. THIS STEP ASSERTED A RETIRED ORACLE ON DARWIN.
-    #
-    # It stubbed podman and required skip:live-runtime-present — but 723-fndi
-    # removed podman from the Darwin path DELIBERATELY, because asking it there
-    # produced a verdict carrying no information: it printed
-    # skip:live-runtime-present both with nothing running AND with a live VM
-    # (measured 2026-08-17). A constant is not a probe. So the more thoroughly
-    # this step stubbed podman, the more certainly it failed on macOS —
-    # measured here before the fix: got "eligible", wanted
-    # "skip:live-runtime-present".
-    #
-    # THE DARWIN BRANCH DRIVES THE REAL PATH, not a skip marker. vz_guest_is_live
-    # documents TILLANDSIAS_VZ_IMAGE_OVERRIDE as existing "so the fixture can
-    # point this at a file it controls"; holding that file open makes lsof
-    # succeed and produces a GENUINE skip:live-runtime-present through the
-    # function every caller uses. The construction is lifted from
-    # `scripts/e2e-preflight.sh fixture`, which already asserts this case 4/4 on
-    # Darwin — it is the reference implementation, not something invented here.
-    #
-    # Declaring Darwin out of scope was the other available fix and is worse:
-    # the held-image case is the ONLY coverage the VZ liveness branch has, and
-    # the branch that keeps an e2e from wiping a live stack is exactly the one
-    # that must not go unasserted on the platform that owns it.
-    #
-    # The hold is 3s and killed as soon as the verdict is captured, so this
-    # stays inside the 5s budget: measured 1s end to end.
-    #
-    # ORDER 1207-n96g LEFT THE SAME SYMPTOM NEXT DOOR. The fix above cured
-    # Darwin and REGRESSED the non-Darwin stub in the same commit (e157abc56):
-    # the pre-fix command wrote the stub with `printf "%%s\\\\n"`, correctly
-    # doubled, and the uname rewrite halved both escapes to `%s\\n`. The OUTER
-    # printf then eats that `%s` as its own conversion with no argument, so the
-    # generated stub is `printf "\\n" "tillandsias-tillandsias-forge"` and
-    # `podman ps` prints ONE EMPTY LINE. live_runtime_is_present does
-    # `[ -z "$ps_out" ] && return 1` -> absent -> `eligible`. Measured on yoga
-    # 2026-09-16 on the bare host: expected skip:live-runtime-present, got
-    # eligible. That commit was verified on macOS, where uname takes the Darwin
-    # branch and this one never executes; its "STEP 7/8 [OK]" is true and says
-    # nothing about Linux or Windows.
-    #
-    # HENCE THE PREMISE ASSERT, which is the durable half. A stub that fails to
-    # describe a live world and a probe that stopped detecting one emitted the
-    # SAME BYTES — `eligible` — so the fixture's own breakage wore the colour of
-    # the defect it exists to catch, and sent a reader at the probe. The arm now
-    # proves its world exists before it reads any verdict. The Darwin branch has
-    # no symmetric assert (that the held image is visible to lsof) because it
-    # could not be measured from a Linux host; that gap is named, not fixed.
-    command: "tmp=$(mktemp -d); if [ \"$(uname -s)\" = Darwin ]; then img=\"$tmp/rootfs.img\"; echo x > \"$img\"; ( exec 9< \"$img\"; sleep 3 ) & holder=$!; sleep 1; out=$(TILLANDSIAS_VZ_IMAGE_OVERRIDE=\"$img\" XDG_RUNTIME_DIR=\"$tmp\" TILLANDSIAS_DESTRUCTIVE_RESET_OK= bash scripts/e2e-preflight.sh eligibility); kill \"$holder\" 2>/dev/null; wait \"$holder\" 2>/dev/null; else fake=\"$tmp/bin\"; mkdir -p \"$fake\"; printf '#!/usr/bin/env bash\\nif [ \"$1\" = ps ]; then printf \"%%s\\\\n\" \"tillandsias-tillandsias-forge\"; fi\\nexit 0\\n' >\"$fake/podman\"; chmod +x \"$fake/podman\"; if [ \"$(\"$fake/podman\" ps --format '{{.Names}}')\" != tillandsias-tillandsias-forge ]; then rm -rf \"$tmp\"; echo 'FAIL: stub premise broken -- the fake podman ps did not name a live forge, so this arm never built the world it asserts about'; exit 1; fi; out=$(PATH=\"$fake:$PATH\" XDG_RUNTIME_DIR=\"$tmp\" TILLANDSIAS_DESTRUCTIVE_RESET_OK= bash scripts/e2e-preflight.sh eligibility); fi; rm -rf \"$tmp\"; printf '%s\\n' \"$out\""
-    timeout_ms: 5000
-    expected_behavior: "skip:live-runtime-present"
-
-  - step: "ORDER 1202-jpzy: one `podman info` per invocation on the path that reaches the live checks"
-    # TRIPWIRE, NOT A STRIPPED PATH. The stub shadows ONLY podman and then execs
-    # nothing — it records the subcommand and answers, so the probe walks its
-    # real branches. A stripped PATH would change which branch runs and measure
-    # a different program.
-    #
-    # WHY THIS ARM EXISTS: e2e_eligibility_verdict ran `podman info` as its
-    # skip:podman-not-functional gate and then called live_runtime_is_present,
-    # whose own 723-fndi reachability check ran `podman info` again — two
-    # identical probes per invocation. On the pirria floor (740-88hz) `info` is
-    # 789/744/807ms warm against a whole-step 1557/1618ms, so the duplicate was
-    # ~48% of the step. Pre-fix result: FAILS — two, measured on yoga and
-    # pirria 2026-09-15.
-    command: "if [ \"$(uname -s)\" = Darwin ]; then t=$(mktemp -d); mkdir -p \"$t/bin\"; printf '#!/bin/sh\\necho \"$1\" >> \"%s/calls\"\\nexit 0\\n' \"$t\" > \"$t/bin/podman\"; chmod +x \"$t/bin/podman\"; out=$(PATH=\"$t/bin:$PATH\" TILLANDSIAS_VZ_IMAGE_OVERRIDE=\"$t/no-such-rootfs.img\" TILLANDSIAS_DESTRUCTIVE_RESET_OK= bash scripts/e2e-preflight.sh eligibility); n=0; [ -s \"$t/calls\" ] && n=$(wc -l < \"$t/calls\" | tr -d ' '); rm -rf \"$t\"; if [ \"$n\" = 0 ]; then echo \"ok: one-reachability-probe (darwin: the VZ image is the probe and podman is never asked, 723-fndi; podman calls=0; verdict=$out)\"; exit 0; fi; echo \"FAIL: darwin eligibility called podman $n time(s); 723-fndi says never (verdict=$out)\"; exit 1; fi; t=$(mktemp -d); mkdir -p \"$t/bin\"; printf '#!/usr/bin/env bash\necho \"$1\" >> \"%s/calls\"\nif [ \"$1\" = ps ]; then printf \"%%s\\\\n\" \"tillandsias-tillandsias-forge\"; fi\nexit 0\n' \"$t\" > \"$t/bin/podman\"; chmod +x \"$t/bin/podman\"; out=$(PATH=\"$t/bin:$PATH\" XDG_RUNTIME_DIR=\"$t\" TILLANDSIAS_DESTRUCTIVE_RESET_OK= bash scripts/e2e-preflight.sh eligibility); n=$(grep -c '^info$' \"$t/calls\" 2>/dev/null || echo 0); rm -rf \"$t\"; if [ \"$n\" = \"1\" ]; then echo \"ok: one-reachability-probe (verdict=$out)\"; else echo \"FAIL: podman info ran $n time(s) in one invocation, expected 1 (verdict=$out)\"; exit 1; fi"
-    timeout_ms: 20000
-    expected_behavior: "ok: one-reachability-probe"
-
-  - step: "NEGATIVE CONTROL (1202-jpzy): a podman whose `info` FAILS still yields skip:podman-not-functional"
-    # THE TRAP THE PACKET NAMED. skip:podman-not-functional exists BECAUSE info
-    # can fail, so it is exactly the verdict a careless de-duplication breaks —
-    # a memo that let either site trust an absent or stale answer would turn a
-    # reachability gate into an assumption (the 723-fndi shape). A green run
-    # never covers this verdict, because a green host's podman works.
-    #
-    # ORDER 1186-w3ph. NAMED SKIP ON MINGW/MSYS/CYGWIN — THE VERDICT IS
-    # UNREACHABLE THERE BY DESIGN. e2e-preflight.sh's Windows branch has no
-    # host-podman info gate: podman lives inside the WSL2 distro, so the branch
-    # probes wsl.exe instead (the July fix recorded in
-    # plan/issues/build-install-smoke-e2e-findings-2026-07-09-windows.md). The
-    # one info call this stub records there comes from live_runtime_is_present
-    # and is irrelevant to the verdict. Asserting skip:podman-not-functional on
-    # that branch pinned a verdict the platform never produces: red forever on
-    # the one locus, with nothing in the failure text to say why. The fix is
-    # this step, NEVER the probe — adding a host-podman gate to the Windows
-    # branch reintroduces the July defect (coordinator ruling, 2026-09-22).
-    command: "case \"$(uname -s)\" in MINGW*|MSYS*|CYGWIN*) echo 'skip:podman-info-gate-absent-on-windows-branch (podman lives in the WSL2 distro; e2e-preflight probes wsl.exe, 1186-w3ph)'; exit 0;; Darwin) echo 'skip:podman-info-gate-absent-on-darwin-branch (the Darwin substrate is the VZ guest and eligibility never asks podman, 723-fndi; the step above proves podman calls=0 there, 1418-bug2)'; exit 0;; esac; t=$(mktemp -d); mkdir -p \"$t/bin\"; printf '#!/usr/bin/env bash\necho \"$1\" >> \"%s/calls\"\n[ \"$1\" = info ] && exit 1\nexit 0\n' \"$t\" > \"$t/bin/podman\"; chmod +x \"$t/bin/podman\"; out=$(PATH=\"$t/bin:$PATH\" XDG_RUNTIME_DIR=\"$t\" bash scripts/e2e-preflight.sh eligibility); n=$(grep -c '^info$' \"$t/calls\" 2>/dev/null || echo 0); rm -rf \"$t\"; if [ \"$out\" = 'skip:podman-not-functional' ] && [ \"$n\" = \"1\" ]; then echo 'ok: unreachable-podman-still-refuses'; else echo \"FAIL: verdict=$out info-calls=$n\"; exit 1; fi"
-    timeout_ms: 20000
-    expected_behavior: "ok: unreachable-podman-still-refuses"
-
-  - step: "the live-runtime guard is wired into all three host branches (order 442)"
-    command: "mf_stage prod 0 OUT -- grep -c 'live_runtime_is_present' scripts/e2e-preflight.sh && mf_holds_ere OUT '^[3-9]|1[0-9]' && echo 'ok: live-runtime-guard-wired' || { echo 'FAIL: live_runtime_is_present not called in all branches'; exit 1; }"
-    timeout_ms: 3000
-    expected_behavior: "ok: live-runtime-guard-wired"
 
 observability:
   traces:
     - "@trace spec:meta-orchestration"
-  expected_log: "e2e-eligibility verdict probe pinned (grammar + no-session branch + smoke-lock branch + skill wiring)"
+  expected_log: "e2e-eligibility verdict probe pinned (grammar + every platform's branches + skill wiring)"
   log_fields:
     spec: "meta-orchestration"
     test: "e2e-eligibility-probe-shape"
-    artifact: "scripts/e2e-preflight.sh + skills/meta-orchestration/SKILL.md"
+    artifact: "scripts/lua/e2e-preflight.lua + skills/meta-orchestration/SKILL.md"
 
 rollback:
   on_failure: >
-    The e2e-eligibility probe drifted. Restore e2e_eligibility_verdict() in
-    scripts/e2e-preflight.sh emitting exactly one line matching
-    ^(eligible|skip:[a-z0-9-]+)$ (reasons: no-podman-binary,
-    no-podman-user-session, smoke-lock-held, podman-not-functional), the
-    `eligibility` standalone mode, and the E2E Gates consultation of
-    `scripts/e2e-preflight.sh eligibility` in skills/meta-orchestration/SKILL.md.
-  command: "grep -nE 'e2e_eligibility_verdict|eligibility|skip:(no-podman-binary|no-podman-user-session|smoke-lock-held|podman-not-functional)' scripts/e2e-preflight.sh | head -20"
+    The e2e-eligibility probe drifted: read the failing arm above. Never loosen a
+    refusal to make it pass; `eligible` lets a smoke wipe this host's runtime.
+  command: "tillandsias-plan script run scripts/lua/test-e2e-preflight-live-runtime.lua"

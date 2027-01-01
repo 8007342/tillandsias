@@ -41,9 +41,9 @@ critical_path:
     timeout_ms: 120000
   - step: "e2e preflight refuses a live runtime"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-e2e-preflight-live-runtime.lua 2>&1"
-    expected_behavior: "ok:e2e-preflight-live-runtime:7 arms"
+    expected_behavior: "ok:e2e-preflight-live-runtime:"
     assert_exit: 0
-    assert_output_contains: "ok:e2e-preflight-live-runtime:7 arms"
+    assert_output_contains: "ok:e2e-preflight-live-runtime:"
     timeout_ms: 120000
   - step: "embed endpoint derivation"
     command: "\"$(. scripts/plan-binary-probe.sh && resolve_plan_binary)\" script run scripts/lua/test-embed-endpoint-derivation.lua 2>&1"

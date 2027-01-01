@@ -710,7 +710,7 @@ gate ~100s), with a warm `~/.cargo` — a truly pristine home also pays crates.i
 downloads on top. That is the toolbox being built, not a hang. (The previous
 "minutes" figure here was an unmeasured inference written on a mutable host
 that never executes this path — b629bb379.)
-Second, `scripts/e2e-preflight.sh` carries NO immutability logic and will report
+Second, `scripts/lua/e2e-preflight.lua` carries NO immutability logic and will report
 `eligible` to you. Do not believe it: the skill's E2E table routes immutable
 Linux to `/smoke-curl-install-and-test-e2e` (test a PUBLISHED release), never to
 `/build-install-and-smoke-test-e2e` (test a LOCAL build). The preflight is
@@ -2090,7 +2090,8 @@ Run eligible e2e gates after worker drain:
 
 Before running any local-build e2e gate, consult the structured host-eligibility
 verdict instead of re-deriving the skip reason in prose: run
-`scripts/e2e-preflight.sh eligibility`, which prints exactly one line matching
+`tillandsias-plan script run --helper scripts/lua/e2e-preflight.lua -- eligibility`,
+which prints exactly one line matching
 `^(eligible|skip:[a-z0-9-]+)$`. Proceed with the local-build gate only on
 `eligible`; on any `skip:<reason>` (e.g. `skip:no-podman-user-session` in the
 Cowork sandbox, which has no `/run/user/<uid>`, or `skip:smoke-lock-held` when a

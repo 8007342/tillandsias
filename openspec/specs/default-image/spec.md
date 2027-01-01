@@ -808,7 +808,7 @@ as an explicit skip.
 #### Scenario: Forge without Podman remains a valid validation host
 
 - **WHEN** credential validation and the headless forge test target pass
-- **AND** `scripts/e2e-preflight.sh eligibility` emits a valid `skip:<reason>`
+- **AND** `scripts/lua/e2e-preflight.lua -- eligibility` emits a valid `skip:<reason>`
 - **THEN** the profile SHALL report e2e eligibility as `SKIP`
 - **AND** SHALL exit successfully with zero failures in its summary
 
