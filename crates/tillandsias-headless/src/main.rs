@@ -197,6 +197,9 @@ mod oom_posture;
 // 2067-dwqd: the tray names a container held at its memory.high.
 #[cfg(target_os = "linux")]
 mod memory_stall_watch;
+// 3124-4qie: names the project over its disk share when space is short.
+#[cfg(target_os = "linux")]
+mod disk_share;
 // @trace spec:gpu-driver-guard: every question to the NVIDIA driver, bounded.
 mod nvidia;
 // 1944-trsp: one tray per enclave (a lifetime flock), and a CLI that can tell.
@@ -20141,6 +20144,9 @@ async fn run_agent_container_attached(
     // 1913-ebv8: once it runs, the forge is the last oomd candidate in its slice.
     #[cfg(target_os = "linux")]
     oom_posture::guard_forge(container_name, debug);
+    // 3124-4qie: warns only, on its own thread; never delays or refuses a start.
+    #[cfg(target_os = "linux")]
+    disk_share::look(container_name);
 
     bringup_timer::report("forge-start", forge_started.elapsed().as_millis(), 0);
 

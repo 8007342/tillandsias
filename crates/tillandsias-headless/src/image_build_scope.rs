@@ -97,7 +97,7 @@ pub(crate) fn disk_preflight(image: &str, debug: bool) -> Result<(), String> {
 }
 
 /// `podman info --format {{.Store.GraphRoot}}`, once per process.
-fn graph_root() -> Option<&'static str> {
+pub(crate) fn graph_root() -> Option<&'static str> {
     static ROOT: OnceLock<Option<String>> = OnceLock::new();
     ROOT.get_or_init(|| {
         let out = tillandsias_podman::podman_cmd_sync()
