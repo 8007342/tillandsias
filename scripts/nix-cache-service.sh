@@ -128,7 +128,7 @@ PIN_SUBDIR="nix/var/nix/gcroots/tillandsias"
 _podman() { env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= podman "$@"; }
 
 # CAPABILITY, NOT `command -v nix` on the HOST — third instance of the
-# 799-tb7q second-criterion defect in this lane (after check-nix-deps-stability.sh
+# 799-tb7q second-criterion defect in this lane (after check-nix-deps-stability, now scripts/lua/check-nix-deps-stability.lua
 # and select-work-batch.sh, and alongside check-nix-builder-e2e.sh fixed in the
 # same pass). Judging by the host binary made the whole nix cache lane excuse
 # itself with `skip:nix-cache:no-nix` on a host where nix is reachable through

@@ -24,7 +24,6 @@
 1 openspec/litmus-tests/litmus-runtime-logging-schema-stability.yaml
 6 openspec/litmus-tests/litmus-terminal-status-vocabulary-shape.yaml
 1 scripts/build-image.sh
-2 scripts/check-nix-deps-stability.sh
 1 scripts/check-yaml-reader-availability.sh
 4 scripts/cycle-metrics.sh
 2 scripts/dev-inference-ensure.sh

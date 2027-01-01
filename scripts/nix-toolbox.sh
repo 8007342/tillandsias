@@ -126,7 +126,7 @@ PIN_SUBDIR="nix/var/nix/gcroots/tillandsias"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# The same four outputs scripts/check-nix-deps-stability.sh perturbs. Keep the
+# The same four outputs scripts/lua/check-nix-deps-stability.lua perturbs. Keep the
 # two lists in step: that script proves the deps closures are content-stable,
 # this one keeps them alive long enough for the stability to pay off.
 FLAKE_OUTPUTS=(
@@ -333,7 +333,7 @@ resolve_rung() {
 # `resolve_rung` is an ENSURE: its toolbox arm may `podman pull` a 400 MiB
 # fedora-toolbox image and `toolbox create`. That is correct for `ensure` and
 # `run`, and wrong for the two callers this exists for — a pre-push gate
-# (check-nix-deps-stability.sh) and the work selector
+# (scripts/lua/check-nix-deps-stability.lua) and the work selector
 # (select-work-batch.sh) — which merely ASK whether nix work is runnable here.
 # A question that answers itself by provisioning infrastructure changes the
 # gate's cost, which is why 777-amku left both callers on host `command -v nix`

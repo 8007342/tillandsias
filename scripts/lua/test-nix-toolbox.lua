@@ -254,12 +254,12 @@ end
 -- ── 13 the callers ask nix-toolbox.sh ────────────────────────────────────────
 do
     local bad = {}
-    for _, caller in ipairs({ "check-nix-deps-stability.sh", "lua/select-work-batch.lua", "lua/check-nix-builder-e2e.lua", "nix-cache-service.sh" }) do
+    for _, caller in ipairs({ "lua/check-nix-deps-stability.lua", "lua/select-work-batch.lua", "lua/check-nix-builder-e2e.lua", "nix-cache-service.sh" }) do
         local s = fs.read("scripts/" .. caller)
         if not s then bad[#bad + 1] = caller .. ": missing"
         else
             for _, l in ipairs(lines_of(s)) do
-                if not l:match("^%s*#") and has(l, "command -v nix") then bad[#bad + 1] = caller .. ": command -v nix"; break end
+                if not l:match("^%s*#") and not l:match("^%s*%-%-") and has(l, "command -v nix") then bad[#bad + 1] = caller .. ": command -v nix"; break end
             end
             if not has(s, "nix-toolbox.sh") then bad[#bad + 1] = caller .. ": does not consult nix-toolbox.sh" end
         end
