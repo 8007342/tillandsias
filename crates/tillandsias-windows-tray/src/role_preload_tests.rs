@@ -219,7 +219,7 @@ fn both_profiles_bound_chat_context() {
 #[tokio::test]
 async fn a_chat_model_load_body_carries_the_profile_ctx_size() {
     let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
-    let chat = "Qwen3-4B-Instruct-2507-GGUF";
+    let chat = "Qwen4-35B-A3B-GGUF";
     assert!(s.models.iter().any(|m| m == chat));
     let f = FakeLemonade::new(models_body(&[chat, EMBED_DEFAULT_MODEL], &[]), &[]);
     let (_s, sleep) = recorder();
@@ -714,16 +714,12 @@ async fn a_failed_load_that_blanks_the_resident_list_stops_the_run_unretried() {
 fn the_chat_policy_comes_from_the_windows_profile() {
     let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
     assert_eq!(p.ctx_size.map(u64::from), Some(role_map_ctx("windows")));
-    assert!(
-        p.roles.contains("Qwen3-4B-Instruct-2507-GGUF"),
-        "{:?}",
-        p.roles
-    );
+    assert!(p.roles.contains("Qwen4-35B-A3B-GGUF"), "{:?}", p.roles);
     assert!(
         !p.roles.contains("Qwen3-Embedding-0.6B-GGUF"),
         "the embedder is not a chat role"
     );
-    assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"), "{:?}", p.fat);
+    assert!(p.fat.contains("Qwen4-35B-A3B-GGUF"), "{:?}", p.fat);
     assert!(chat_policy(ROLE_MAP_JSON, "no-such-profile").is_err());
 }
 
@@ -782,14 +778,17 @@ fn every_windows_small_llamacpp_chat_model_limits_its_prompt_cache() {
     assert!(seen >= 2, "only {seen} llama.cpp chat models seen");
 }
 
-/// 2708-uk9j: the operator added Qwen3.8-27B-ThinkingCoder to THINK as a fat
-/// swap-in (2026-12-08); ChatGuard had refused it `not-a-role`.
+/// 2708-uk9j had added Qwen3.8-27B-ThinkingCoder to THINK as a fat swap-in
+/// (operator 2026-12-08). 2918-evwy (operator 2026-12-17): one big model on
+/// doris; a swap-in evicted Qwen4 live and a turn produced nothing, so the
+/// windows chat policy admits Qwen4 as its only fat model.
 #[test]
-fn the_windows_chat_policy_admits_the_27b_thinker_as_a_fat_swap_in() {
+fn the_windows_chat_policy_has_qwen4_as_its_only_big_model() {
     let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
-    let m = "Qwen3.8-27B-ThinkingCoder";
-    assert!(p.roles.contains(m), "{:?}", p.roles);
-    assert!(p.fat.contains(m), "{:?}", p.fat);
+    for m in ["Qwen3.8-27B-ThinkingCoder", "Qwen3.6-35B-A3B-MTP-GGUF"] {
+        assert!(!p.roles.contains(m), "{m}: {:?}", p.roles);
+    }
+    assert_eq!(p.fat.iter().collect::<Vec<_>>(), ["Qwen4-35B-A3B-GGUF"]);
 }
 
 // ── Per-model llamacpp_args (order 2708-mmnv) ───────────────────────────────
@@ -797,8 +796,12 @@ fn the_windows_chat_policy_admits_the_27b_thinker_as_a_fat_swap_in() {
 // aggregate at 4 concurrent vs 21.7 at --parallel 1. The value is policy in
 // the role map; these tests read it from there, never a literal.
 
+/// 2918-evwy: an inline map for the llamacpp_args mechanism (2708-mmnv); the
+/// windows profile no longer lists the GPU 4B, so it carries no entry.
+const ARGS_MAP: &str = r#"{"profiles":{"p":{"max_resident":3,"chat_ctx_size":32768,"preload":["Qwen3-4B-Instruct-2507-GGUF"],"llamacpp_args":{"Qwen3-4B-Instruct-2507-GGUF":"--parallel 4 --kv-unified"},"roles":{"FAST":["Qwen3-4B-Instruct-2507-GGUF","Qwen3.6-35B-A3B-MTP-GGUF"]}}}}"#;
+
 fn role_map_args(profile: &str, model: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
+    let v: serde_json::Value = serde_json::from_str(ARGS_MAP).unwrap();
     v["profiles"][profile]["llamacpp_args"][model]
         .as_str()
         .map(str::to_string)
@@ -807,8 +810,8 @@ fn role_map_args(profile: &str, model: &str) -> Option<String> {
 #[tokio::test]
 async fn the_windows_4b_preload_carries_its_role_map_llamacpp_args() {
     let chat = "Qwen3-4B-Instruct-2507-GGUF";
-    let want = role_map_args("windows", chat).expect("windows sets the 4B's llamacpp_args");
-    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let want = role_map_args("p", chat).expect("the map sets the 4B's llamacpp_args");
+    let s = preload_set(ARGS_MAP, "p").unwrap();
     let f = FakeLemonade::new(models_body(&[chat], &[]), &[]);
     let (_s, sleep) = recorder();
     let only = PreloadSet {
@@ -819,15 +822,15 @@ async fn the_windows_4b_preload_carries_its_role_map_llamacpp_args() {
     let loads = f.loads.lock().unwrap().clone();
     let v: serde_json::Value = serde_json::from_str(&loads[0]).unwrap();
     assert_eq!(v["llamacpp_args"], want.as_str());
-    assert_eq!(v["ctx_size"], role_map_ctx("windows"));
+    assert_eq!(v["ctx_size"], 32768);
     assert!(v.get("save_options").is_none());
 }
 
 #[tokio::test]
 async fn a_chat_model_without_an_args_entry_loads_without_llamacpp_args() {
     let chat = "Qwen3.6-35B-A3B-MTP-GGUF";
-    assert!(role_map_args("windows", chat).is_none());
-    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    assert!(role_map_args("p", chat).is_none());
+    let s = preload_set(ARGS_MAP, "p").unwrap();
     let f = FakeLemonade::new(models_body(&[chat], &[]), &[]);
     let (_s, sleep) = recorder();
     let only = PreloadSet {
@@ -842,8 +845,8 @@ async fn a_chat_model_without_an_args_entry_loads_without_llamacpp_args() {
 #[test]
 fn the_windows_chat_policy_carries_the_role_map_llamacpp_args() {
     let chat = "Qwen3-4B-Instruct-2507-GGUF";
-    let want = role_map_args("windows", chat).expect("windows sets the 4B's llamacpp_args");
-    let p = chat_policy(ROLE_MAP_JSON, "windows").unwrap();
+    let want = role_map_args("p", chat).expect("the map sets the 4B's llamacpp_args");
+    let p = chat_policy(ARGS_MAP, "p").unwrap();
     assert_eq!(p.llamacpp_args.get(chat), Some(&want));
     assert!(!p.llamacpp_args.contains_key("Qwen3.6-35B-A3B-MTP-GGUF"));
 }
@@ -882,15 +885,15 @@ fn the_windows_small_policy_starts_on_the_npu_4b_and_offers_no_27b() {
 
 /// 2918-evwy (operator 2026-12-17): on a doris-class host the coder and
 /// thinker are Qwen4-35B-A3B (measured there: loads in 44 s on the 890M,
-/// 16 tok/s with MTP drafts), Qwen3.6 behind it; it is a fat model and the
-/// one 35B the profile preloads.
+/// 16 tok/s with MTP drafts) and nothing behind it; it is the one fat model
+/// and the one 35B the profile preloads.
 #[test]
-fn the_windows_coder_is_qwen4_with_qwen36_behind_it() {
+fn the_windows_coder_is_qwen4_alone() {
     let roles: serde_json::Value = serde_json::from_str(ROLE_MAP_JSON).unwrap();
     let w = &roles["profiles"]["windows"];
     for role in ["CODE", "THINK"] {
         assert_eq!(w["roles"][role][0], "Qwen4-35B-A3B-GGUF", "{role}");
-        assert_eq!(w["roles"][role][1], "Qwen3.6-35B-A3B-MTP-GGUF", "{role}");
+        assert_eq!(w["roles"][role].as_array().unwrap().len(), 1, "{role}");
     }
     let p = chat_policy(ROLE_MAP_JSON, "windows").expect("windows profile");
     assert!(p.fat.contains("Qwen4-35B-A3B-GGUF"), "{:?}", p.fat);
@@ -947,4 +950,17 @@ fn the_windows_roles_name_exactly_one_npu_flm_model() {
     flm.sort_unstable();
     flm.dedup();
     assert_eq!(flm, ["qwen3-it-4b-FLM"]);
+}
+
+/// 2918-evwy (operator 2026-12-17): Qwen4 takes ~37 GB of doris's 62, and a
+/// GPU 4B loaded beside it as a fallback drove the host to 0 GB free. The
+/// windows chat roles are the NPU 4B and Qwen4 only, so nothing else lands on
+/// the GPU next to Qwen4.
+#[test]
+fn no_small_gpu_chat_model_is_a_windows_role() {
+    let s = preload_set(ROLE_MAP_JSON, "windows").unwrap();
+    let mut chat: Vec<&str> = s.chat.iter().map(String::as_str).collect();
+    chat.sort_unstable();
+    chat.dedup();
+    assert_eq!(chat, ["Qwen4-35B-A3B-GGUF", "qwen3-it-4b-FLM"]);
 }

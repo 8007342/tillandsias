@@ -551,14 +551,14 @@ local one, two = tostring(tbl(sb.one).sys or ""), tostring(tbl(sb.two).sys or ""
 local wsub = tbl(win.sub)
 out.line("subagent: windows first turn " .. tostring(wsub.tokens) .. " of " .. tostring(wsub.budget) .. "; system " .. tostring(sb.fullChars) .. " -> " .. #one .. " chars; pointer: " .. tostring(wsub.pointer))
 arm("18 SUB-NPU windows: a delegate turn with the full instruction files is stripped and served by the NPU 4B; without the launch file it goes where it went before",
-    id("one") == "qwen3-it-4b-FLM" and #one > 0 and #one < (tonumber(sb.fullChars) or 0) / 4 and id("offDelegate") == "Qwen3-4B-Instruct-2507-GGUF"
+    id("one") == "qwen3-it-4b-FLM" and #one > 0 and #one < (tonumber(sb.fullChars) or 0) / 4 and id("offDelegate") == "Qwen4-35B-A3B-GGUF"
         and (tonumber(wsub.tokens) or 1e9) <= (tonumber(wsub.budget) or 0), id("one") .. " off=" .. id("offDelegate") .. " sys=" .. #one)
 arm("19 SUB-POINTER the stripped prompt names every file left out and where to read it, keeps the slim facts and the text around the blocks",
     one:find("methodology.md", 1, true) ~= nil and one:find("web-services.md", 1, true) ~= nil and one:find("/home/forge/.config-overlay/opencode/instructions/", 1, true) ~= nil
         and one:find("forge-slim-facts.md\n", 1, true) ~= nil and one:find("END-OF-SYSTEM", 1, true) ~= nil and one:sub(1, 17) == "You are an agent.", one:sub(1, 400))
 arm("20 SUB-PREFIX two delegate turns send the same system prompt, byte for byte", one ~= "" and one == two, #one .. " vs " .. #two)
-arm("21 SUB-LONG a delegate turn past the NPU 4B after stripping goes to a wider model (the next delegate model; Qwen4 when only that is there), never a refusal",
-    id("long") == "Qwen3-4B-Instruct-2507-GGUF" and id("longBig") == "Qwen4-35B-A3B-GGUF" and tbl(sb.long).status == 200, id("long") .. " " .. id("longBig"))
+arm("21 SUB-LONG a delegate turn past the NPU 4B after stripping goes to Qwen4, the one wider windows model (2918-evwy), never a refusal",
+    id("long") == "Qwen4-35B-A3B-GGUF" and id("longBig") == "Qwen4-35B-A3B-GGUF" and tbl(sb.long).status == 200, id("long") .. " " .. id("longBig"))
 arm("22 SUB-OTHERS orchestrator and code turns are byte-identical with and without it, and so is a delegate turn of a profile without subagent_prompt",
     #tostring(tbl(sb.auto).body) == 64 and #tostring(tbl(sb.code).body) == 64 and #tostring(tbl(sb.offDelegate).body) == 64 and tbl(sb.auto).body == tbl(sb.offAuto).body and tbl(sb.code).body == tbl(sb.offCode).body
         and tbl(sb.nosubDelegate).body == tbl(sb.offDelegate).body, id("auto") .. " " .. id("offAuto") .. " nosub=" .. id("nosubDelegate"))
@@ -566,10 +566,10 @@ local path, grown_ok, moved = {}, true, false
 for i, g in ipairs(tbl(sb.grown)) do
     path[i] = tostring(g.id)
     if g.status ~= 200 or g.final then grown_ok = false end
-    if g.id == "Qwen3-4B-Instruct-2507-GGUF" then moved = true
+    if g.id == "Qwen4-35B-A3B-GGUF" then moved = true
     elseif g.id ~= "qwen3-it-4b-FLM" or moved then grown_ok = false end
 end
-arm("25 SUB-GROWS a delegate conversation starts on the NPU 4B, moves to the GPU 4B when it outgrows it, and is never refused",
+arm("25 SUB-GROWS a delegate conversation starts on the NPU 4B, moves to Qwen4 when it outgrows it, and is never refused",
     grown_ok and moved and path[1] == "qwen3-it-4b-FLM" and #path == 6, table.concat(path, " "))
 local perm, hg, tg = tbl(win.delegate_permission), tbl(tbl(r.winHuge).sub), r.winTight or {}
 arm("23 SUB-CONFIG the launch step changes only the delegate sub-agents; a huge AGENTS.md becomes their pointer; a model too small for the slim prompt, or no subagent_prompt, leaves the config as it was",

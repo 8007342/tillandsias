@@ -619,7 +619,7 @@ fn the_chat_policy_is_the_profiles_roles_ctx_and_fat() {
     );
     assert!(p.fat.is_empty(), "linux-cuda has no fat list");
     let (p, _) = chat_policy_from(ROLE_MAP_JSON, "windows");
-    assert!(p.fat.contains("Qwen3.6-35B-A3B-MTP-GGUF"));
+    assert!(p.fat.contains("Qwen4-35B-A3B-GGUF"));
     let (p, _) = chat_policy_from(r#"{"profiles":{"x":{"preload":["m"]}}}"#, "x");
     assert_eq!(p.ctx_size, None);
     assert!(p.roles.contains("m"));
