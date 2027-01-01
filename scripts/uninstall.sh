@@ -171,6 +171,26 @@ if [[ "$WIPE" == true ]]; then
     echo "    - tillandsias-forge:* container images"
     echo "    - tillandsias-web:* container images"
 fi
+# 3120-mmn5: the forge swap service is root-owned and only the binary knows its
+# files (swap_cmd::removal_paths), so the binary is asked and no path is listed
+# here. Any answer but a plain "no" counts as installed. An older binary without
+# the verb refuses it and answers nothing.
+SWAP_BIN=""
+if [[ "$IS_MACOS" != true ]]; then
+    if [ -x "$INSTALL_DIR/tillandsias" ]; then
+        SWAP_BIN="$INSTALL_DIR/tillandsias"
+    elif [[ "$IS_ROOT" == true && -x /usr/local/bin/tillandsias ]]; then
+        SWAP_BIN=/usr/local/bin/tillandsias
+    fi
+fi
+SWAP_INSTALLED=false
+if [ -n "$SWAP_BIN" ]; then
+    case "$("$SWAP_BIN" --swap status </dev/null 2>/dev/null || true)" in
+        *"swap-status:installed=no"*) ;;
+        *"swap-status:installed="*) SWAP_INSTALLED=true ;;
+    esac
+fi
+[[ "$SWAP_INSTALLED" == true ]] && echo "    - the forge swap service (system files; this needs administrator rights)"
 echo "    - the Tillandsias Preview CA (localhost only) from your browsers' trust stores"
 echo ""
 echo "  Your project files will NOT be touched."
@@ -208,8 +228,29 @@ if [ -x "$INSTALL_DIR/tillandsias" ]; then
         || echo "  Note: the Tillandsias Preview CA could not be removed from every browser trust store (see the line above)."
 fi
 
+# ── 3120-mmn5: remove the forge swap service ──────────────────
+# While the binary still exists. --if-idle refuses while a forge is using swap.
+# If this does not succeed the rest goes on, and the binary is KEPT: it holds
+# the only list of what to remove, so the command in the report still works.
+SWAP_REMAINS=false
+SWAP_WHY=""
+SWAP_IDLE_FLAG=" --if-idle"
+if [[ "$SWAP_INSTALLED" == true ]]; then
+    if ! _swap_out="$("$SWAP_BIN" --swap off --if-idle </dev/null)"; then
+        SWAP_REMAINS=true
+        case "$_swap_out" in
+            *"refused:swap-off:in-use"*) SWAP_WHY="A running forge is using it." ;;
+            *"unknown-argument:--if-idle"*) SWAP_IDLE_FLAG="" ;;
+            *) SWAP_WHY="It needs administrator rights, or it could not be removed." ;;
+        esac
+    fi
+fi
+# rm -f for a binary, except the one the swap service still needs.
+remove_binary() { [[ "$SWAP_REMAINS" == true && "$1" == "$SWAP_BIN" ]] || rm -f "$1"; }
+
 # ── Remove binaries ───────────────────────────────────────────
-rm -f "$INSTALL_DIR/tillandsias" "$INSTALL_DIR/tillandsias-uninstall"
+remove_binary "$INSTALL_DIR/tillandsias"
+rm -f "$INSTALL_DIR/tillandsias-uninstall"
 
 # ── Remove bundled libraries ──────────────────────────────────
 rm -rf "$LIB_DIR"
@@ -433,7 +474,8 @@ rm -f "$HOME/Library/LaunchAgents/com.tillandsias.tray.plist"
 SERVICE_HOME_REMOVED=false
 SERVICE_MODELS_NOT_SPARED=false
 if [[ "$IS_ROOT" == true ]]; then
-    rm -f "/usr/local/bin/tillandsias" "/usr/local/bin/tillandsias-uninstall"
+    remove_binary /usr/local/bin/tillandsias
+    rm -f /usr/local/bin/tillandsias-uninstall
     # 804-wfcu. `userdel -r` removes the account's HOME, and `rm -rf` finishes
     # the job, so both of these take $SERVICE_HOME/.cache/tillandsias/models
     # with them — the packaged service account's weights. That is defensible on
@@ -483,9 +525,15 @@ fi
 
 # ── Report ─────────────────────────────────────────────────────
 echo ""
-echo "  Uninstall complete. The following were removed:"
-echo ""
-echo "    - App binary"
+if [[ "$SWAP_REMAINS" == true ]]; then
+    echo "  Uninstall finished, except for the forge swap service. The following were removed:"
+    echo ""
+else
+    echo "  Uninstall complete. The following were removed:"
+    echo ""
+    echo "    - App binary"
+    [[ "$SWAP_INSTALLED" == true ]] && echo "    - Forge swap service"
+fi
 echo "    - Libraries"
 # 804-bpke: report what this run actually did, per platform and per mode.
 if [[ "$IS_MACOS" == true && "$WIPE" != true ]]; then
@@ -522,3 +570,12 @@ if [[ "$WIPE" != true ]]; then
     fi
 fi
 echo ""
+if [[ "$SWAP_REMAINS" == true ]]; then
+    printf -v _swap_q '%q' "$SWAP_BIN"
+    echo "  The forge swap service is STILL INSTALLED.${SWAP_WHY:+ $SWAP_WHY}"
+    echo "  The app binary was kept because it is needed to remove the service."
+    echo "  When no forge is running, this removes both:"
+    echo ""
+    echo "    sudo $_swap_q --swap off$SWAP_IDLE_FLAG && sudo rm -f $_swap_q"
+    echo ""
+fi

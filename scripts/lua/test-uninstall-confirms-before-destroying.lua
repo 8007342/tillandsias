@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tillandsias-plan script run
 -- @env PATH
--- @trace order:1437-evzi, order:2006-wahn, spec:host-state-lifecycle, order:2367-d5gx
+-- @trace order:1437-evzi, order:2006-wahn, spec:host-state-lifecycle, order:2367-d5gx, order:3120-mmn5
 --
 -- test-uninstall-confirms-before-destroying.lua — scripts/uninstall.sh asks once, before anything is
 -- removed (operator ruling 2026-10-08). Ported from the .sh of the same name.
@@ -108,6 +108,49 @@ rc, said = uninstall(h, { answer = "", env = { CLICOLOR_FORCE = "1", NO_COLOR = 
 T:arm("6 NO_COLOR wins over force", not text.contains(said, ESC), said)
 T:arm("6 and no colour run removed anything", has(h, ".local/bin/tillandsias"), "gone")
 
+-- 8 (3120-mmn5): the forge swap service goes while the binary that knows its files still exists.
+-- The binary here is a stub that logs each call; no real `--swap off` runs.
+local function with_swap(tag, status, off_out, off_rc)
+    local hh = home(tag)
+    local bin = W.rel .. "/" .. hh .. "/.local/bin/tillandsias"
+    fs.write(bin, "#!/bin/sh\necho \"$*\" >> \"" .. W.abs .. "/calls-" .. tag .. "\"\ncase \"$*\" in\n"
+        .. "'--swap status') echo '" .. status .. "' ;;\n'--swap off'*) echo '" .. off_out .. "'; exit " .. off_rc .. " ;;\nesac\n")
+    T:must{ "chmod", "+x", W.abs .. "/" .. hh .. "/.local/bin/tillandsias" }
+    return hh, function() local p = W.rel .. "/calls-" .. tag; return fs.exists(p) and fs.read(p) or "" end
+end
+local BIN, NAMED = ".local/bin/tillandsias", "forge swap service"
+local PARTIAL = "ok:swap-status:installed=unconfirmed-5/6:active=0:not-visible=/x"
+local calls
+h, calls = with_swap("sw-none", "ok:swap-status:installed=no:active=0:not-visible=/x", "", 0)
+rc, said = uninstall(h, { answer = "delete" })
+T:arm("8a not installed: never asked to remove it, never mentioned", rc == 0 and not text.contains(calls(), "--swap off")
+    and not text.contains(said:lower(), NAMED) and not has(h, BIN), calls() .. said)
+
+h, calls = with_swap("sw-cancel", PARTIAL, "", 0)
+rc, said = uninstall(h, { answer = "" })
+T:arm("8b it is listed before the one confirmation, and cancelling removes nothing", rc == 1 and text.contains(said, NAMED)
+    and not text.contains(calls(), "--swap off") and has(h, BIN), calls() .. said)
+
+h, calls = with_swap("sw-ok", PARTIAL, "ok:swap-off:prefix=/:removed=6:swapfiles=0", 0)
+rc, said = uninstall(h, { answer = "delete" })
+T:arm("8c unconfirmed counts as installed: removed only if idle, then the binary goes", rc == 0
+    and text.contains(calls(), "--swap off --if-idle\n") and text.contains(said, "- Forge swap service")
+    and text.contains(said, "Uninstall complete") and not has(h, BIN), calls() .. said)
+
+for _, c in ipairs({
+    { "sw-denied", "8d refused rights", "blocked:swap-off:needs-root", " --swap off --if-idle && sudo rm -f " },
+    { "sw-live", "8e a running forge", "refused:swap-off:in-use:1", "A running forge is using it." },
+    { "sw-old", "8f a binary without --if-idle", "refused:swap:unknown-argument:--if-idle", " --swap off && sudo rm -f " },
+}) do
+    h, calls = with_swap(c[1], PARTIAL, c[3], 1)
+    rc, said = uninstall(h, { answer = "delete" })
+    local cmd = "sudo " .. W.abs .. "/" .. h .. "/" .. BIN .. " --swap off"
+    T:arm(c[2] .. ": the rest goes, it says so, and keeps the binary its command needs", rc == 0
+        and text.contains(said, "STILL INSTALLED") and text.contains(said, c[4]) and text.contains(said, cmd) and has(h, BIN)
+        and not text.contains(said, "Uninstall complete") and not text.contains(said, "- App binary")
+        and not has(h, ".local/share/tillandsias") and not has(h, ".config/tillandsias"), said)
+end
+
 -- MUTATION, in the same sandbox.
 local src = fs.read(SUBJECT):gsub("\r\n", "\n")
 local function mutant(name, from, to)
@@ -122,5 +165,9 @@ T:arm("7 MUTATION an uninstaller that takes any answer removes on Enter", not ha
 h = home("m-notty")
 uninstall(h, { subject = mutant("no-terminal", 'confirm in a script." >&2\n        exit 1', 'confirm in a script." >&2') })
 T:arm("7 MUTATION one that does not stop without a terminal removes", not has(h, ".local/bin/tillandsias"), "kept")
+
+h = with_swap("sw-mutant", PARTIAL, "blocked:swap-off:needs-root", 1)
+uninstall(h, { answer = "delete", subject = mutant("drops-binary", 'remove_binary "$INSTALL_DIR/tillandsias"', 'rm -f "$INSTALL_DIR/tillandsias"') })
+T:arm("9 MUTATION one that always removes the binary loses what the command needs", not has(h, BIN), "kept")
 
 T:finish()

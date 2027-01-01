@@ -498,6 +498,16 @@ else
             and st_off == "ok:swap-status:installed=no:active=0",
         "left [" .. rest .. "] status on=[" .. st_on .. "] off=[" .. st_off .. "]")
 
+    -- 12b (3120-mmn5): what the uninstaller calls; `on` has no such flag.
+    local I = W.abs .. "/idle-root"
+    swapbin("--swap", "on", "--prefix", I, "--user", "tester")
+    local oi, ri = swapbin("--swap", "off", "--if-idle", "--prefix", I)
+    local on_i, on_r = swapbin("--swap", "on", "--if-idle", "--prefix", I, "--user", "tester")
+    T:arm("12b off --if-idle removes all six, and on --if-idle is refused",
+        ri == 0 and oi == "ok:swap-off:prefix=" .. I .. ":removed=6:swapfiles=0"
+            and on_r == 2 and on_i == "refused:swap:unknown-argument:--if-idle" and not exists(I .. "/usr/local/libexec/tillandsias-swap"),
+        "off=[" .. oi .. "] on=[" .. on_i .. "]")
+
     -- 12: NEGATIVE CONTROL — off with nothing installed removes nothing else.
     local N = W.abs .. "/empty-root"
     T:must{ "mkdir", "-p", N .. "/etc/polkit-1/rules.d", N .. "/var/swap" }

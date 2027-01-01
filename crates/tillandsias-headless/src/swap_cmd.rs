@@ -63,6 +63,7 @@ struct Opts {
     verb: String,
     prefix: Option<PathBuf>,
     user: Option<String>,
+    if_idle: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -75,6 +76,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     }
     let mut prefix = None;
     let mut user = None;
+    let mut if_idle = false;
     let mut j = i + 2;
     while j < args.len() {
         match args[j].as_str() {
@@ -88,11 +90,20 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 user = Some(args.get(j + 1).ok_or("user-needs-a-value")?.clone());
                 j += 2;
             }
+            "--if-idle" if verb == "off" => {
+                if_idle = true;
+                j += 1;
+            }
             "--debug" => j += 1,
             other => return Err(format!("unknown-argument:{other}")),
         }
     }
-    Ok(Opts { verb, prefix, user })
+    Ok(Opts {
+        verb,
+        prefix,
+        user,
+        if_idle,
+    })
 }
 
 fn valid_user(u: &str) -> bool {
@@ -335,7 +346,7 @@ fn status_line(root: &Path, swaps: Option<std::io::Result<String>>) -> String {
     };
     let active = match swaps {
         None => "0".to_string(),
-        Some(Ok(t)) => t.lines().filter(|l| is_forge_swap(l)).count().to_string(),
+        Some(Ok(t)) => active_count(&t).to_string(),
         Some(Err(_)) => "unknown".to_string(),
     };
     let mut line = format!("ok:swap-status:installed={installed}:active={active}");
@@ -343,6 +354,20 @@ fn status_line(root: &Path, swaps: Option<std::io::Result<String>>) -> String {
         line.push_str(&format!(":not-visible={}", hidden.join(",")));
     }
     line
+}
+
+fn active_count(swaps: &str) -> usize {
+    swaps.lines().filter(|l| is_forge_swap(l)).count()
+}
+
+/// 3120-mmn5: why `--swap off --if-idle` must not go on. A running forge holds an
+/// active swapfile, and `off` would take it away; an unreadable table is not idle.
+fn in_use(swaps: std::io::Result<String>) -> Option<String> {
+    match swaps.map(|t| active_count(&t)) {
+        Ok(0) => None,
+        Ok(n) => Some(format!("refused:swap-off:in-use:{n}")),
+        Err(e) => Some(format!("refused:swap-off:in-use-unknown:{e}")),
+    }
 }
 
 /// Is this /proc/swaps line a per-launch swapfile (`tillandsias-<id>`)?
@@ -372,7 +397,7 @@ fn is_root() -> bool {
 
 /// Re-execute this binary once through pkexec. Returns only if pkexec could
 /// not be used; the caller then prints the sudo line.
-fn elevate(verb: &str, user: &str) -> Option<i32> {
+fn elevate(verb: &str, user: &str, if_idle: bool) -> Option<i32> {
     // 1984-pexe: pkexec runs this path: the installed one, not /proc/self.
     let exe = crate::self_exe::for_other_process().ok()?;
     let has_pkexec = std::env::var_os("PATH")
@@ -384,6 +409,7 @@ fn elevate(verb: &str, user: &str) -> Option<i32> {
     let st = std::process::Command::new("pkexec")
         .arg(&exe)
         .args(["--swap", verb, "--user", user])
+        .args(if_idle.then_some("--if-idle"))
         .status()
         .ok()?;
     // 126: the operator declined / not authorised; 127: pkexec could not run.
@@ -398,7 +424,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let o = match parse(args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("usage: tillandsias --swap on|off|status [--prefix DIR] [--user NAME]");
+            eprintln!(
+                "usage: tillandsias --swap on|off|status [--prefix DIR] [--user NAME] [--if-idle]"
+            );
             println!("refused:swap:{e}");
             return 2;
         }
@@ -414,8 +442,16 @@ pub(crate) fn run(args: &[String]) -> i32 {
         println!("refused:swap-on:user:'{user}' — pass --user NAME");
         return 1;
     }
+    // Asked again as root: the administrator prompt can wait while a forge starts.
+    if live
+        && o.if_idle
+        && let Some(why) = in_use(std::fs::read_to_string("/proc/swaps"))
+    {
+        println!("{why}");
+        return 1;
+    }
     if live && !is_root() {
-        if let Some(code) = elevate(&o.verb, &user) {
+        if let Some(code) = elevate(&o.verb, &user, o.if_idle) {
             return code;
         }
         let exe = crate::self_exe::for_other_process()
@@ -500,6 +536,22 @@ mod tests {
             .unwrap();
             assert!(!changed, "{p}");
         }
+    }
+
+    /// 3120-mmn5: the uninstaller must never take swap from a running forge.
+    #[test]
+    fn if_idle_refuses_while_a_forge_swapfile_is_active_or_unknown() {
+        let zram = "Filename Type Size Used Priority\n/dev/zram0 partition 8388604 0 100\n";
+        assert_eq!(in_use(Ok(zram.into())), None);
+        let live = format!("{zram}/swap/tillandsias-a-1 file 25165820 0 10\n");
+        assert_eq!(in_use(Ok(live)), Some("refused:swap-off:in-use:1".into()));
+        let closed = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(in_use(Err(closed)).is_some());
+
+        let args = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(args(&["--swap", "off", "--if-idle"]).unwrap().if_idle);
+        assert!(!args(&["--swap", "off"]).unwrap().if_idle);
+        assert!(args(&["--swap", "on", "--if-idle"]).is_err());
     }
 
     /// 3119-348r: measured on macuahuitl, a normal user got `partial-5/6` because
